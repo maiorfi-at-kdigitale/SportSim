@@ -4,7 +4,7 @@ Specifica di consegna per Frontend Dev, 13 dicembre 2026. Origine: [KDP-62](/KDP
 
 ## Risultato richiesto
 
-Applicazione browser locale, semplice e avviabile, con Three.js, MuJoCo WASM reale e XState. Un uomo articolato corre sul posto e rilancia ripetutamente un pallone da pallavolo sulla verticale della testa. Tutti i sorgenti, modelli, lockfile, istruzioni e risultati di verifica risiedono in `Research/PrototypeApps/ThreeJD_MuJoCo_XState` (conservare esattamente ThreeJD nel nome richiesto). Frontend Dev implementa e pubblica su `main`; Software Architect verifica la consegna.
+Applicazione browser locale, semplice e avviabile, con Three.js, MuJoCo WASM reale e XState. Un uomo articolato corre sul posto e rilancia ripetutamente un pallone da pallavolo sulla verticale della testa. Tutti i sorgenti, modelli, lockfile, istruzioni e risultati di verifica risiedono in `Research/PrototypeApps/ThreeJS_MuJoCo_XState` (nome corretto dall’utente il 13 dicembre 2026: ThreeJS). Frontend Dev implementa e pubblica su `main`; Software Architect verifica la consegna.
 
 ## Dimensioni e significato dell'altezza
 

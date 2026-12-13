@@ -17,7 +17,7 @@ Requisiti: Node.js ≥ 20 (verificato con 24.24.0) e npm ≥ 10 (verificato con 
 backend, nessun servizio remoto, nessuna CDN a runtime: il `.wasm` è servito localmente da Vite.
 
 ```sh
-cd Research/PrototypeApps/ThreeJD_MuJoCo_XState
+cd Research/PrototypeApps/ThreeJS_MuJoCo_XState
 npm ci                 # installazione pulita dal lockfile (versioni fissate)
 npm run dev            # http://127.0.0.1:5173
 ```

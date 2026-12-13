@@ -1,5 +1,5 @@
 {
-  "name": "threejd-mujoco-xstate",
+  "name": "threejs-mujoco-xstate",
   "private": true,
   "version": "0.1.0",
   "type": "module",

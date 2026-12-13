@@ -6,7 +6,7 @@ ciclo), `smoke.json` (browser), screenshot.
 
 ## Comandi eseguiti (installazione pulita)
 
-Da `Research/PrototypeApps/ThreeJD_MuJoCo_XState`, dopo `rm -rf node_modules dist`:
+Da `Research/PrototypeApps/ThreeJS_MuJoCo_XState`, dopo `rm -rf node_modules dist`:
 
 | Comando | Esito |
 | --- | --- |
