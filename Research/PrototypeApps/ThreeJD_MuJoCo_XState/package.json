@@ -1,0 +1,31 @@
+{
+  "name": "threejd-mujoco-xstate",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "vue-tsc --noEmit",
+    "test": "vitest run",
+    "validate": "vitest run --config vitest.validation.config.ts",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "dependencies": {
+    "@mujoco/mujoco": "4.1.0",
+    "three": "0.187.0",
+    "vue": "3.5.47",
+    "xstate": "5.33.5"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "@types/three": "0.187.0",
+    "@vitejs/plugin-vue": "6.1.1",
+    "playwright": "1.66.0",
+    "typescript": "5.9.3",
+    "vite": "8.4.2",
+    "vitest": "4.1.12",
+    "vue-tsc": "3.4.1"
+  }
+}

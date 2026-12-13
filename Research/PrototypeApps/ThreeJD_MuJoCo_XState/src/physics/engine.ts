@@ -1,0 +1,394 @@
+import type { MainModule, MjData, MjModel, DoubleBuffer } from '@mujoco/mujoco';
+
+export interface Vec3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface BodyPose {
+  name: string;
+  position: [number, number, number];
+  /** Quaternione MuJoCo (w, x, y, z). */
+  quaternion: [number, number, number, number];
+}
+
+export interface ContactSample {
+  tick: number;
+  bodyA: string;
+  bodyB: string;
+}
+
+export interface SimulationSnapshot {
+  tick: number;
+  time: number;
+  bodyPoses: BodyPose[];
+  ballPosition: Vec3;
+  ballVelocity: Vec3;
+}
+
+export interface ActuationCommand {
+  tick: number;
+  /** Riferimenti per attuatore (nome attuatore -> ctrl). */
+  jointTargets: Record<string, number>;
+}
+
+/** Osservazioni di contatto riferite all'istante del passo appena eseguito. */
+export interface ContactObservation {
+  handBall: boolean;
+  handBallCount: number;
+  ballFloor: boolean;
+  /** Forza totale (mondo) esercitata dalle mani sul pallone [N]. */
+  handForceOnBall: Vec3;
+  samples: ContactSample[];
+}
+
+
+/**
+ * Involucro del solver MuJoCo WASM: caricamento modello, passo fisso, contatti,
+ * attuazione e snapshot. Tutti gli indici sono risolti per nome dal modello compilato.
+ */
+export class PhysicsEngine {
+  readonly model: MjModel;
+  readonly data: MjData;
+  readonly bodyNames: string[];
+  readonly ballBodyId: number;
+  readonly ballQposAdr: number;
+  readonly ballDofAdr: number;
+  readonly handGeomIds: ReadonlySet<number>;
+  readonly ballGeomId: number;
+  readonly floorGeomId: number;
+  readonly headTopSiteId: number;
+  private readonly ballConaffinity: number;
+  /** Vincolo di presa (equality sul tendine palmo-pallone-palmo), risolto per nome. */
+  readonly grips: { eqId: number; tendonId: number }[];
+  private readonly actuatorIds = new Map<string, number>();
+  private readonly forceBuf: DoubleBuffer;
+  private disposed = false;
+  tick = 0;
+
+  constructor(
+    readonly mj: MainModule,
+    xml: string,
+  ) {
+    this.model = mj.MjModel.from_xml_string(xml);
+    this.data = new mj.MjData(this.model);
+    this.forceBuf = new mj.DoubleBuffer(6);
+    const m = this.model;
+    const o = mj.mjtObj;
+    const MJOBJ_BODY = o.mjOBJ_BODY.value;
+    const MJOBJ_JOINT = o.mjOBJ_JOINT.value;
+    const MJOBJ_GEOM = o.mjOBJ_GEOM.value;
+    const MJOBJ_SITE = o.mjOBJ_SITE.value;
+    const MJOBJ_ACTUATOR = o.mjOBJ_ACTUATOR.value;
+    this.bodyNames = [];
+    for (let i = 0; i < m.nbody; i++) this.bodyNames.push(mj.mj_id2name(m, MJOBJ_BODY, i) ?? `body${i}`);
+    this.ballBodyId = this.requireId(MJOBJ_BODY, 'pallone');
+    const ballJoint = this.requireId(MJOBJ_JOINT, 'pallone_libero');
+    this.ballQposAdr = m.jnt_qposadr[ballJoint];
+    this.ballDofAdr = m.jnt_dofadr[ballJoint];
+    this.handGeomIds = new Set([this.requireId(MJOBJ_GEOM, 'g_mano_sx'), this.requireId(MJOBJ_GEOM, 'g_mano_dx')]);
+    this.ballGeomId = this.requireId(MJOBJ_GEOM, 'g_pallone');
+    this.floorGeomId = this.requireId(MJOBJ_GEOM, 'pavimento');
+    this.ballConaffinity = (m.geom_conaffinity as Int32Array)[this.ballGeomId];
+    this.headTopSiteId = this.requireId(MJOBJ_SITE, 'sommita_testa');
+    const MJOBJ_EQUALITY = o.mjOBJ_EQUALITY.value;
+    const MJOBJ_TENDON = o.mjOBJ_TENDON.value;
+    this.grips = [{ eqId: this.requireId(MJOBJ_EQUALITY, 'presa'), tendonId: this.requireId(MJOBJ_TENDON, 't_presa') }];
+    for (let i = 0; i < m.nu; i++) this.actuatorIds.set(mj.mj_id2name(m, MJOBJ_ACTUATOR, i), i);
+    this.reset();
+  }
+
+  requireId(type: number, name: string): number {
+    const id = this.mj.mj_name2id(this.model, type, name);
+    if (id < 0) throw new Error(`Elemento "${name}" assente nel modello`);
+    return id;
+  }
+
+  bodyId(name: string): number {
+    return this.requireId(this.mj.mjtObj.mjOBJ_BODY.value, name);
+  }
+
+  jointId(name: string): number {
+    return this.requireId(this.mj.mjtObj.mjOBJ_JOINT.value, name);
+  }
+
+  get time(): number {
+    return this.data.time;
+  }
+
+  get timestep(): number {
+    return this.model.opt.timestep;
+  }
+
+  reset(ballHeight?: number): void {
+    this.mj.mj_resetData(this.model, this.data);
+    if (ballHeight !== undefined) this.data.qpos[this.ballQposAdr + 2] = ballHeight;
+    (this.data.xfrc_applied as Float64Array).fill(0);
+    if (this.grips) {
+      this.setGrip(false);
+      this.restoreHandContact();
+    }
+    this.mj.mj_forward(this.model, this.data);
+    this.tick = 0;
+  }
+
+  actuatorNames(): string[] {
+    return [...this.actuatorIds.keys()];
+  }
+
+  applyActuation(cmd: ActuationCommand): void {
+    const ctrl = this.data.ctrl as Float64Array;
+    for (const [name, value] of Object.entries(cmd.jointTargets)) {
+      const id = this.actuatorIds.get(name);
+      if (id === undefined) throw new Error(`Attuatore sconosciuto: ${name}`);
+      ctrl[id] = value;
+    }
+  }
+
+  /** Forza esterna (mondo) sul centro di massa del pallone; usata SOLO durante il contatto. */
+  setBallExternalForce(f: Vec3): void {
+    const x = this.data.xfrc_applied as Float64Array;
+    const o = this.ballBodyId * 6;
+    x[o] = f.x;
+    x[o + 1] = f.y;
+    x[o + 2] = f.z;
+    x[o + 3] = 0;
+    x[o + 4] = 0;
+    x[o + 5] = 0;
+  }
+
+  ballExternalForce(): Vec3 {
+    const x = this.data.xfrc_applied as Float64Array;
+    const o = this.ballBodyId * 6;
+    return { x: x[o], y: x[o + 1], z: x[o + 2] };
+  }
+
+  get gripActive(): boolean {
+    const act = this.data.eq_active as Uint8Array;
+    return this.grips.some((g) => act[g.eqId] !== 0);
+  }
+
+  /**
+   * Attiva/disattiva la presa temporanea. All'attivazione la lunghezza di riferimento del tendine
+   * palmo-pallone-palmo è la lunghezza corrente (nessun salto di posizione imposto).
+   */
+  setGrip(on: boolean): void {
+    const act = this.data.eq_active as Uint8Array;
+    if (on === this.gripActive) return;
+    if (on) {
+      const eqData = this.model.eq_data as Float64Array;
+      const stride = eqData.length / this.model.neq;
+      const len = this.data.ten_length as Float64Array;
+      const len0 = this.model.tendon_length0 as Float64Array;
+      for (const g of this.grips) {
+        const o = g.eqId * stride;
+        // Vincolo MuJoCo: L - L0 = polycoef[0] (L0 = lunghezza a qpos0) -> mantiene la lunghezza attuale.
+        eqData[o] = len[g.tendonId] - len0[g.tendonId];
+        for (let k = 1; k < 5; k++) eqData[o + k] = 0;
+        act[g.eqId] = 1;
+      }
+      // Durante la presa il vincolo sostituisce il contatto mani-pallone (niente doppio conteggio).
+      (this.model.geom_conaffinity as Int32Array)[this.ballGeomId] = 0;
+    } else {
+      for (const g of this.grips) act[g.eqId] = 0;
+    }
+  }
+
+  /** Il contatto mani-pallone è sospeso (presa attiva o appena rilasciata). */
+  get handContactSuspended(): boolean {
+    return (this.model.geom_conaffinity as Int32Array)[this.ballGeomId] !== this.ballConaffinity;
+  }
+
+  /** Ripristina il contatto mani-pallone dopo il rilascio. */
+  restoreHandContact(): void {
+    (this.model.geom_conaffinity as Int32Array)[this.ballGeomId] = this.ballConaffinity;
+  }
+
+  /** Distanza minima tra la superficie del pallone e quella delle mani [m]. */
+  handBallClearance(): number {
+    const gx = this.data.geom_xpos as Float64Array;
+    const size = this.model.geom_size as Float64Array;
+    const b = this.ballGeomId;
+    let best = Infinity;
+    for (const h of this.handGeomIds) {
+      const d = Math.hypot(gx[b * 3] - gx[h * 3], gx[b * 3 + 1] - gx[h * 3 + 1], gx[b * 3 + 2] - gx[h * 3 + 2]);
+      best = Math.min(best, d - size[b * 3] - size[h * 3]);
+    }
+    return best;
+  }
+
+  /**
+   * Forza totale non gravitazionale sul pallone (contatti + presa + esterne) [N],
+   * ricavata dall'accelerazione calcolata dal solver nell'ultimo passo: F = m·(a - g).
+   */
+  ballNonGravityForce(): Vec3 {
+    const a = this.data.qacc as Float64Array;
+    const o = this.ballDofAdr;
+    const m = (this.model.body_mass as Float64Array)[this.ballBodyId];
+    const g = this.model.opt.gravity as Float64Array;
+    return { x: m * (a[o] - g[0]), y: m * (a[o + 1] - g[1]), z: m * (a[o + 2] - g[2]) };
+  }
+
+  step(): void {
+    this.mj.mj_step(this.model, this.data);
+    this.tick++;
+  }
+
+  ballPosition(): Vec3 {
+    const q = this.data.qpos as Float64Array;
+    const a = this.ballQposAdr;
+    return { x: q[a], y: q[a + 1], z: q[a + 2] };
+  }
+
+  /** Velocità lineare del pallone nel riferimento mondo (giunto libero). */
+  ballVelocity(): Vec3 {
+    const v = this.data.qvel as Float64Array;
+    const a = this.ballDofAdr;
+    return { x: v[a], y: v[a + 1], z: v[a + 2] };
+  }
+
+  headTop(): Vec3 {
+    const s = this.data.site_xpos as Float64Array;
+    const o = this.headTopSiteId * 3;
+    return { x: s[o], y: s[o + 1], z: s[o + 2] };
+  }
+
+  bodyPosition(id: number): Vec3 {
+    const p = this.data.xpos as Float64Array;
+    return { x: p[id * 3], y: p[id * 3 + 1], z: p[id * 3 + 2] };
+  }
+
+  qpos(): Float64Array {
+    return this.data.qpos as Float64Array;
+  }
+
+  qvel(): Float64Array {
+    return this.data.qvel as Float64Array;
+  }
+
+  qacc(): Float64Array {
+    return this.data.qacc as Float64Array;
+  }
+
+  /**
+   * Contatti calcolati dal solver nell'ultimo passo. La forza mani->pallone è ricavata con
+   * mj_contactForce e ruotata nel riferimento mondo (la normale va da geom1 a geom2).
+   */
+  observeContacts(collectSamples: boolean): ContactObservation {
+    const m = this.model;
+    const d = this.data;
+    const obs: ContactObservation = {
+      handBall: false,
+      handBallCount: 0,
+      ballFloor: false,
+      handForceOnBall: { x: 0, y: 0, z: 0 },
+      samples: [],
+    };
+    if (d.ncon === 0) return obs;
+    const contacts = d.contact;
+    try {
+      const n = contacts.size();
+      const geomBody = m.geom_bodyid as Int32Array;
+      for (let i = 0; i < n; i++) {
+        const c = contacts.get(i);
+        if (!c) continue;
+        const g1 = c.geom1;
+        const g2 = c.geom2;
+        const frame = Float64Array.from(c.frame as Float64Array);
+        c.delete();
+        const ballIdx = g1 === this.ballGeomId ? 1 : g2 === this.ballGeomId ? 2 : 0;
+        if (collectSamples) {
+          obs.samples.push({ tick: this.tick, bodyA: this.bodyNames[geomBody[g1]], bodyB: this.bodyNames[geomBody[g2]] });
+        }
+        if (!ballIdx) continue;
+        const other = ballIdx === 1 ? g2 : g1;
+        if (other === this.floorGeomId) {
+          obs.ballFloor = true;
+        } else if (this.handGeomIds.has(other)) {
+          obs.handBall = true;
+          obs.handBallCount++;
+          this.mj.mj_contactForce(m, d, i, this.forceBuf);
+          const f = this.forceBuf.GetView() as Float64Array;
+          // Forza su geom2 = frame^T * f (righe del frame: normale, tangente1, tangente2).
+          const sign = ballIdx === 2 ? 1 : -1;
+          obs.handForceOnBall.x += sign * (frame[0] * f[0] + frame[3] * f[1] + frame[6] * f[2]);
+          obs.handForceOnBall.y += sign * (frame[1] * f[0] + frame[4] * f[1] + frame[7] * f[2]);
+          obs.handForceOnBall.z += sign * (frame[2] * f[0] + frame[5] * f[1] + frame[8] * f[2]);
+        }
+      }
+    } finally {
+      contacts.delete();
+    }
+    return obs;
+  }
+
+  /**
+   * Conteggio degli avvisi MuJoCo di instabilità (BADQPOS/BADQVEL/BADQACC). Quando li emette,
+   * MuJoCo azzera autonomamente lo stato: il simulatore li tratta come divergenza, mai come reset.
+   */
+  instabilityWarnings(): { count: number; text: string } {
+    const w = this.data.warning;
+    const ids = [
+      this.mj.mjtWarning.mjWARN_BADQPOS.value,
+      this.mj.mjtWarning.mjWARN_BADQVEL.value,
+      this.mj.mjtWarning.mjWARN_BADQACC.value,
+    ];
+    // `data.warning` è una vista sulla memoria di MjData (non una copia): non va eliminata.
+    let count = 0;
+    let text = '';
+    for (const id of ids) {
+      const stat = w.get(id);
+      if (stat && stat.number > 0) {
+        count += stat.number;
+        text ||= this.mj.mju_warningText(id, stat.lastinfo);
+      }
+    }
+    return { count, text };
+  }
+
+  /** Verifica numerica dello stato: restituisce la prima grandezza non finita, se presente. */
+  findNonFinite(): string | null {
+    const check = (arr: Float64Array, label: string): string | null => {
+      for (let i = 0; i < arr.length; i++) if (!Number.isFinite(arr[i])) return `${label}[${i}]=${arr[i]}`;
+      return null;
+    };
+    return (
+      check(this.data.qpos as Float64Array, 'qpos') ??
+      check(this.data.qvel as Float64Array, 'qvel') ??
+      check(this.data.qacc as Float64Array, 'qacc')
+    );
+  }
+
+  snapshot(): SimulationSnapshot {
+    const xpos = this.data.xpos as Float64Array;
+    const xquat = this.data.xquat as Float64Array;
+    const bodyPoses: BodyPose[] = [];
+    for (let i = 1; i < this.model.nbody; i++) {
+      bodyPoses.push({
+        name: this.bodyNames[i],
+        position: [xpos[i * 3], xpos[i * 3 + 1], xpos[i * 3 + 2]],
+        quaternion: [xquat[i * 4], xquat[i * 4 + 1], xquat[i * 4 + 2], xquat[i * 4 + 3]],
+      });
+    }
+    return {
+      tick: this.tick,
+      time: this.data.time,
+      bodyPoses,
+      ballPosition: this.ballPosition(),
+      ballVelocity: this.ballVelocity(),
+    };
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.forceBuf.delete();
+    this.data.delete();
+    this.model.delete();
+  }
+
+  get isDisposed(): boolean {
+    return this.disposed;
+  }
+}
