@@ -63,7 +63,7 @@ src/
   model/athlete.xml       MJCF versionato (atleta + pallone + presa + attuatori)
   model/config.ts         SimulationConfig tipizzata + releaseSpeed()
   physics/engine.ts       PhysicsEngine: init modello, passo, contatti, attuazione, presa, snapshot, dispose
-  controller/gait.ts      profilo periodico di corsa sul posto
+  controller/gait.ts      corsa saltellata sul posto (appoggio singolo + fase di volo)
   controller/kinematics.ts IK/FK analitica del braccio
   controller/controller.ts JuggleController: riferimenti articolari, piano di contatto, rilascio, assistenza
   machine/simMachine.ts   statechart XState (app + regioni concorrenti corsa/palleggio)
@@ -121,7 +121,10 @@ L'accumulatore consuma al massimo `maxFrameDelta = 0,1 s` reali per frame e al m
 | H, massa corpo | 1,80 m, 75,35 kg | dimostrativi, non calibrazione anatomica |
 | pallone | Ø 0,21 m, 0,27 kg | guscio sottile (`shellinertia`), giunto libero senza smorzamento |
 | g | 9,81 m/s² | nessuna resistenza dell'aria (`density = viscosity = 0`) |
-| frequenza passi | 2,6 passi/s | `athlete.stepFrequency` |
+| frequenza passi | 2,7 passi/s | `athlete.stepFrequency` |
+| appoggio / volo per passo | 65 % / 35 % (0,241 s / 0,130 s) | `athlete.stanceFraction`: nessun doppio appoggio |
+| ginocchio all'atterraggio, calcio del tallone, spinta di punta | 0,35 rad, +1,3 rad, 0,30 rad | `touchdownKnee`, `kneeLift`, `toePush` |
+| apertura gomiti (swivel) | 0,40 rad | `athlete.elbowSwivel`: gomiti a ≈ 0,55 m (spalle 0,38 m) |
 | quota di presa / frenata / spinta | 2,10 m / 0,10 m / 0,16 m | centro pallone |
 | `contactGoal` / `contactTimeout` | 0,120 s / 0,200 s | obiettivo progettuale / mancato rilancio |
 | `gripForceLimit` | 400 N | oltre: presa rilasciata e evento registrato |
@@ -161,11 +164,23 @@ mani↔pallone; gli altri segmenti non collidono.
 ## Stabilizzazione dichiarata
 
 **Bacino vincolato**: l'unico grado di libertà del bacino rispetto al mondo è la traslazione
-verticale `root_z`, attuata; rotazioni e traslazioni orizzontali sono bloccate. La corsa è un
-profilo periodico (gambe alternate, flessione di anca e ginocchio, sollevamento dei piedi
-≈ 0,33 m, oscillazione verticale del bacino ≈ 1,6 cm misurata). I piedi toccano il suolo, ma il
-corpo non si regge da solo: **non è equilibrio libero né locomozione validata**. La modalità è
-mostrata nell'HUD.
+verticale `root_z`, attuata; rotazioni e traslazioni orizzontali sono bloccate. La corsa è una
+**corsa leggera saltellata sul posto**: ogni passo (2,7 passi/s) è un appoggio su un solo piede
+seguito da una breve fase di volo con entrambi i piedi staccati, così il peso passa da un piede
+all'altro con un piccolo saltello. Il riferimento del bacino è una parabola balistica in volo
+(accelerazione −g) e un avvallamento sinusoidale in appoggio (ammortizzazione e spinta), con
+velocità continua all'atterraggio e allo stacco. La gamba d'appoggio è risolta con IK (caviglia
+sotto l'anca, piede piatto, spinta di punta allo stacco); la gamba libera calcia indietro il
+tallone e si distende per atterrare. Misurato nel solver dai contatti piede↔suolo: 28 % dei tick
+in volo, 72 % in appoggio singolo, 0 % in doppio appoggio, 162 cambi di piede in 60 s;
+oscillazione verticale del bacino ≈ 7,4 cm, sollevamento dei piedi ≈ 0,29 m. È un riferimento
+cinematico imposto ai giunti e allo slide del bacino: il corpo non si regge da solo,
+**non è equilibrio libero né locomozione validata**. La modalità è mostrata nell'HUD.
+
+**Gomiti aperti**: l'IK del braccio usa i 4 gradi di libertà (abduzione, flessione e rotazione
+della spalla, gomito) e ruota il gomito di 0,40 rad attorno alla retta spalla-polso verso
+l'esterno; il polso resta sul bersaglio e i due giunti del polso mantengono la mano verticale.
+Il riferimento di abduzione è limitato a −0,45 rad (limite del giunto −0,50 rad).
 
 ## Presa temporanea e assistenza (dichiarate)
 
@@ -181,23 +196,24 @@ esplicite, limitate alla fase di contatto e registrate per ogni ciclo:
    smussamento finale). Durante la presa il contatto mani↔pallone è sospeso (niente doppio
    conteggio) e viene ripristinato appena le superfici si separano dopo il rilascio.
    *Limite di forza*: 400 N (misurati dall'accelerazione del pallone calcolata dal solver; picco
-   osservato ≈ 214 N). *Rilascio*: quando la velocità verticale misurata raggiunge quella
+   osservato ≈ 377 N, mediana ≈ 205 N). *Rilascio*: quando la velocità verticale misurata raggiunge quella
    necessaria (con anticipo di mezzo passo). *Durata*: misurata dai contatti/vincoli effettivi,
-   66–68 ms nella validazione; oltre 200 ms → anomalia «mancato rilancio».
+   63–68 ms nella validazione; oltre 200 ms → anomalia «mancato rilancio».
 2. **Assistenza orizzontale**: con la presa attiva, la posizione orizzontale del pallone tra i
    palmi è libera; una forza PD orizzontale (≤ 40 N, componente verticale sempre 0) la porta su un
    riferimento che fa ricadere il pallone sull'asse della testa dopo un volo. Impulso registrato
-   per ciclo (0,06–0,17 N·s, contro ≈ 4 N·s di impulso verticale fornito dalle braccia).
+   per ciclo (0,03–0,12 N·s, contro ≈ 4 N·s di impulso verticale fornito dalle braccia).
 
 In volo nessuna forza esterna e nessun vincolo agiscono sul pallone (verificato a ogni tick:
-0 tick violati su 28 634 di volo; accelerazione del pallone = g entro 1e-14 m/s²).
+0 tick violati su 28 685 di volo; accelerazione del pallone = g entro 1e-14 m/s²).
 
 ## Limiti scientifici
 
 - Proporzioni e masse plausibili ma non calibrate; geometrie primitive; nessun tessuto molle.
 - Attuatori PD con guadagni scelti per la stabilità numerica, non coppie fisiologiche.
-- Bacino vincolato (vedi sopra); la corsa è cinematica imposta ai giunti, non generata da un
-  controllo d'equilibrio.
+- Bacino vincolato (vedi sopra); la corsa saltellata (fase di volo inclusa) è cinematica imposta
+  ai giunti e allo slide del bacino, non generata da un controllo d'equilibrio: la fase di volo
+  dell'atleta è un riferimento, non un salto prodotto dalle sole gambe.
 - Presa e assistenza orizzontale sono artifici di controllo dichiarati: il palleggio reale usa
   dita cedevoli e controllo visuo-motorio. L'ammortizzazione della presa dipende dal `solref`
   scelto (0,01 s), non da misure.

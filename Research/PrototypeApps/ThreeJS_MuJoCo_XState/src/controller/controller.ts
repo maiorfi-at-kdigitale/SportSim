@@ -1,7 +1,7 @@
 import { releaseSpeed, type SimulationConfig } from '../model/config';
 import type { ActuationCommand, ContactObservation, Vec3 } from '../physics/engine';
 import { gaitAt } from './gait';
-import { armIK, clamp, HAND_PALM, HAND_PALM_INWARD } from './kinematics';
+import { armIKSwivel, clamp, HAND_PALM, HAND_PALM_INWARD, wristForVerticalHand } from './kinematics';
 
 export type JugglePhase = 'anticipate' | 'contact' | 'push' | 'release' | 'flight' | 'recover';
 
@@ -15,16 +15,22 @@ export interface ControllerInput {
   shoulderLeft: Vec3;
   shoulderRight: Vec3;
   headTop: Vec3;
-  /** Angoli/velocità misurati di flessione spalla + gomito (per tenere la mano verticale). */
+  /** Angoli/velocità misurati di spalla e gomito (per tenere la mano verticale). */
   armLeft: ArmMeasure;
   armRight: ArmMeasure;
 }
 
 export interface ArmMeasure {
-  /** flessione spalla + gomito [rad] */
-  pitch: number;
-  /** derivata di `pitch` [rad/s] */
-  pitchRate: number;
+  /** Angoli misurati [rad]: abduzione, flessione e rotazione di spalla, gomito. */
+  abd: number;
+  flex: number;
+  rot: number;
+  elbow: number;
+  /** Velocità misurate [rad/s]. */
+  abdRate: number;
+  flexRate: number;
+  rotRate: number;
+  elbowRate: number;
 }
 
 export interface ControllerOutput {
@@ -184,8 +190,6 @@ export class JuggleController {
       targets[`a_anca_abd_${side}`] = 0;
       targets[`a_anca_rot_${side}`] = 0;
       targets[`a_caviglia_inv_${side}`] = 0;
-      targets[`a_spalla_rot_${side}`] = 0;
-      targets[`a_polso_dev_${side}`] = 0;
     }
     targets['a_lombare_flex'] = 0;
     targets['a_lombare_lat'] = 0;
@@ -320,13 +324,26 @@ export class JuggleController {
       const wy = palm.y + sgn * HAND_PALM_INWARD - shoulder.y;
       const wz = palm.z - HAND_PALM - shoulder.z;
       const hh = 0.005;
-      const a0 = armIK(wx, wy, wz, sgn);
-      const a1 = armIK(wx - sv.x * hh, wy - sv.y * hh, wz + (palmVz - sv.z) * hh, sgn);
+      // Gomiti aperti verso l'esterno (swivel attorno alla retta spalla-polso); il polso resta sul bersaglio.
+      const sw = cfg.athlete.elbowSwivel;
+      const a0 = armIKSwivel(wx, wy, wz, sgn, sw);
+      const a1 = armIKSwivel(wx - sv.x * hh, wy - sv.y * hh, wz + (palmVz - sv.z) * hh, sgn, sw);
       this.ref(targets, `a_spalla_abd_${side}`, a0.abd, (a1.abd - a0.abd) / hh);
+      // Riferimento entro il limite di `spalla_abd` (-0,50) con margine: niente urti sul fine corsa.
+      targets[`a_spalla_abd_${side}`] = Math.max(targets[`a_spalla_abd_${side}`], -0.45);
       this.ref(targets, `a_spalla_flex_${side}`, a0.flex, (a1.flex - a0.flex) / hh);
+      this.ref(targets, `a_spalla_rot_${side}`, a0.rot, (a1.rot - a0.rot) / hh);
       this.ref(targets, `a_gomito_${side}`, a0.elbow, (a1.elbow - a0.elbow) / hh);
-      // Mano verticale rispetto alla posa MISURATA di spalla e gomito (compensa il loro ritardo).
-      this.ref(targets, `a_polso_flex_${side}`, clamp(Math.PI - arm.pitch, -1.55, 1.15), -arm.pitchRate);
+      // Mano verticale rispetto alla posa MISURATA del braccio (compensa il ritardo di spalla e gomito).
+      const w0 = wristForVerticalHand(arm);
+      const w1 = wristForVerticalHand({
+        abd: arm.abd + arm.abdRate * hh,
+        flex: arm.flex + arm.flexRate * hh,
+        rot: arm.rot + arm.rotRate * hh,
+        elbow: arm.elbow + arm.elbowRate * hh,
+      });
+      this.ref(targets, `a_polso_flex_${side}`, clamp(w0.flex, -1.55, 1.15), (w1.flex - w0.flex) / hh);
+      this.ref(targets, `a_polso_dev_${side}`, clamp(w0.dev, -0.38, 0.38), (w1.dev - w0.dev) / hh);
     }
 
     // --- Rilascio: velocità necessaria raggiunta entro la frazione di passo configurata ---

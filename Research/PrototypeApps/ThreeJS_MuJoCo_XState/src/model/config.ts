@@ -16,12 +16,18 @@ export interface SimulationConfig {
     nominalMass: number;
     /** Frequenza dei passi di corsa [passi/s] (un passo = un appoggio). */
     stepFrequency: number;
-    /** Ampiezza flessione anca in volo [rad]. */
+    /** Frazione del passo in appoggio monopodalico; il resto è volo (entrambi i piedi staccati). */
+    stanceFraction: number;
+    /** Flessione del ginocchio d'appoggio all'atterraggio e allo stacco [rad]. */
+    touchdownKnee: number;
+    /** Flessione aggiuntiva dell'anca nell'oscillazione della gamba libera [rad]. */
     hipSwing: number;
-    /** Flessione massima del ginocchio in fase di volo della gamba [rad]. */
+    /** Flessione aggiuntiva del ginocchio nell'oscillazione (calcio del tallone) [rad]. */
     kneeLift: number;
-    /** Flessione aggiuntiva del ginocchio a metà appoggio [rad]. */
-    stanceKneeFlex: number;
+    /** Flessione plantare della spinta di punta allo stacco [rad]. */
+    toePush: number;
+    /** Apertura dei gomiti: rotazione del gomito attorno alla retta spalla-polso [rad]. */
+    elbowSwivel: number;
   };
   ball: {
     radius: number;
@@ -84,10 +90,13 @@ export const DEFAULT_CONFIG: SimulationConfig = {
   athlete: {
     nominalHeight: 1.8,
     nominalMass: 75.35,
-    stepFrequency: 2.6,
-    hipSwing: 0.85,
-    kneeLift: 1.6,
-    stanceKneeFlex: 0.15,
+    stepFrequency: 2.7,
+    stanceFraction: 0.65,
+    touchdownKnee: 0.35,
+    hipSwing: 0.5,
+    kneeLift: 1.3,
+    toePush: 0.3,
+    elbowSwivel: 0.4,
   },
   ball: {
     radius: 0.105,

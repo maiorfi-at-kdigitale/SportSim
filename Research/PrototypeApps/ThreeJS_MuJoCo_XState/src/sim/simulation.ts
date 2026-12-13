@@ -42,7 +42,7 @@ export class Simulation {
   readonly lastContacts: ContactSample[] = [];
   private readonly shoulderL: number;
   private readonly shoulderR: number;
-  private readonly armJoints: { flexQ: number; flexV: number; elbQ: number; elbV: number }[];
+  private readonly armJoints: { q: number[]; v: number[] }[];
   private cycle: CycleInProgress | null = null;
   private lastCycle: CycleMetrics | null = null;
   /** Tick in cui la presa o forze esterne risultano attive fuori da contact/push (deve restare 0). */
@@ -68,9 +68,10 @@ export class Simulation {
     this.shoulderR = this.engine.bodyId('omero_dx');
     const m = this.engine.model;
     this.armJoints = (['sx', 'dx'] as const).map((side) => {
-      const f = this.engine.jointId(`spalla_flex_${side}`);
-      const el = this.engine.jointId(`gomito_${side}`);
-      return { flexQ: m.jnt_qposadr[f], flexV: m.jnt_dofadr[f], elbQ: m.jnt_qposadr[el], elbV: m.jnt_dofadr[el] };
+      const ids = [`spalla_abd_${side}`, `spalla_flex_${side}`, `spalla_rot_${side}`, `gomito_${side}`].map((n) =>
+        this.engine.jointId(n),
+      );
+      return { q: ids.map((j) => m.jnt_qposadr[j]), v: ids.map((j) => m.jnt_dofadr[j]) };
     });
     this.telemetry = new Telemetry(config.telemetry.capacity, config.telemetry.cycleCapacity);
     this.actor = actor ?? createSimActor(config);
@@ -125,7 +126,9 @@ export class Simulation {
     const a = this.armJoints[i];
     const q = this.engine.qpos();
     const v = this.engine.qvel();
-    return { pitch: q[a.flexQ] + q[a.elbQ], pitchRate: v[a.flexV] + v[a.elbV] };
+    const [abd, flex, rot, elbow] = a.q.map((k) => q[k]);
+    const [abdRate, flexRate, rotRate, elbowRate] = a.v.map((k) => v[k]);
+    return { abd, flex, rot, elbow, abdRate, flexRate, rotRate, elbowRate };
   }
 
   /** Esegue un passo fisso se lo stato è `running`. Restituisce false se non avanza. */

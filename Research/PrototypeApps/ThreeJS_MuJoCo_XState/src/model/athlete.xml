@@ -169,14 +169,14 @@
 
     <general name="a_spalla_abd_sx" joint="spalla_abd_sx" gainprm="3500" biasprm="0 -3500 -140" forcerange="-400 400"/>
     <general name="a_spalla_flex_sx" joint="spalla_flex_sx" gainprm="3500" biasprm="0 -3500 -140" forcerange="-400 400"/>
-    <general name="a_spalla_rot_sx" joint="spalla_rot_sx" gainprm="300" biasprm="0 -300 -15" forcerange="-120 120"/>
+    <general name="a_spalla_rot_sx" joint="spalla_rot_sx" gainprm="2500" biasprm="0 -2500 -100" forcerange="-300 300"/>
     <general name="a_gomito_sx" joint="gomito_sx" gainprm="2500" biasprm="0 -2500 -100" forcerange="-300 300"/>
     <general name="a_polso_flex_sx" joint="polso_flex_sx" gainprm="3000" biasprm="0 -3000 -60" forcerange="-300 300"/>
     <general name="a_polso_dev_sx" joint="polso_dev_sx" gainprm="3000" biasprm="0 -3000 -60" forcerange="-300 300"/>
 
     <general name="a_spalla_abd_dx" joint="spalla_abd_dx" gainprm="3500" biasprm="0 -3500 -140" forcerange="-400 400"/>
     <general name="a_spalla_flex_dx" joint="spalla_flex_dx" gainprm="3500" biasprm="0 -3500 -140" forcerange="-400 400"/>
-    <general name="a_spalla_rot_dx" joint="spalla_rot_dx" gainprm="300" biasprm="0 -300 -15" forcerange="-120 120"/>
+    <general name="a_spalla_rot_dx" joint="spalla_rot_dx" gainprm="2500" biasprm="0 -2500 -100" forcerange="-300 300"/>
     <general name="a_gomito_dx" joint="gomito_dx" gainprm="2500" biasprm="0 -2500 -100" forcerange="-300 300"/>
     <general name="a_polso_flex_dx" joint="polso_flex_dx" gainprm="3000" biasprm="0 -3000 -60" forcerange="-300 300"/>
     <general name="a_polso_dev_dx" joint="polso_dev_dx" gainprm="3000" biasprm="0 -3000 -60" forcerange="-300 300"/>

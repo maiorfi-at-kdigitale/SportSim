@@ -33,6 +33,8 @@ test('validazione 60 s simulati dopo riscaldamento', async () => {
   const pelvis = e.bodyId('bacino');
   const feet = [e.bodyId('piede_sx'), e.bodyId('piede_dx')];
   const gait = { pelvisMin: Infinity, pelvisMax: -Infinity, footMin: [Infinity, Infinity], footMax: [-Infinity, -Infinity] };
+  // Appoggi misurati dai contatti piede-suolo del solver: volo (0 piedi), singolo (1), doppio (2).
+  const support = { flight: 0, single: 0, double: 0, switches: 0, last: '' as string };
   sim.start();
   const total = Math.round((WARMUP + MEASURED) / dt);
   const warmTicks = Math.round(WARMUP / dt);
@@ -54,6 +56,15 @@ test('validazione 60 s simulati dopo riscaldamento', async () => {
       gait.footMin[k] = Math.min(gait.footMin[k], z);
       gait.footMax[k] = Math.max(gait.footMax[k], z);
     });
+    const onFloor = (['piede_sx', 'piede_dx'] as const).filter((f) =>
+      sim.lastContacts.some((c) => (c.bodyA === f && c.bodyB === 'world') || (c.bodyB === f && c.bodyA === 'world')),
+    );
+    if (onFloor.length === 0) support.flight++;
+    else if (onFloor.length === 1) {
+      support.single++;
+      if (support.last && support.last !== onFloor[0]) support.switches++;
+      support.last = onFloor[0];
+    } else support.double++;
     const q = e.qpos();
     for (let j = 0; j < m.njnt; j++) {
       if (jtype[j] === 0) continue;
@@ -95,6 +106,10 @@ test('validazione 60 s simulati dopo riscaldamento', async () => {
     noAssistInFlight: flightExternalTicks === 0 && cycles.every((c) => c.flightAssistTicks === 0) && sim.flightAssistViolations === 0,
     jointLimits: worstLimit.value < 0.05,
     ballistic: maxBallisticAccErr < 1e-6,
+    // Corsa saltellata: fasi di volo presenti, appoggi alternati, nessun doppio appoggio prolungato.
+    joggingFlightPhase: support.flight / (support.flight + support.single + support.double) > 0.15,
+    joggingAlternation: support.switches >= MEASURED * 2,
+    joggingNoDoubleSupport: support.double / (support.flight + support.single + support.double) < 0.02,
   };
   const wasm = readFileSync(createRequire(import.meta.url).resolve('@mujoco/mujoco/mujoco.wasm'));
   const results = {
@@ -123,6 +138,11 @@ test('validazione 60 s simulati dopo riscaldamento', async () => {
       gait: {
         pelvisVerticalRangeM: gait.pelvisMax - gait.pelvisMin,
         footLiftM: gait.footMax.map((x, k) => x - gait.footMin[k]),
+        flightFraction: support.flight / (support.flight + support.single + support.double),
+        singleSupportFraction: support.single / (support.flight + support.single + support.double),
+        doubleSupportFraction: support.double / (support.flight + support.single + support.double),
+        supportSwitches: support.switches,
+        stepFrequencyHz: sim.config.athlete.stepFrequency,
       },
       tickDurationMs: tickP,
     },
