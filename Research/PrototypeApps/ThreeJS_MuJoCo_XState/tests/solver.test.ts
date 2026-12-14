@@ -136,6 +136,23 @@ describe('simulazione completa con solver reale', () => {
     }
     expect(flightAssist).toBe(0);
     expect(sim.flightAssistViolations).toBe(0);
+    // Target diversi a ogni rilancio, entro ±1 m dal nominale; apice valutato sul proprio target.
+    const targets = cycles.map((c) => c.target);
+    expect(new Set(targets.map((t) => t.toFixed(3))).size).toBeGreaterThan(cycles.length / 2);
+    for (const t of targets) expect(Math.abs(t - sim.nominalTargetZ)).toBeLessThanOrEqual(1);
+    // Braccia a riposo lungo i fianchi in ogni volo e pronte in ricezione con margine.
+    for (const c of cycles) {
+      expect(c.restReached).toBe(true);
+      expect(c.minPalmZ).toBeLessThan(1.0);
+      expect(c.readyLead).toBeGreaterThanOrEqual(sim.config.juggle.prepMargin);
+    }
+    // Registro delle transizioni: corsa e braccia attraversano tutti i propri stati.
+    const entered = new Set(sim.telemetry.transitions.toArray().map((t) => `${t.region}:${t.to}`));
+    for (const s of ['leftStance.absorb', 'leftStance.pushOff', 'flightAfterLeft', 'rightStance.absorb', 'rightStance.pushOff', 'flightAfterRight'])
+      expect(entered).toContain(`locomotion:${s}`);
+    for (const s of ['lowering', 'rest', 'raising', 'anticipate', 'handling.contact', 'handling.push', 'handling.release'])
+      expect(entered).toContain(`arms:${s}`);
+    for (const s of ['rising', 'falling', 'held']) expect(entered).toContain(`ball:${s}`);
     // Penetrazione nei limiti articolari (vincoli soft): al più qualche centesimo di radiante.
     expect(worstLimit).toBeLessThan(0.05);
     sim.dispose();
@@ -187,7 +204,7 @@ describe('simulazione completa con solver reale', () => {
     miss.dispose();
 
     const cfg = structuredClone(DEFAULT_CONFIG);
-    cfg.juggle.targetHeadMultiple = 10; // ~ 19,8 m: oltre la velocità massima di rilascio
+    cfg.juggle.targetHeadMultiple = 10; // ~ 19,8 m (+1 m): oltre la velocità massima di rilascio
     const far = new Simulation(mj, MODEL_XML, cfg);
     far.start();
     expect(far.state).toBe('halted');

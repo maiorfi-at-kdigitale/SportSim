@@ -14,8 +14,12 @@ const GEOM_CYLINDER = 5;
 const GEOM_BOX = 6;
 
 export interface SceneReferences {
-  targetZ: number;
+  /** Quota target nominale e scostamento massimo della quota estratta per ogni rilancio [m]. */
+  nominalTargetZ: number;
+  targetMaxDeviation: number;
   headReferenceZ: number;
+  /** Asse di palleggio (verticale davanti alla fronte). */
+  axis: { x: number; y: number };
 }
 
 /** Errore lanciato quando WebGL non è disponibile: l'interfaccia lo mostra come stato leggibile. */
@@ -38,6 +42,8 @@ export class SceneView {
   private readonly bodyMaterials: THREE.MeshStandardMaterial[] = [];
   private readonly resizeObserver: ResizeObserver;
   private skeletonVisible = false;
+  /** Anelli del target corrente e della sua tolleranza ±0,25 m (si spostano a ogni rilancio). */
+  private readonly targetRings: { mesh: THREE.Mesh; offset: number }[] = [];
 
   constructor(
     private readonly host: HTMLElement,
@@ -58,10 +64,10 @@ export class SceneView {
     this.scene.background = new THREE.Color(0xe8eef3);
     this.camera = new THREE.PerspectiveCamera(40, 1, 0.05, 100);
     this.camera.up.set(0, 0, 1);
-    // Inquadratura iniziale: corpo e apice (≈5,4 m) visibili insieme.
-    this.camera.position.set(7.8, -6.2, 3.4);
+    // Inquadratura iniziale: corpo e apici (5,4 ± 1 m) visibili insieme.
+    this.camera.position.set(9.0, -7.2, 3.9);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-    this.controls.target.set(0, 0, 2.75);
+    this.controls.target.set(0, 0, 3.15);
     this.controls.enableDamping = true;
     this.controls.update();
 
@@ -169,25 +175,40 @@ export class SceneView {
   }
 
   private addReferences(refs: SceneReferences): void {
+    const { x, y } = refs.axis;
+    const top = refs.nominalTargetZ + refs.targetMaxDeviation + 0.6;
     const axisMat = new THREE.LineDashedMaterial({ color: 0x495057, dashSize: 0.08, gapSize: 0.06 });
     const axis = new THREE.Line(
-      new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, refs.targetZ + 0.6)]),
+      new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(x, y, 0), new THREE.Vector3(x, y, top)]),
       axisMat,
     );
     axis.computeLineDistances();
     this.scene.add(axis);
-    const ring = (z: number, r: number, color: number) => {
+    const ring = (z: number, r: number, color: number, opacity = 0.9) => {
       const mesh = new THREE.Mesh(
         new THREE.RingGeometry(r, r + 0.025, 48),
-        new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: true, opacity: 0.9 }),
+        new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: true, opacity }),
       );
-      mesh.position.z = z;
+      mesh.position.set(x, y, z);
       this.scene.add(mesh);
+      return mesh;
     };
-    ring(refs.targetZ, 0.3, 0xc92a2a); // quota target
-    ring(refs.targetZ - 0.25, 0.22, 0xffa8a8); // tolleranza -0,25 m
-    ring(refs.targetZ + 0.25, 0.22, 0xffa8a8); // tolleranza +0,25 m
+    ring(refs.nominalTargetZ, 0.36, 0x868e96, 0.7); // target nominale (zTesta + 2H)
+    ring(refs.nominalTargetZ - refs.targetMaxDeviation, 0.2, 0xadb5bd, 0.6); // estremi della gaussiana (±3σ)
+    ring(refs.nominalTargetZ + refs.targetMaxDeviation, 0.2, 0xadb5bd, 0.6);
+    for (const [offset, r, color] of [
+      [0, 0.3, 0xc92a2a], // target del rilancio corrente
+      [-0.25, 0.22, 0xffa8a8], // tolleranza -0,25 m
+      [0.25, 0.22, 0xffa8a8], // tolleranza +0,25 m
+    ] as const) {
+      this.targetRings.push({ mesh: ring(refs.nominalTargetZ + offset, r, color), offset });
+    }
     ring(refs.headReferenceZ, 0.18, 0x5f3dc4); // riferimento testa
+  }
+
+  /** Sposta gli anelli del target sulla quota estratta per il rilancio corrente. */
+  setTarget(z: number): void {
+    for (const r of this.targetRings) r.mesh.position.z = z + r.offset;
   }
 
   setSkeletonVisible(on: boolean): void {

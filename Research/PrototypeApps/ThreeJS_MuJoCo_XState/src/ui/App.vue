@@ -4,7 +4,9 @@ import loadMujoco from '@mujoco/mujoco';
 import wasmUrl from '@mujoco/mujoco/mujoco.wasm?url';
 import modelXml from '../model/athlete.xml?raw';
 import { AppRuntime, type RuntimeStatus } from '../app/runtime';
+import { stateTree } from '../machine/simMachine';
 import { it as t } from '../i18n/it';
+import StateTreeNode from './StateTreeNode.vue';
 
 const host = ref<HTMLElement | null>(null);
 const status = shallowRef<RuntimeStatus | null>(null);
@@ -26,6 +28,28 @@ const running = computed(() => s.value?.state === 'running');
 const canStart = computed(() => s.value?.state === 'ready' || s.value?.state === 'paused');
 const canReset = computed(() => !!s.value && s.value.state !== 'loading' && !(s.value.state === 'error' && !runtime.value?.sim));
 const apex = computed(() => s.value?.lastCycle);
+
+// Albero statico della macchina e insieme dei nodi attivi (tutti i prefissi delle foglie attive).
+const tree = stateTree();
+const prefixes = (paths: string[]) => {
+  const set = new Set<string>();
+  for (const p of paths) {
+    const parts = p.split('.');
+    for (let i = 1; i <= parts.length; i++) set.add(parts.slice(0, i).join('.'));
+  }
+  return set;
+};
+const activeNodes = computed(() => prefixes(s.value?.activePaths ?? [s.value?.state ?? 'loading']));
+const historyNodes = computed(() => prefixes(s.value?.historyPaths ?? []));
+const transitions = computed(() => [...(s.value?.recentTransitions ?? [])].reverse().slice(0, 8));
+const stateLabel = (region: string, v: string | null) => {
+  if (v === null) return t.none;
+  if (region === 'locomotion') return t.locomotionPhases[v] ?? v;
+  if (region === 'ball') return t.ballPhases[v] ?? v;
+  if (region === 'arms') return t.phases[v.replace('handling.', '')] ?? v;
+  return t.states[v] ?? v;
+};
+const sec = (v: number | undefined) => (v === undefined || !Number.isFinite(v) ? t.none : `${v.toFixed(2)} s`);
 
 function toggleRun() {
   if (running.value) runtime.value?.pause();
@@ -90,19 +114,29 @@ function exportJson() {
         <dl aria-live="off">
           <dt>{{ t.state }}</dt>
           <dd data-testid="hud-state">{{ t.states[s?.state ?? 'loading'] }}</dd>
+          <dt>{{ t.locomotion }}</dt>
+          <dd data-testid="hud-locomotion">{{ s?.locomotion ? t.locomotionPhases[s.locomotion] : t.none }}</dd>
+          <dt>{{ t.feet }}</dt>
+          <dd>{{ s?.state === 'running' || s?.state === 'paused' ? t.feetStates[s?.feet ?? 'none'] : t.none }}</dd>
           <dt>{{ t.phase }}</dt>
           <dd data-testid="hud-phase">{{ s?.phase ? t.phases[s.phase] : t.none }}</dd>
+          <dt>{{ t.ballPhase }}</dt>
+          <dd data-testid="hud-ball-phase">{{ s?.ballPhase ? t.ballPhases[s.ballPhase] : s?.phase ? t.ballPhases.held : t.none }}</dd>
+          <dt>{{ t.timeToCatch }}</dt>
+          <dd>{{ s?.ballPhase ? sec(s?.timeToCatch) : t.none }}</dd>
           <dt>{{ t.simTime }}</dt>
           <dd>{{ s?.time !== undefined ? `${s.time.toFixed(2)} s` : t.none }}</dd>
           <dt>{{ t.target }}</dt>
-          <dd class="target">{{ m(s?.targetZ) }}</dd>
+          <dd class="target" data-testid="hud-target">{{ m(s?.targetZ) }}</dd>
+          <dt>{{ t.targetNominal }}</dt>
+          <dd>{{ m(s?.nominalTargetZ) }}</dd>
           <dt>{{ t.ballZ }}</dt>
           <dd data-testid="hud-ball">{{ m(s?.ballZ) }}</dd>
           <dt>{{ t.headRef }}</dt>
           <dd class="head">{{ m(s?.headReferenceZ) }} <small>({{ t.headNow }} {{ m(s?.headZ) }})</small></dd>
           <dt>{{ t.lastApex }}</dt>
           <dd data-testid="hud-apex">
-            {{ apex ? `${apex.apex.toFixed(2)} m (${apex.apexError >= 0 ? '+' : ''}${apex.apexError.toFixed(2)} m)` : t.none }}
+            {{ apex ? `${apex.apex.toFixed(2)} m / ${apex.target.toFixed(2)} m (${apex.apexError >= 0 ? '+' : ''}${apex.apexError.toFixed(2)} m)` : t.none }}
           </dd>
           <dt>{{ t.lastContact }}</dt>
           <dd>{{ apex ? ms(apex.contactDuration * 1000) : t.none }}</dd>
@@ -120,6 +154,23 @@ function exportJson() {
         <p v-if="s?.fault" class="fault" role="alert">
           <strong>{{ t.fault }}:</strong> {{ t.faults[s.fault] ?? s.fault }}. {{ t.resetHint }}
         </p>
+      </section>
+
+      <section aria-labelledby="machine-title" class="machine">
+        <h2 id="machine-title">{{ t.machine }}</h2>
+        <p class="hint">{{ t.machineHint }}</p>
+        <ul class="state-tree" data-testid="state-tree">
+          <StateTreeNode v-for="c in tree.children" :key="c.path" :node="c" :active="activeNodes" :remembered="historyNodes" />
+        </ul>
+        <h3>{{ t.transitions }}</h3>
+        <ol class="transitions" data-testid="transitions" aria-live="off">
+          <li v-for="(tr, i) in transitions" :key="`${tr.tick}-${tr.region}-${i}`">
+            <span class="time">{{ tr.time.toFixed(3) }} s</span>
+            <span class="region">{{ t.regions[tr.region] ?? tr.region }}</span>
+            {{ stateLabel(tr.region, tr.from) }} → <strong>{{ stateLabel(tr.region, tr.to) }}</strong>
+          </li>
+          <li v-if="!transitions.length">{{ t.none }}</li>
+        </ol>
       </section>
 
       <section aria-labelledby="perf-title">

@@ -47,6 +47,22 @@ dd.target { color: #a51111; font-weight: 600; }
 dd.head { color: #4c2fa8; }
 dd.small, dd small { font-size: 0.8rem; }
 .fault { margin-top: 0.6rem; padding: 0.5rem; border-radius: 6px; background: #fff5f5; border: 1px solid #c92a2a; color: #a51111; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.machine .hint { margin: 0 0 0.3rem; font-size: 0.8rem; color: #495057; }
+.machine h3 { font-size: 0.85rem; margin: 0.6rem 0 0.25rem; }
+.state-tree, .state-tree ul { list-style: none; margin: 0; padding-left: 0.9rem; font-size: 0.8rem; }
+.state-tree { padding-left: 0; }
+.state-tree li { color: #495057; line-height: 1.35; }
+.state-tree li.active > .node { color: #0b4f2a; font-weight: 700; }
+.state-tree .marker { display: inline-block; width: 1em; color: #868e96; }
+.state-tree li.active > .node .marker { color: #2b8a3e; }
+.state-tree li.remembered > .node { color: #1c3d5a; font-style: italic; }
+.state-tree li.remembered > .node .marker { color: #1c3d5a; }
+.state-tree .parallel { color: #1c3d5a; font-weight: 600; }
+.transitions { margin: 0; padding-left: 0; list-style: none; font-size: 0.78rem; font-variant-numeric: tabular-nums; }
+.transitions li { padding: 0.1rem 0; border-bottom: 1px solid #f1f3f5; }
+.transitions .time { color: #495057; margin-right: 0.35rem; }
+.transitions .region { display: inline-block; min-width: 3.8rem; font-weight: 600; color: #1c3d5a; }
 @media (max-width: 900px) {
   .layout { grid-template-columns: 1fr; grid-template-rows: auto 60vh auto; grid-template-areas: 'top' 'stage' 'panel'; height: auto; }
   .panel { border-left: none; border-top: 1px solid #ced4da; }

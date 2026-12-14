@@ -1,10 +1,15 @@
 # Prototipo: corsa sul posto e palleggio verticale (Three.js + MuJoCo + XState)
 
 Applicazione browser locale: un atleta articolato corre sul posto e rilancia ripetutamente un
-pallone da pallavolo sulla verticale della testa, con quota target `zTestaRiferimento + 2·H`
-(≈ 5,40 m dal suolo). La fisica è calcolata dal **solver MuJoCo WASM ufficiale**
+pallone da pallavolo. Ricezione e rilancio avvengono con la schiena leggermente inclinata
+all'indietro e le mani davanti e sopra la fronte, nella direzione dello sguardo. Dopo ogni
+rilancio le braccia tornano a riposo lungo i fianchi e risalgono in posa di ricezione con
+margine prima che il pallone ricada. La quota target nominale è `zTestaRiferimento + 2·H`
+(≈ 5,40 m dal suolo); a ogni rilancio la quota viene estratta da una gaussiana con
+σ = 1/3 m (±1 m = 3σ). La fisica è calcolata dal **solver MuJoCo WASM ufficiale**
 (`@mujoco/mujoco` 4.1.0, build single-thread); Three.js disegna le pose lette dal solver;
-XState governa stati dell'applicazione e fasi del palleggio.
+XState governa l'applicazione e due sottomacchine concorrenti: la corsa sul posto e la gestione
+del pallone.
 
 > Dimostrazione meccanica controllata: **non** è un modello clinico, né una simulazione di
 > muscoli, né equilibrio libero o locomozione biomeccanicamente validata (vedi «Limiti»).
@@ -25,7 +30,7 @@ npm run dev            # http://127.0.0.1:5173
 | Comando | Cosa fa |
 | --- | --- |
 | `npm run typecheck` | `vue-tsc --noEmit` su sorgenti, test e script |
-| `npm test` | Vitest: unità (IK, ring buffer, passo fisso, macchina XState) + test con il solver reale |
+| `npm test` | Vitest: unità (IK, target gaussiano, ring buffer, passo fisso, macchina XState) + test con il solver reale |
 | `npm run validate` | 5 s di riscaldamento + 60 s simulati con il solver reale → `validation/results.json` |
 | `npm run build` | typecheck + build di produzione in `dist/` |
 | `npm run preview` | serve `dist/` su http://127.0.0.1:4173 |
@@ -38,11 +43,22 @@ senza le librerie di sistema di Chromium vedi la nota in `VALIDATION.md`.
 
 Italiano predefinito (`src/i18n/it.ts`). Controlli: **Avvia / Pausa / Riprendi**, **Reset**,
 velocità **0,25× / 1×** (cambia solo quanto tempo simulato si consuma per frame, non `dt`),
-**scheletro e giunti** on/off, **esporta telemetria JSON**. HUD: stato, fase, tempo simulato,
-quota target, quota reale del pallone, riferimento testa (eretta) e testa attuale, apice e
-contatto dell'ultimo ciclo, contatto in corso, presa attiva, assistenza orizzontale, modalità di
-stabilizzazione, fps e durata tick p50/p95. Nella scena: asse verticale tratteggiato sulla testa,
-anello rosso alla quota target con anelli ±0,25 m, anello viola al riferimento testa, anello
+**scheletro e giunti** on/off, **esporta telemetria JSON**. HUD: stato, fase della corsa
+(appoggio sx/dx con ammortizzazione o spinta, volo), piedi al suolo secondo i contatti del
+solver, fase di braccia e mani, stato del pallone (in salita, in discesa, nelle mani), impatto
+previsto, tempo simulato, target del rilancio corrente e target nominale, quota reale del
+pallone, riferimento testa (eretta) e testa attuale, apice dell'ultimo ciclo rispetto al suo
+target, contatto, presa attiva, assistenza orizzontale, modalità di stabilizzazione, fps e durata
+tick p50/p95. In pausa l'HUD mostra le fasi conservate nella history della macchina.
+
+Pannello **Macchina a stati (XState)**: albero completo degli stati ricavato dalla definizione
+della macchina, con gli stati attivi evidenziati (● e grassetto, `aria-current` sulle foglie),
+le regioni concorrenti marcate «∥» e, in pausa, gli stati conservati nella history (◐). Sotto,
+le ultime 8 transizioni per regione (App, Corsa, Pallone, Braccia) con il tempo simulato.
+
+Nella scena: asse di palleggio tratteggiato (davanti alla fronte), anello rosso alla quota target
+del rilancio corrente con anelli ±0,25 m (si spostano a ogni rilancio), anello grigio al target
+nominale e anelli grigi chiari agli estremi ±1 m, anello viola al riferimento testa, anello
 ciano a terra sotto il pallone. Camera orbitabile (trascina / rotella).
 
 Accessibilità: pulsanti e controlli nativi con etichette, ordine di tabulazione logico (il primo
@@ -64,15 +80,17 @@ src/
   model/config.ts         SimulationConfig tipizzata + releaseSpeed()
   physics/engine.ts       PhysicsEngine: init modello, passo, contatti, attuazione, presa, snapshot, dispose
   controller/gait.ts      corsa saltellata sul posto (appoggio singolo + fase di volo)
-  controller/kinematics.ts IK/FK analitica del braccio
-  controller/controller.ts JuggleController: riferimenti articolari, piano di contatto, rilascio, assistenza
-  machine/simMachine.ts   statechart XState (app + regioni concorrenti corsa/palleggio)
+  controller/kinematics.ts IK/FK analitica del braccio, apertura gomiti fattibile, cambio di riferimento
+  controller/targets.ts   quota target per rilancio: gaussiana troncata riproducibile (mulberry32)
+  controller/controller.ts JuggleController: riferimenti articolari, braccia, schiena, piano di contatto, rilascio, assistenza
+  machine/simMachine.ts   statechart XState: app + sottomacchine corsa / gestione del pallone
   telemetry/telemetry.ts  RingBuffer, campioni per tick, CycleMetrics, export JSON
   sim/simulation.ts       Simulation: un tick = osserva → macchina → controllore → solver
   sim/fixedStep.ts        accumulatore a passo fisso con limite di sottopassi
   app/runtime.ts          unico ciclo requestAnimationFrame, pausa su tab nascosta, export
   view/sceneView.ts       Three.js: geometrie dai geom del modello, luci, pavimento, riferimenti, scheletro
   ui/App.vue              HUD e controlli (Vue 3)
+  ui/StateTreeNode.vue    albero degli stati con stati attivi e conservati in pausa
 ```
 
 Contratti principali (in `physics/engine.ts`, `model/config.ts`, `telemetry/telemetry.ts`):
@@ -84,9 +102,12 @@ Corpi, giunti, geom, siti, tendini, vincoli e attuatori sono risolti **per nome*
 
 Sequenza di un tick (`Simulation.tick`, passo fisso `dt`):
 
-1. legge dal solver contatti (con forze `mj_contactForce`), stato del pallone, testa e spalle;
+1. legge dal solver contatti (con forze `mj_contactForce`), stato del pallone, testa, spalle,
+   orientamento del tronco e piedi al suolo; calcola il tempo balistico all'impatto e la fase
+   del passo di riferimento;
 2. il controllore valuta la decisione di rilascio; la macchina XState riceve `TICK` con
-   l'osservazione e aggiorna la fase (eventi e timeout sono contati in **tick simulati**);
+   l'osservazione e aggiorna corsa e gestione del pallone (eventi e timeout sono contati in
+   **tick simulati**); ogni cambio di stato per regione finisce nel registro delle transizioni;
 3. il controllore calcola i riferimenti degli attuatori per la fase corrente;
 4. il simulatore attiva/disattiva la presa (solo dopo contatto reale) e l'assistenza orizzontale
    (solo con presa attiva in `contact`/`push`), poi esegue `mj_step`;
@@ -96,6 +117,42 @@ Sequenza di un tick (`Simulation.tick`, passo fisso `dt`):
 Il renderer non è autorevole: a ogni frame copia `geom_xpos`/`geom_xmat` (e `xanchor`/`xpos`
 per lo scheletro) dal solver. `dispose()` libera modello/dati WASM, buffer, geometrie,
 materiali e contesto WebGL.
+
+## Macchina a stati
+
+```
+sim
+├─ loading · ready · paused · halted · error
+└─ running                                   ∥ due sottomacchine concorrenti
+   ├─ locomotion (corsa sul posto)
+   │  ├─ leftStance  ─ absorb → pushOff       appoggio sinistro: ammortizzazione, spinta
+   │  ├─ flightAfterLeft                      volo
+   │  ├─ rightStance ─ absorb → pushOff
+   │  └─ flightAfterRight
+   └─ juggle (gestione del pallone)
+      ├─ free                                 ∥ pallone libero
+      │  ├─ ball: rising → falling            balistica (apice: vz < 0)
+      │  └─ arms: lowering → rest → raising → anticipate
+      └─ handling: contact → push → release   pallone nelle mani
+```
+
+- **Corsa**: guidata dalla fase del passo di riferimento (`gaitAt`): appoggio → `pushOff` dal
+  punto più basso dell'avvallamento (metà appoggio) → volo all'inizio della fase di volo →
+  appoggio dell'altro piede. I piedi al suolo misurati dal solver sono registrati a parte.
+- **Braccia**: dopo il rilascio (`release` → `free`) le braccia scendono a riposo
+  (`lowering`, 0,45 s) e restano lungo i fianchi (`rest`). Quando il tempo balistico previsto
+  fino alla quota di presa scende sotto `raiseDuration + prepMargin` = 0,45 + 0,25 s, salgono in
+  posa di ricezione (`raising`, 0,45 s) e restano pronte (`anticipate`) almeno 0,25 s prima
+  dell'impatto. Con un volo breve la risalita interrompe la discesa. Un contatto reale ha sempre
+  la precedenza sulle transizioni delle braccia nello stesso tick.
+- **Pallone**: `rising` → `falling` all'apice; in `handling` la regione balistica non esiste e il
+  registro riporta lo stato «held».
+- **Pausa**: una history profonda figlia di `running` ripristina insieme corsa e pallone.
+
+Telemetria della macchina (export JSON e `validation/results.json`): registro delle transizioni
+(`{tick, time, region, from, to, event}`, ring buffer da 4096), tick trascorsi in ogni stato
+foglia e numero di ingressi per stato. I campioni per tick includono anche fase della corsa,
+stato del pallone, piedi al suolo e target corrente.
 
 Loop: un solo `requestAnimationFrame` creato all'inizializzazione; Avvia/Pausa/Reset cambiano
 solo lo stato della macchina (verificato: `activeLoops = 1` dopo avvii e reset ripetuti).
@@ -108,10 +165,17 @@ L'accumulatore consuma al massimo `maxFrameDelta = 0,1 s` reali per frame e al m
   `camera.up = (0,0,1)`): le pose del solver sono usate senza conversione di assi.
 - L'atleta guarda verso +X; sinistra = +Y (suffisso `_sx`), destra = −Y (`_dx`).
 - Quaternioni nell'ordine MuJoCo (w, x, y, z).
-- «Testa di riferimento» = sito `sommita_testa` in posa eretta a t = 0 (1,80 m). Il target
-  (centro del pallone) è fisso: `zTarget = zTestaRiferimento + 2·H = 5,40 m`, indipendente dal
-  sobbalzo della corsa. **Non** è 2H dal suolo.
-- Errore orizzontale = distanza in XY tra centro del pallone e sommità **attuale** della testa.
+- «Testa di riferimento» = sito `sommita_testa` in posa eretta a t = 0 (1,80 m). Target
+  nominale (centro del pallone): `zTestaRiferimento + 2·H = 5,40 m`, indipendente dal sobbalzo
+  della corsa. **Non** è 2H dal suolo.
+- **Target per rilancio**: al primo contatto di ogni ciclo si estrae
+  `zTarget = 5,40 m + N(0, σ²)` con σ = 1/3 m, troncata a ±1 m (3σ, campioni oltre scartati e
+  ripetuti). Generatore riproducibile (`targetSeed`), ri-inizializzato a ogni Reset. L'apice di
+  ogni ciclo è confrontato con il **suo** target.
+- **Asse di palleggio**: verticale fissa in `x = xTestaRiferimento + 0,03 m`, `y = 0`. Con la
+  schiena inclinata all'indietro la testa arretra, quindi l'asse cade davanti alla fronte. Il
+  pallone parte fermo su questo asse.
+- Errore orizzontale = distanza in XY tra centro del pallone e asse di palleggio.
 
 ## Parametri principali (`src/model/config.ts`)
 
@@ -124,17 +188,24 @@ L'accumulatore consuma al massimo `maxFrameDelta = 0,1 s` reali per frame e al m
 | frequenza passi | 2,7 passi/s | `athlete.stepFrequency` |
 | appoggio / volo per passo | 65 % / 35 % (0,241 s / 0,130 s) | `athlete.stanceFraction`: nessun doppio appoggio |
 | ginocchio all'atterraggio, calcio del tallone, spinta di punta | 0,35 rad, +1,3 rad, 0,30 rad | `touchdownKnee`, `kneeLift`, `toePush` |
-| apertura gomiti (swivel) | 0,40 rad | `athlete.elbowSwivel`: gomiti a ≈ 0,55 m (spalle 0,38 m) |
-| quota di presa / frenata / spinta | 2,10 m / 0,10 m / 0,16 m | centro pallone |
+| apertura gomiti (swivel) | ≤ 0,40 rad | `athlete.elbowSwivel`, ridotta se serve a restare nei limiti della spalla: gomiti a ≈ 0,46 m in presa (spalle 0,38 m) |
+| inclinazione schiena / estensione collo | 0,18 rad (≈ 10,7° misurati) / 0,82 rad | `backLean`, `neckExtension`; a riposo 0 / 0,25 rad |
+| target nominale / σ / troncamento | 5,40 m / 1/3 m / ±1 m | `targetHeadMultiple`, `targetSigma`, `targetMaxDeviation` |
+| asse di palleggio | +0,03 m in X | `contactForward` rispetto alla testa eretta |
+| discesa / risalita braccia / margine | 0,45 s / 0,45 s / 0,25 s | `lowerDuration`, `raiseDuration`, `prepMargin` |
+| posa di riposo delle braccia | abd 0,22, flex 0,05, gomito 0,45 rad; oscillazione ±0,15 rad | `restArm`, `restArmSwing` (in controfase con le gambe) |
+| quota di presa / frenata / spinta | 2,08 m / 0,10 m / 0,16 m | centro pallone |
+| sincronizzazione mani | 0,6 × velocità del pallone, corsa ≤ 0,12 m | `syncRatio`, `syncDepth` |
 | `contactGoal` / `contactTimeout` | 0,120 s / 0,200 s | obiettivo progettuale / mancato rilancio |
 | `gripForceLimit` | 400 N | oltre: presa rilasciata e evento registrato |
 | `assistMaxHorizontal` | 40 N | PD `assistKp = 2000 N/m`, `assistKd = 60 N·s/m` |
 | `maxReleaseSpeed` | 12 m/s | oltre: target irraggiungibile |
 
 Velocità di rilascio prevista: `vRilascio = sqrt(2·g·(zTarget − zRilascio))`; dalla quota di
-rilascio misurata (≈ 2,05 m) servono ≈ 8,1 m/s (da 1,80 m servirebbero 8,40 m/s). È una
-previsione balistica usata per decidere *quando* rilasciare: dopo il rilascio il pallone è
-lasciato al solver.
+rilascio misurata (≈ 2,08 m) servono ≈ 8,1 m/s per il target nominale e 6,8–8,8 m/s per i target
+estratti nella validazione (da 1,80 m verso 5,40 m servirebbero 8,40 m/s). È una previsione
+balistica usata per decidere *quando* rilasciare: dopo il rilascio il pallone è lasciato al
+solver. Il controllo di raggiungibilità all'avvio usa il target più alto estraibile (6,40 m).
 
 ## Modello MJCF
 
@@ -146,7 +217,7 @@ Masse esplicite per geom, inerzie calcolate da MuJoCo (tutte positive, verificat
 | --- | --- | --- | --- | --- |
 | root_z | bacino | slide | 0 0 1 | −0,25 … 0,10 m |
 | lombare_flex / lombare_lat | tronco | hinge | Y / X | −17°…29° / ±17° |
-| collo_flex | collo | hinge | Y | ±23° |
+| collo_flex | collo | hinge | Y | −52°…23° (estensione ampliata per guardare le mani) |
 | spalla_abd / spalla_flex / spalla_rot (×2) | omero | hinge | ±X / −Y / ±Z | −29°…92° / −46°…178° / ±57° |
 | gomito (×2) | avambraccio | hinge | −Y | 0°…149° |
 | polso_flex / polso_dev (×2) | mano | hinge | −Y / ±X | −92°…69° / ±23° |
@@ -177,10 +248,27 @@ oscillazione verticale del bacino ≈ 7,4 cm, sollevamento dei piedi ≈ 0,29 m.
 cinematico imposto ai giunti e allo slide del bacino: il corpo non si regge da solo,
 **non è equilibrio libero né locomozione validata**. La modalità è mostrata nell'HUD.
 
-**Gomiti aperti**: l'IK del braccio usa i 4 gradi di libertà (abduzione, flessione e rotazione
-della spalla, gomito) e ruota il gomito di 0,40 rad attorno alla retta spalla-polso verso
-l'esterno; il polso resta sul bersaglio e i due giunti del polso mantengono la mano verticale.
-Il riferimento di abduzione è limitato a −0,45 rad (limite del giunto −0,50 rad).
+**Braccia, schiena e sguardo**:
+
+- *Ricezione e rilancio*: tronco inclinato all'indietro di 0,18 rad (giunto lombare) e collo
+  esteso di 0,82 rad. Le mani lavorano sull'asse di palleggio, davanti e sopra la fronte: all'impatto
+  i palmi sono 0,24–0,26 m davanti e 0,23–0,31 m sopra la visiera, e lo sguardo (asse della testa)
+  è a 0–3° dalla direzione del pallone (misure in VALIDATION).
+- *Riposo*: dopo il rilascio le mani si ritraggono sotto la quota di presa (scarto che decade
+  con costante di tempo 50 ms) e le braccia scendono lungo i fianchi in 0,45 s con profilo
+  smoothstep in spazio giunti. Intanto schiena e collo tornano eretti. A riposo le braccia
+  oscillano di ±0,15 rad in controfase con le gambe; i palmi scendono a ≈ 0,76 m da terra.
+- *Risalita*: interpolazione smoothstep in spazio giunti dalla posa corrente alla posa di
+  ricezione (calcolata con l'IK a ogni tick), mentre schiena e collo si inclinano di nuovo.
+- *IK nel riferimento del tronco*: le spalle sono figlie del tronco, quindi bersagli del polso,
+  velocità e verticale della mano vengono espressi nel riferimento del tronco misurato
+  (`toBodyFrame`). Senza questo, con la schiena inclinata, le mani si incrociano.
+- *Gomiti aperti*: l'IK a 4 gradi di libertà (abduzione, flessione e rotazione della spalla,
+  gomito) ruota il gomito verso l'esterno attorno alla retta spalla-polso. L'apertura è al più
+  0,40 rad: con le braccia in avanti l'apertura piena chiederebbe una rotazione dell'omero oltre
+  il fine corsa. Per questo una bisezione la riduce quanto basta a tenere |rotazione| ≤ 0,85 rad
+  e abduzione ≥ −0,42 rad (`feasibleSwivel`). Gomiti a ≈ 0,46 m in presa (0,55 m senza
+  inclinazione, 0,38 m senza apertura). Il riferimento di abduzione resta limitato a −0,45 rad.
 
 ## Presa temporanea e assistenza (dichiarate)
 
@@ -193,19 +281,29 @@ esplicite, limitate alla fase di contatto e registrate per ogni ciclo:
    `contact`/`push`, con la lunghezza corrente (nessun salto di posizione). Sostiene il pallone in
    verticale: la frenata e la spinta sono prodotte dal **movimento delle braccia attuate** che
    seguono un piano a accelerazione costante (frenata su 0,10 m, spinta su 0,16 m con
-   smussamento finale). Durante la presa il contatto mani↔pallone è sospeso (niente doppio
-   conteggio) e viene ripristinato appena le superfici si separano dopo il rilascio.
-   *Limite di forza*: 400 N (misurati dall'accelerazione del pallone calcolata dal solver; picco
-   osservato ≈ 377 N, mediana ≈ 205 N). *Rilascio*: quando la velocità verticale misurata raggiunge quella
-   necessaria (con anticipo di mezzo passo). *Durata*: misurata dai contatti/vincoli effettivi,
-   63–68 ms nella validazione; oltre 200 ms → anomalia «mancato rilancio».
+   smussamento finale). Il piano parte dalla velocità delle mani all'impatto, non da quella del
+   pallone: la differenza è assorbita dall'urto e dalla presa. Prima dell'impatto le mani
+   scendono incontro al pallone (fino a 0,6 × la sua velocità, corsa ≤ 0,12 m) a partire dalla
+   distanza residua che serve a raggiungere quella velocità proprio all'impatto. Il vincolo ha
+   `solref = 0,02 s` (prima 0,01 s): una presa più cedevole dimezza i picchi d'urto, che con le
+   braccia più distese superavano il limite di forza. Durante la presa il contatto mani↔pallone è
+   sospeso (niente doppio conteggio) e viene ripristinato appena le superfici si separano dopo il
+   rilascio.
+   *Limite di forza*: 400 N (misurati dall'accelerazione del pallone calcolata dal solver; picchi
+   osservati 210–341 N, mai raggiunto). *Rilascio*: quando la velocità verticale misurata
+   raggiunge quella necessaria per il target del ciclo (con anticipo di mezzo passo). *Durata*:
+   misurata dai contatti/vincoli effettivi, 74–84 ms nella validazione; oltre 200 ms → anomalia
+   «mancato rilancio».
 2. **Assistenza orizzontale**: con la presa attiva, la posizione orizzontale del pallone tra i
-   palmi è libera; una forza PD orizzontale (≤ 40 N, componente verticale sempre 0) la porta su un
-   riferimento che fa ricadere il pallone sull'asse della testa dopo un volo. Impulso registrato
-   per ciclo (0,03–0,12 N·s, contro ≈ 4 N·s di impulso verticale fornito dalle braccia).
+   palmi è libera; una forza orizzontale (≤ 40 N, componente verticale sempre 0) la porta su un
+   riferimento che fa ricadere il pallone sull'asse di palleggio dopo un volo. La forza è un PD
+   più la compensazione della spinta orizzontale del vincolo di presa misurata al passo
+   precedente. Con la schiena inclinata quella spinta vale qualche newton e, non compensata,
+   spostava la ricaduta di 10–18 cm. Impulso registrato per ciclo 0,11–0,24 N·s, contro
+   ≈ 4 N·s di impulso verticale fornito dalle braccia.
 
 In volo nessuna forza esterna e nessun vincolo agiscono sul pallone (verificato a ogni tick:
-0 tick violati su 28 685 di volo; accelerazione del pallone = g entro 1e-14 m/s²).
+0 tick violati su 57 239 di volo; accelerazione del pallone = g entro 1e-14 m/s²).
 
 ## Limiti scientifici
 
@@ -216,7 +314,11 @@ In volo nessuna forza esterna e nessun vincolo agiscono sul pallone (verificato 
   dell'atleta è un riferimento, non un salto prodotto dalle sole gambe.
 - Presa e assistenza orizzontale sono artifici di controllo dichiarati: il palleggio reale usa
   dita cedevoli e controllo visuo-motorio. L'ammortizzazione della presa dipende dal `solref`
-  scelto (0,01 s), non da misure.
+  scelto (0,02 s), non da misure.
+- Inclinazione della schiena, estensione del collo, posa di riposo e tempi di discesa e risalita
+  delle braccia sono riferimenti cinematici scelti a mano, non ottimizzati né misurati su atleti.
+- La distribuzione dei target è gaussiana troncata a ±3σ: la deviazione standard effettiva è
+  ≈ 0,986·σ; su 34 cicli la deviazione campionaria è una stima rumorosa.
 - Nessuna rotazione/effetto del pallone controllato, nessuna aerodinamica.
 - Solo Chromium testato (vedi VALIDATION); 60 fps sono un obiettivo, non una garanzia.
 

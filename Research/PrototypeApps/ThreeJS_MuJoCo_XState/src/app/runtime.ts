@@ -76,7 +76,12 @@ export class AppRuntime {
       return;
     }
     try {
-      this.view = new SceneView(host, this.sim.engine, { targetZ: this.sim.targetZ, headReferenceZ: this.sim.headReferenceZ });
+      this.view = new SceneView(host, this.sim.engine, {
+        nominalTargetZ: this.sim.nominalTargetZ,
+        targetMaxDeviation: this.config.juggle.targetMaxDeviation,
+        headReferenceZ: this.sim.headReferenceZ,
+        axis: this.sim.axis,
+      });
     } catch (e) {
       this.fatalError =
         e instanceof WebGLUnavailableError
@@ -106,6 +111,7 @@ export class AppRuntime {
     const delta = this.lastFrame === null ? 0 : (t - this.lastFrame) / 1000;
     this.lastFrame = t;
     if (sim.state === 'running') this.acc.advance(delta, () => sim.tick());
+    this.view?.setTarget(sim.targetZ);
     this.view?.render();
     this.fpsFrames++;
     if (t - this.fpsT0 >= 1000) {
@@ -149,6 +155,8 @@ export class AppRuntime {
     return s.telemetry.export({
       config: s.config,
       targetZ: s.targetZ,
+      nominalTargetZ: s.nominalTargetZ,
+      axis: s.axis,
       headReferenceZ: s.headReferenceZ,
       stabilization: STABILIZATION_MODE,
       status: s.status(),

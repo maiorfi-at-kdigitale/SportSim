@@ -24,6 +24,12 @@ export interface GaitTargets {
   rootZVel: number;
   /** Gamba in appoggio: 'sx', 'dx' oppure null durante la fase di volo (entrambi i piedi staccati). */
   support: 'sx' | 'dx' | null;
+  /** Avanzamento dell'appoggio in [0, 1) (0 = atterraggio, 0,5 = punto più basso), null in volo. */
+  stanceProgress: number | null;
+  /** Avanzamento della fase di volo in [0, 1), null in appoggio. */
+  flightProgress: number | null;
+  /** Fase della falcata (2 passi) in [0, 1): 0 = atterraggio del piede sinistro. */
+  stridePhase: number;
 }
 
 /** Distanza anca-caviglia per una flessione di ginocchio `knee` [rad]. */
@@ -133,5 +139,8 @@ export function gaitAt(time: number, cfg: SimulationConfig['athlete']): GaitTarg
     rootZ: hipZ - HIP_HEIGHT0,
     rootZVel: hipVz,
     support,
+    stanceProgress: tau < tS ? tau / tS : null,
+    flightProgress: tau < tS ? null : (tau - tS) / tF,
+    stridePhase: ((((steps % 2) + 2) % 2) / 2),
   };
 }

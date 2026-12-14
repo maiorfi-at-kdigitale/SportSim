@@ -109,6 +109,10 @@ export class PhysicsEngine {
     return this.requireId(this.mj.mjtObj.mjOBJ_BODY.value, name);
   }
 
+  siteId(name: string): number {
+    return this.requireId(this.mj.mjtObj.mjOBJ_SITE.value, name);
+  }
+
   jointId(name: string): number {
     return this.requireId(this.mj.mjtObj.mjOBJ_JOINT.value, name);
   }
@@ -121,9 +125,12 @@ export class PhysicsEngine {
     return this.model.opt.timestep;
   }
 
-  reset(ballHeight?: number): void {
+  /** Stato iniziale del modello; il pallone (fermo) può essere posto in (ballX, ballY, ballHeight). */
+  reset(ballHeight?: number, ballX?: number, ballY?: number): void {
     this.mj.mj_resetData(this.model, this.data);
     if (ballHeight !== undefined) this.data.qpos[this.ballQposAdr + 2] = ballHeight;
+    if (ballX !== undefined) this.data.qpos[this.ballQposAdr] = ballX;
+    if (ballY !== undefined) this.data.qpos[this.ballQposAdr + 1] = ballY;
     (this.data.xfrc_applied as Float64Array).fill(0);
     if (this.grips) {
       this.setGrip(false);
@@ -252,6 +259,16 @@ export class PhysicsEngine {
     const s = this.data.site_xpos as Float64Array;
     const o = this.headTopSiteId * 3;
     return { x: s[o], y: s[o + 1], z: s[o + 2] };
+  }
+
+  sitePosition(id: number): Vec3 {
+    const s = this.data.site_xpos as Float64Array;
+    return { x: s[id * 3], y: s[id * 3 + 1], z: s[id * 3 + 2] };
+  }
+
+  /** Orientamento del corpo nel mondo (matrice 3×3 per righe). */
+  bodyRotation(id: number): Float64Array {
+    return (this.data.xmat as Float64Array).slice(id * 9, id * 9 + 9);
   }
 
   bodyPosition(id: number): Vec3 {

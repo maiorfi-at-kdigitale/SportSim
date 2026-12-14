@@ -49,6 +49,14 @@ export interface TelemetrySample {
   contactDuration: number;
   phase: string;
   state: string;
+  /** Stato della sottomacchina della corsa (es. `leftStance.absorb`). */
+  locomotion: string | null;
+  /** Stato balistico del pallone (`rising`, `falling`, `held`). */
+  ball: string | null;
+  /** Piedi al suolo misurati dai contatti del solver. */
+  feet: 'none' | 'sx' | 'dx' | 'both';
+  /** Quota target del rilancio corrente [m]. */
+  targetZ: number;
   /** Presa temporanea attiva nel passo. */
   grip: boolean;
   /** Modulo dell'assistenza orizzontale applicata nel passo [N]. */
@@ -59,6 +67,8 @@ export interface TelemetrySample {
 
 export interface CycleMetrics {
   index: number;
+  /** Quota target estratta per questo rilancio [m]. */
+  target: number;
   /** Quota massima del centro pallone nel volo successivo al rilascio [m]. */
   apex: number;
   apexError: number;
@@ -78,6 +88,12 @@ export interface CycleMetrics {
   releaseHeight: number;
   /** Tick di volo con presa attiva (deve essere 0). */
   flightAssistTicks: number;
+  /** Le braccia hanno raggiunto la posa di riposo durante il volo. */
+  restReached: boolean;
+  /** Quota minima dei palmi durante il volo [m] (braccia lungo i fianchi). */
+  minPalmZ: number;
+  /** Anticipo con cui le braccia erano pronte in ricezione prima del contatto successivo [s]. */
+  readyLead: number;
   startTick: number;
   endTick: number;
 }
@@ -94,22 +110,52 @@ export interface CycleInProgress {
   maxHorizontal: number;
   flightAssistTicks: number;
   inFlight: boolean;
+  target: number;
+  restReached: boolean;
+  minPalmZ: number;
+  /** Tempo d'ingresso in `anticipate` durante il volo (NaN se non raggiunto). */
+  readyAt: number;
+}
+
+/** Transizione di una regione della macchina a stati. */
+export interface TransitionRecord {
+  tick: number;
+  time: number;
+  region: string;
+  from: string | null;
+  to: string | null;
+  event: string;
 }
 
 export class Telemetry {
   readonly samples: RingBuffer<TelemetrySample>;
   readonly cycles: RingBuffer<CycleMetrics>;
+  readonly transitions: RingBuffer<TransitionRecord>;
+  /** Tick trascorsi in ciascuno stato foglia attivo (percorso completo) e numero di ingressi. */
+  readonly stateTicks = new Map<string, number>();
+  readonly stateEntries = new Map<string, number>();
   private cycleIndex = 0;
   tickDurationsMs: RingBuffer<number>;
 
-  constructor(capacity: number, cycleCapacity: number) {
+  constructor(capacity: number, cycleCapacity: number, transitionCapacity = 4096) {
     this.samples = new RingBuffer(capacity);
     this.cycles = new RingBuffer(cycleCapacity);
+    this.transitions = new RingBuffer(transitionCapacity);
     this.tickDurationsMs = new RingBuffer(4096);
   }
 
   record(s: TelemetrySample): void {
     this.samples.push(s);
+  }
+
+  recordTransition(t: TransitionRecord): void {
+    this.transitions.push(t);
+    if (t.to) this.stateEntries.set(`${t.region}:${t.to}`, (this.stateEntries.get(`${t.region}:${t.to}`) ?? 0) + 1);
+  }
+
+  /** Conta un tick per ciascuno stato foglia attivo. */
+  countStates(paths: readonly string[]): void {
+    for (const p of paths) this.stateTicks.set(p, (this.stateTicks.get(p) ?? 0) + 1);
   }
 
   closeCycle(c: Omit<CycleMetrics, 'index'>): CycleMetrics {
@@ -121,6 +167,9 @@ export class Telemetry {
   clear(): void {
     this.samples.clear();
     this.cycles.clear();
+    this.transitions.clear();
+    this.stateTicks.clear();
+    this.stateEntries.clear();
     this.tickDurationsMs.clear();
     this.cycleIndex = 0;
   }
@@ -132,6 +181,9 @@ export class Telemetry {
         ...extra,
         tickDurationMs: percentiles(this.tickDurationsMs.toArray()),
         cycles: this.cycles.toArray(),
+        stateTicks: Object.fromEntries(this.stateTicks),
+        stateEntries: Object.fromEntries(this.stateEntries),
+        transitions: this.transitions.toArray(),
         samples: this.samples.toArray(),
       },
       null,

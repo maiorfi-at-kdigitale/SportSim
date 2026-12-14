@@ -56,8 +56,10 @@ try {
     // Controllo e pausa nello stesso turno JS della pagina (stessa azione del pulsante Pausa):
     // a pochi fps un clic esterno arriverebbe troppo tardi rispetto all'apice.
     const paused = await page.evaluate(() => {
-      const e = window.__runtime.sim.engine;
-      if (e.ballPosition().z > 5.0 && e.ballVelocity().z > -1.5) {
+      const sim = window.__runtime.sim;
+      const e = sim.engine;
+      // Vicino all'apice del rilancio corrente (target estratto per ogni ciclo, 5,4 ± 1 m).
+      if (sim.telemetry.cycles.size > 0 && sim.status().ballPhase && e.ballPosition().z > sim.targetZ - 0.6 && e.ballVelocity().z > -1.5) {
         window.__runtime.pause();
         return true;
       }
@@ -67,6 +69,8 @@ try {
       await page.getByTestId('hud-state').filter({ hasText: 'In pausa' }).waitFor();
       await sleep(400);
       result.screenshotApexBallZ = await page.evaluate(() => window.__runtime.sim.engine.ballPosition().z);
+      result.screenshotTargetZ = await page.evaluate(() => window.__runtime.sim.targetZ);
+      result.screenshotArms = await hud('hud-phase');
       await page.screenshot({ path: new URL('screenshot-apice.png', OUT).pathname });
       await page.getByTestId('btn-run').click();
       await page.getByTestId('hud-state').filter({ hasText: 'In esecuzione' }).waitFor();
@@ -77,10 +81,69 @@ try {
   }
   result.checks.apexScreenshot = apexShot;
 
+  // Impatto: vista laterale ravvicinata (schiena inclinata, mani davanti alla fronte), poi camera ripristinata.
+  let contactShot = false;
+  const t1 = Date.now();
+  while (Date.now() - t1 < 40000) {
+    const paused = await page.evaluate(() => {
+      const rt = window.__runtime;
+      const ph = rt.sim.phase;
+      if (ph === 'contact' || ph === 'push') {
+        rt.pause();
+        return true;
+      }
+      return false;
+    });
+    if (paused) {
+      await page.getByTestId('hud-state').filter({ hasText: 'In pausa' }).waitFor();
+      result.contactPhase = await hud('hud-phase');
+      result.contactArmsHudWhilePaused = result.contactPhase;
+      result.contactLocomotionHudWhilePaused = await hud('hud-locomotion');
+      await page.evaluate(() => {
+        const v = window.__runtime.view;
+        v.userData = { pos: v.camera.position.clone(), target: v.controls.target.clone() };
+        v.camera.position.set(0.3, -3.0, 1.75);
+        v.controls.target.set(0.0, 0, 1.55);
+        v.controls.update();
+      });
+      await sleep(600);
+      await page.screenshot({ path: new URL('screenshot-contatto.png', OUT).pathname });
+      await page.evaluate(() => {
+        const v = window.__runtime.view;
+        v.camera.position.copy(v.userData.pos);
+        v.controls.target.copy(v.userData.target);
+        v.controls.update();
+      });
+      await page.getByTestId('btn-run').click();
+      await page.getByTestId('hud-state').filter({ hasText: 'In esecuzione' }).waitFor();
+      contactShot = true;
+      break;
+    }
+    await sleep(10);
+  }
+  result.checks.contactScreenshot = contactShot;
+  result.checks.pausedHudKeepsPhases = contactShot && result.contactPhase !== '—' && result.contactLocomotionHudWhilePaused !== '—';
+
   // FPS osservato su 5 s di esecuzione; dopo 20 s di tempo reale si leggono i rilanci.
   await sleep(5000);
   result.fpsObserved = await page.evaluate(() => window.__runtime.sim && Number(document.querySelector('[data-testid=hud-fps]').textContent));
   result.cyclesAfterRun = Number(await hud('hud-cycles'));
+
+  // Pannello della macchina a stati: albero con stati attivi di entrambe le sottomacchine e registro.
+  result.stateTree = await page.evaluate(() => {
+    const tree = document.querySelector('[data-testid=state-tree]');
+    return {
+      activeLeaves: [...tree.querySelectorAll('li[aria-current=true] > .node')].map((n) => n.textContent.replace(/\s+/g, ' ').trim()),
+      transitionsShown: document.querySelectorAll('[data-testid=transitions] li').length,
+      locomotionHud: document.querySelector('[data-testid=hud-locomotion]').textContent.trim(),
+    };
+  });
+  result.checks.stateTreeShowsBothSubmachines =
+    result.stateTree.activeLeaves.some((l) => /appoggio|volo|ammortizzazione|spinta/.test(l)) &&
+    result.stateTree.activeLeaves.length >= 2;
+  result.checks.transitionsLogged = result.stateTree.transitionsShown >= 5;
+  // Target diversi tra i rilanci registrati.
+  result.cycleTargets = await page.evaluate(() => window.__runtime.sim.telemetry.cycles.toArray().map((c) => +c.target.toFixed(3)));
 
   // Pausa/ripresa: il tempo simulato non avanza in pausa.
   await page.getByTestId('btn-run').click();

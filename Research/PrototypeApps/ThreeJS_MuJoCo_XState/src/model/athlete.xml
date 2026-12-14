@@ -40,7 +40,7 @@
         <geom name="g_cingolo" type="capsule" fromto="0 -0.15 0.40 0 0.15 0.40" size="0.06" mass="4"/>
 
         <body name="collo" pos="0 0 0.47">
-          <joint name="collo_flex" axis="0 1 0" range="-0.40 0.40"/>
+          <joint name="collo_flex" axis="0 1 0" range="-0.90 0.40"/>
           <geom name="g_collo" type="capsule" fromto="0 0 0 0 0 0.08" size="0.045" mass="1"/>
           <body name="testa" pos="0 0 0.12">
             <geom name="g_testa" type="sphere" pos="0 0 0.10" size="0.11" mass="4.5"/>
@@ -153,7 +153,7 @@
     <spatial name="t_presa"><site site="palmo_sx"/><site site="centro_pallone"/><site site="palmo_dx"/></spatial>
   </tendon>
   <equality>
-    <tendon name="presa" tendon1="t_presa" polycoef="0 0 0 0 0" active="false" solref="0.01 1"/>
+    <tendon name="presa" tendon1="t_presa" polycoef="0 0 0 0 0" active="false" solref="0.02 1"/>
   </equality>
 
   <!--

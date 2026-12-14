@@ -52,7 +52,7 @@ export function armIK(dx: number, dy: number, dz: number, side: 1 | -1): ArmAngl
   return { abd, flex, elbow, wrist, clamped };
 }
 
-type V3 = [number, number, number];
+export type V3 = [number, number, number];
 /** Rotazione attorno a +X (abduzione, braccio sinistro). */
 const rotX = (a: number, [x, y, z]: V3): V3 => [x, y * Math.cos(a) - z * Math.sin(a), y * Math.sin(a) + z * Math.cos(a)];
 /** Rotazione attorno a -Y (flessione di spalla, gomito, polso). */
@@ -109,6 +109,30 @@ export function armIKSwivel(dx: number, dy: number, dz: number, side: 1 | -1, sw
   return { abd, flex, rot, elbow: base.elbow, clamped: base.clamped };
 }
 
+/** Limiti entro cui l'apertura dei gomiti resta realizzabile (margine sui limiti di athlete.xml). */
+export const SWIVEL_ROT_LIMIT = 0.85;
+export const SWIVEL_ABD_MIN = -0.42;
+
+/**
+ * Massima apertura dei gomiti ≤ `swivel` che tiene rotazione dell'omero e adduzione entro i limiti
+ * (bisezione: con il braccio molto in avanti l'apertura piena chiederebbe rotazioni oltre il fine corsa).
+ */
+export function feasibleSwivel(dx: number, dy: number, dz: number, side: 1 | -1, swivel: number): number {
+  const ok = (s: number) => {
+    const a = armIKSwivel(dx, dy, dz, side, s);
+    return Math.abs(a.rot) <= SWIVEL_ROT_LIMIT && a.abd >= SWIVEL_ABD_MIN;
+  };
+  if (swivel <= 0 || ok(swivel)) return swivel;
+  let lo = 0;
+  let hi = swivel;
+  for (let i = 0; i < 10; i++) {
+    const mid = (lo + hi) / 2;
+    if (ok(mid)) lo = mid;
+    else hi = mid;
+  }
+  return lo;
+}
+
 /** Cinematica diretta del polso con rotazione dell'omero (riferimento sinistro, speculare a destra). */
 export function armFK4(a: Omit<ArmAngles4, 'clamped'>, side: 1 | -1): V3 {
   const fore = rotZ(a.rot, rotNegY(a.elbow, [0, 0, -FOREARM]));
@@ -120,11 +144,14 @@ export function armFK4(a: Omit<ArmAngles4, 'clamped'>, side: 1 | -1): V3 {
  * Flessione e deviazione del polso che mantengono la mano "verticale" (palmo sopra il polso di
  * HAND_PALM e verso la linea mediana di HAND_PALM_INWARD), dati gli angoli MISURATI del braccio.
  */
-export function wristForVerticalHand(a: Omit<ArmAngles4, 'clamped'>): { flex: number; dev: number } {
-  // Offset del palmo nel riferimento della mano (sinistra) e offset desiderato nel mondo.
+export function wristForVerticalHand(
+  a: Omit<ArmAngles4, 'clamped'>,
+  /** Offset desiderato del palmo nel riferimento del tronco (default: tronco eretto). */
+  want: V3 = [0, -HAND_PALM_INWARD, HAND_PALM],
+): { flex: number; dev: number } {
+  // Offset del palmo nel riferimento della mano (sinistra).
   const oy = -HAND_PALM_INWARD;
   const oz = -HAND_PALM;
-  const want: V3 = [0, -HAND_PALM_INWARD, HAND_PALM];
   // q = F^T·want, con F = Rx(abd)·R-y(flex)·Rz(rot)·R-y(elbow).
   const q = rotNegY(-a.elbow, rotZ(-a.rot, rotNegY(-a.flex, rotX(-a.abd, want))));
   // R-y(wf)·Rx(wd)·(0,oy,oz) = q: prima la deviazione (componente y), poi la flessione.
@@ -143,6 +170,11 @@ export function armFK(angles: Pick<ArmAngles, 'abd' | 'flex' | 'elbow'>, side: 1
   const dy = -c * Math.sin(angles.abd) * side;
   const dz = c * Math.cos(angles.abd);
   return [a, dy, dz];
+}
+
+/** Vettore del mondo espresso nel riferimento di un corpo con orientamento R (3×3 per righe): Rᵀ·v. */
+export function toBodyFrame(R: ArrayLike<number>, [x, y, z]: V3): V3 {
+  return [R[0] * x + R[3] * y + R[6] * z, R[1] * x + R[4] * y + R[7] * z, R[2] * x + R[5] * y + R[8] * z];
 }
 
 export function clamp(v: number, lo: number, hi: number): number {

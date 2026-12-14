@@ -28,6 +28,16 @@ export interface SimulationConfig {
     toePush: number;
     /** Apertura dei gomiti: rotazione del gomito attorno alla retta spalla-polso [rad]. */
     elbowSwivel: number;
+    /** Inclinazione all'indietro della schiena (giunto lombare) in ricezione e rilancio [rad]. */
+    backLean: number;
+    /** Estensione del collo (sguardo verso le mani) in ricezione e rilancio [rad]. */
+    neckExtension: number;
+    /** Estensione del collo con le braccia a riposo [rad]. */
+    neckRest: number;
+    /** Posa di riposo delle braccia lungo i fianchi (angoli del braccio sinistro; il destro è speculare) [rad]. */
+    restArm: { abd: number; flex: number; rot: number; elbow: number; wristFlex: number; wristDev: number };
+    /** Ampiezza dell'oscillazione delle braccia a riposo, sincronizzata con la corsa [rad]. */
+    restArmSwing: number;
   };
   ball: {
     radius: number;
@@ -36,8 +46,25 @@ export interface SimulationConfig {
     initialHeight: number;
   };
   juggle: {
-    /** Moltiplicatore di H per il target sopra la sommità della testa (target = zTesta + k*H). */
+    /** Moltiplicatore di H per il target nominale sopra la sommità della testa (target = zTesta + k*H). */
     targetHeadMultiple: number;
+    /** Deviazione standard della quota target estratta a ogni rilancio [m] (1 m = 3σ). */
+    targetSigma: number;
+    /** Scostamento massimo dal target nominale: la gaussiana è troncata a ±targetMaxDeviation [m]. */
+    targetMaxDeviation: number;
+    /** Seme del generatore pseudo-casuale dei target (riproducibile; ri-inizializzato al reset). */
+    targetSeed: number;
+    /**
+     * Distanza orizzontale in avanti (+X) dell'asse di palleggio rispetto alla verticale della testa
+     * in posa eretta [m]: con la schiena inclinata all'indietro le mani lavorano davanti alla fronte.
+     */
+    contactForward: number;
+    /** Durata della discesa delle braccia a riposo dopo il rilascio [s]. */
+    lowerDuration: number;
+    /** Durata della risalita delle braccia in posa di ricezione [s]. */
+    raiseDuration: number;
+    /** Margine minimo tra fine risalita e impatto previsto [s]: la risalita parte a raiseDuration + margine. */
+    prepMargin: number;
     /** Distanza verticale palmo-centro pallone in presa [m]. */
     palmBelowBall: number;
     /** Semi-distanza laterale delle mani rispetto all'asse del pallone [m]. */
@@ -53,8 +80,6 @@ export interface SimulationConfig {
     assistKd: number;
     /** Limite dell'assistenza orizzontale (solo in presa) [N]. */
     assistMaxHorizontal: number;
-    /** Anticipo [s] con cui i palmi iniziano a scendere incontro al pallone. */
-    syncTime: number;
     /** Frazione della velocità del pallone raggiunta dai palmi all'impatto. */
     syncRatio: number;
     /** Discesa massima dei palmi durante la sincronizzazione [m]. */
@@ -97,28 +122,39 @@ export const DEFAULT_CONFIG: SimulationConfig = {
     kneeLift: 1.3,
     toePush: 0.3,
     elbowSwivel: 0.4,
+    backLean: 0.18,
+    neckExtension: 0.82,
+    neckRest: 0.25,
+    restArm: { abd: 0.22, flex: 0.05, rot: 0, elbow: 0.45, wristFlex: 0, wristDev: 0 },
+    restArmSwing: 0.15,
   },
   ball: {
     radius: 0.105,
     mass: 0.27,
-    initialHeight: 3.0,
+    initialHeight: 3.6,
   },
   juggle: {
     targetHeadMultiple: 2,
+    targetSigma: 1 / 3,
+    targetMaxDeviation: 1,
+    targetSeed: 20261214,
+    contactForward: 0.03,
+    lowerDuration: 0.45,
+    raiseDuration: 0.45,
+    prepMargin: 0.25,
     palmBelowBall: 0.112,
     palmHalfSpacing: 0.1,
-    catchHeight: 2.1,
+    catchHeight: 2.08,
     cushionDepth: 0.1,
     pushStroke: 0.16,
     assistKp: 2000,
     assistKd: 60,
     assistMaxHorizontal: 40,
-    syncTime: 0.05,
-    syncRatio: 0.5,
-    syncDepth: 0.08,
+    syncRatio: 0.6,
+    syncDepth: 0.12,
     pushTaper: 0.012,
     maxPlanAcceleration: 400,
-    releaseHeight: 2.12,
+    releaseHeight: 2.14,
     contactGoal: 0.12,
     contactTimeout: 0.2,
     maxReleaseSpeed: 12,

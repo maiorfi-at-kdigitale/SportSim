@@ -8,6 +8,7 @@ import os from 'node:os';
 import { expect, test } from 'vitest';
 import { loadSolver, MODEL_XML } from '../tests/helpers';
 import { Simulation, STABILIZATION_MODE } from '../src/sim/simulation';
+import { isFreePhase } from '../src/machine/simMachine';
 import { percentiles } from '../src/telemetry/telemetry';
 
 const WARMUP = 5;
@@ -35,6 +36,12 @@ test('validazione 60 s simulati dopo riscaldamento', async () => {
   const gait = { pelvisMin: Infinity, pelvisMax: -Infinity, footMin: [Infinity, Infinity], footMax: [-Infinity, -Infinity] };
   // Appoggi misurati dai contatti piede-suolo del solver: volo (0 piedi), singolo (1), doppio (2).
   const support = { flight: 0, single: 0, double: 0, switches: 0, last: '' as string };
+  // Postura all'impatto: sguardo (asse +X della testa) verso il pallone, mani davanti alla fronte.
+  const head = e.bodyId('testa');
+  const torso = e.bodyId('tronco');
+  const palms = [e.siteId('palmo_sx'), e.siteId('palmo_dx')];
+  const impact: { gazeToBallDeg: number; palmsAheadOfForeheadM: number; palmsAboveForeheadM: number; torsoBackLeanDeg: number }[] = [];
+  let prevPhase: string | null = null;
   sim.start();
   const total = Math.round((WARMUP + MEASURED) / dt);
   const warmTicks = Math.round(WARMUP / dt);
@@ -72,7 +79,29 @@ test('validazione 60 s simulati dopo riscaldamento', async () => {
       if (v > worstLimit.value) worstLimit = { value: v, joint: mj.mj_id2name(m, mj.mjtObj.mjOBJ_JOINT.value, j) };
     }
     const ph = sim.phase;
-    if (ph === 'flight' || ph === 'recover') {
+    if (ph === 'contact' && prevPhase !== 'contact') {
+      const R = e.bodyRotation(head);
+      const fwd = [R[0], R[3], R[6]];
+      const hc = e.bodyPosition(head);
+      const b = e.ballPosition();
+      // Centro della sfera della testa: 0,10 m lungo l'asse locale z.
+      const c = [hc.x + R[2] * 0.1, hc.y + R[5] * 0.1, hc.z + R[8] * 0.1];
+      const d = [b.x - c[0], b.y - c[1], b.z - c[2]];
+      const n = Math.hypot(d[0], d[1], d[2]);
+      // Fronte: centro della visiera `g_visiera` (0,095; 0; 0,11 nel riferimento della testa).
+      const fh = { x: hc.x + R[0] * 0.095 + R[2] * 0.11, z: hc.z + R[6] * 0.095 + R[8] * 0.11 };
+      const pm = palms.map((s) => e.sitePosition(s));
+      const Rt = e.bodyRotation(torso);
+      impact.push({
+        gazeToBallDeg: (Math.acos((fwd[0] * d[0] + fwd[1] * d[1] + fwd[2] * d[2]) / n) * 180) / Math.PI,
+        palmsAheadOfForeheadM: (pm[0].x + pm[1].x) / 2 - fh.x,
+        palmsAboveForeheadM: (pm[0].z + pm[1].z) / 2 - fh.z,
+        // Positivo = tronco inclinato all'indietro (la sommità del tronco va verso -X).
+        torsoBackLeanDeg: (Math.atan2(-Rt[2], Rt[8]) * 180) / Math.PI,
+      });
+    }
+    prevPhase = ph;
+    if (isFreePhase(ph)) {
       flightTicks++;
       const f = e.ballExternalForce();
       if (f.x || f.y || f.z || e.gripActive) flightExternalTicks++;
@@ -110,13 +139,41 @@ test('validazione 60 s simulati dopo riscaldamento', async () => {
     joggingFlightPhase: support.flight / (support.flight + support.single + support.double) > 0.15,
     joggingAlternation: support.switches >= MEASURED * 2,
     joggingNoDoubleSupport: support.double / (support.flight + support.single + support.double) < 0.02,
+    // Target gaussiano per rilancio: entro ±1 m (3σ) dal nominale e realmente variabile.
+    targetsWithin1m: cycles.every((c) => Math.abs(c.target - sim.nominalTargetZ) <= sim.config.juggle.targetMaxDeviation),
+    targetsVary: stat(cycles.map((c) => c.target)).max - stat(cycles.map((c) => c.target)).min > 0.5,
+    // Braccia a riposo lungo i fianchi in ogni volo, pronte in ricezione con il margine configurato.
+    armsRestEveryFlight: cycles.every((c) => c.restReached && c.minPalmZ < 1.0),
+    armsReadyWithMargin: cycles.every((c) => c.readyLead >= sim.config.juggle.prepMargin),
+    // Schiena inclinata indietro e mani davanti alla fronte, sguardo verso il pallone all'impatto.
+    backLeanAtImpact: impact.every((x) => x.torsoBackLeanDeg > 5),
+    handsAboveAndAheadOfForehead: impact.every((x) => x.palmsAheadOfForeheadM > 0.05 && x.palmsAboveForeheadM > 0.1),
+    gazeTowardsBall: impact.every((x) => x.gazeToBallDeg < 15),
+    // Tutti gli stati foglia di corsa e gestione del pallone visitati.
+    allStatesVisited: [
+      'running.locomotion.leftStance.absorb',
+      'running.locomotion.leftStance.pushOff',
+      'running.locomotion.flightAfterLeft',
+      'running.locomotion.rightStance.absorb',
+      'running.locomotion.rightStance.pushOff',
+      'running.locomotion.flightAfterRight',
+      'running.juggle.free.ball.rising',
+      'running.juggle.free.ball.falling',
+      'running.juggle.free.arms.lowering',
+      'running.juggle.free.arms.rest',
+      'running.juggle.free.arms.raising',
+      'running.juggle.free.arms.anticipate',
+      'running.juggle.handling.contact',
+      'running.juggle.handling.push',
+      'running.juggle.handling.release',
+    ].every((p) => (sim.telemetry.stateTicks.get(p) ?? 0) > 0),
   };
   const wasm = readFileSync(createRequire(import.meta.url).resolve('@mujoco/mujoco/mujoco.wasm'));
   const results = {
     generatedAt: new Date().toISOString(),
     environment: { node: process.version, platform: `${os.platform()} ${os.release()}`, cpu: os.cpus()[0]?.model, cores: os.cpus().length },
     solver: { package: '@mujoco/mujoco@4.1.0', build: 'single-thread', wasmSha256: createHash('sha256').update(wasm).digest('hex'), wasmBytes: wasm.length },
-    config: { dt, warmupSeconds: WARMUP, measuredSeconds: MEASURED, targetZ: sim.targetZ, headReferenceZ: sim.headReferenceZ, stabilization: STABILIZATION_MODE },
+    config: { dt, warmupSeconds: WARMUP, measuredSeconds: MEASURED, nominalTargetZ: sim.nominalTargetZ, axis: sim.axis, headReferenceZ: sim.headReferenceZ, stabilization: STABILIZATION_MODE },
     outcome: { finalState: sim.state, fault: sim.status().fault, stoppedAt, simulatedTime: e.time },
     pass,
     metrics: {
@@ -143,6 +200,35 @@ test('validazione 60 s simulati dopo riscaldamento', async () => {
         doubleSupportFraction: support.double / (support.flight + support.single + support.double),
         supportSwitches: support.switches,
         stepFrequencyHz: sim.config.athlete.stepFrequency,
+      },
+      targets: {
+        nominal: sim.nominalTargetZ,
+        sigma: sim.config.juggle.targetSigma,
+        maxDeviation: sim.config.juggle.targetMaxDeviation,
+        seed: sim.config.juggle.targetSeed,
+        sampled: stat(cycles.map((c) => c.target)),
+        sampleStd: (() => {
+          const d = cycles.map((c) => c.target - sim.nominalTargetZ);
+          const mu = d.reduce((a, b) => a + b, 0) / d.length;
+          return Math.sqrt(d.reduce((a, b) => a + (b - mu) ** 2, 0) / d.length);
+        })(),
+      },
+      arms: {
+        minPalmZDuringFlightM: stat(cycles.map((c) => c.minPalmZ)),
+        readyLeadS: stat(cycles.map((c) => c.readyLead)),
+        restReachedCycles: cycles.filter((c) => c.restReached).length,
+      },
+      impactPosture: {
+        gazeToBallDeg: stat(impact.map((x) => x.gazeToBallDeg)),
+        palmsAheadOfForeheadM: stat(impact.map((x) => x.palmsAheadOfForeheadM)),
+        palmsAboveForeheadM: stat(impact.map((x) => x.palmsAboveForeheadM)),
+        torsoBackLeanDeg: stat(impact.map((x) => x.torsoBackLeanDeg)),
+      },
+      stateMachine: {
+        // Tempo trascorso in ogni foglia (intera esecuzione) e ingressi per regione.
+        secondsInState: Object.fromEntries([...sim.telemetry.stateTicks].map(([k, v]) => [k, +(v * dt).toFixed(3)])),
+        entries: Object.fromEntries(sim.telemetry.stateEntries),
+        transitionsLogged: sim.telemetry.transitions.size,
       },
       tickDurationMs: tickP,
     },
