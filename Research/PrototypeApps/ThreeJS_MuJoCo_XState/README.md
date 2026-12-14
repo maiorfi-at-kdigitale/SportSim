@@ -15,6 +15,8 @@ del pallone.
 > muscoli, né equilibrio libero o locomozione biomeccanicamente validata (vedi «Limiti»).
 
 Specifica: [`SPEC.md`](SPEC.md). Esiti delle verifiche: [`VALIDATION.md`](VALIDATION.md).
+Spiegazione dettagliata del codice per chi non conosce MuJoCo, XState e Three.js:
+[`GUIDA_AL_CODICE.md`](GUIDA_AL_CODICE.md).
 
 ## Avvio rapido
 
