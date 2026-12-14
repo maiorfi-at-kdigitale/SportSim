@@ -10,7 +10,8 @@
     "typecheck": "vue-tsc --noEmit",
     "test": "vitest run",
     "validate": "vitest run --config vitest.validation.config.ts",
-    "smoke": "node scripts/smoke.mjs"
+    "smoke": "node scripts/smoke.mjs",
+    "profile": "vite build --config vite.profile.config.ts && node scripts/profile.mjs"
   },
   "dependencies": {
     "@babylonjs/core": "9.39.0",

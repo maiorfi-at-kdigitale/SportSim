@@ -1,0 +1,10 @@
+{
+  "pausa: nessuna mesh": "window.__profPaused = true;  for (const m of rt.view.scene.meshes) m.setEnabled(false);",
+  "pausa: tutto spento (ombre, texture, normal, 50%)": "window.__profPaused = true;  rt.view.scene.shadowsEnabled = false; for (const m of rt.view.scene.materials) { m.diffuseTexture = null; m.bumpTexture = null; } rt.view.gl.setHardwareScalingLevel(2);",
+  "pausa: senza pavimento": "window.__profPaused = true;  for (const m of rt.view.scene.meshes) if (/^g_(pavimento|suolo|floor)/.test(m.name)) m.setEnabled(false);",
+  "pausa: senza anelli e linee": "window.__profPaused = true;  for (const m of rt.view.scene.meshes) if (/anello|asse|linea|ombra_pallone/.test(m.name)) m.setEnabled(false);",
+  "pausa: solo anelli e linee": "window.__profPaused = true;  for (const m of rt.view.scene.meshes) if (!/anello|asse|linea|ombra_pallone/.test(m.name)) m.setEnabled(false);",
+  "pausa: anelli opachi": "window.__profPaused = true;  for (const m of rt.view.scene.meshes) if (/anello/.test(m.name)) { m.material.alpha = 1; }",
+  "pausa: senza asse tratteggiato": "window.__profPaused = true;  for (const m of rt.view.scene.meshes) if (/asse/.test(m.name)) m.setEnabled(false);",
+  "pausa: solo corpo e pallone (g_*)": "window.__profPaused = true;  for (const m of rt.view.scene.meshes) if (!/^g_/.test(m.name) || m.name==='g_pavimento' || m.name==='suolo') m.setEnabled(false); window.__names = rt.view.scene.meshes.map(m=>m.name+':'+m.getTotalVertices()).join(' ');"
+}

@@ -51,6 +51,7 @@ npm run dev            # http://127.0.0.1:5174
 | `npm run build` | typecheck + build di produzione in `dist/` |
 | `npm run preview` | serve `dist/` su http://127.0.0.1:4174 |
 | `npm run smoke` | smoke test in Chromium reale (Playwright) sulla build → `validation/smoke.json` + screenshot |
+| `npm run profile` | profilazione del frame (fisica, HUD, render, draw call) in Chromium → `validation/profile-swiftshader.json`; analisi in [`../PROFILAZIONE_FRAME_RATE.md`](../PROFILAZIONE_FRAME_RATE.md) |
 
 Le porte (5174 e 4174) sono diverse da quelle della versione Three.js (5173 e 4173): le due
 versioni possono girare insieme.

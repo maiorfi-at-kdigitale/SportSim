@@ -41,6 +41,7 @@ npm run dev            # http://127.0.0.1:5173
 | `npm run build` | typecheck + build di produzione in `dist/` |
 | `npm run preview` | serve `dist/` su http://127.0.0.1:4173 |
 | `npm run smoke` | smoke test in Chromium reale (Playwright) sulla build → `validation/smoke.json` + screenshot |
+| `npm run profile` | profilazione del frame (fisica, HUD, render, draw call) in Chromium → `validation/profile-swiftshader.json`; analisi in [`../PROFILAZIONE_FRAME_RATE.md`](../PROFILAZIONE_FRAME_RATE.md) |
 
 Per lo smoke test serve il browser di Playwright: `npx playwright install chromium`. Su macchine
 senza le librerie di sistema di Chromium vedi la nota in `VALIDATION.md`.
