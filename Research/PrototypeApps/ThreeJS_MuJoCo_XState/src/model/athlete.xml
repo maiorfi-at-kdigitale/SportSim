@@ -4,11 +4,13 @@
   Altezza nominale 1,80 m (sommità testa in posa eretta), massa totale ~75,35 kg.
 
   Filtri di collisione (collide se (contype1 & conaffinity2) || (contype2 & conaffinity1)):
-    pavimento contype=1 conaffinity=6  -> piedi (2) e pallone (4)
-    piedi     contype=2 conaffinity=0
-    pallone   contype=4 conaffinity=8  -> mani (8)
-    mani      contype=8 conaffinity=0
-    altri segmenti: nessuna collisione (solo visuali/inerziali).
+    pavimento contype=1  conaffinity=22 -> piedi (2), pallone (4), segmenti del corpo (16)
+    piedi     contype=18 conaffinity=16 -> pavimento, altri segmenti
+    pallone   contype=4  conaffinity=24 -> mani (8) e segmenti del corpo (16)
+    mani      contype=24 conaffinity=16 -> pallone, altri segmenti (anche l'altra mano)
+    segmenti  contype=16 conaffinity=16 (classe "segmento"): nessuna compenetrazione tra parti
+              del corpo. Esclusi da MuJoCo i corpi padre-figlio; esclusi qui (<contact>) solo i
+              segmenti che si sovrappongono per costruzione attorno a un'articolazione.
 
   Stabilizzazione dichiarata: il bacino ha un solo grado di libertà rispetto al mondo
   (slide verticale root_z, attuato). Traslazioni orizzontali e rotazioni del bacino sono
@@ -23,28 +25,31 @@
     <joint damping="1" armature="0.01" limited="true"/>
     <geom contype="0" conaffinity="0" condim="3" friction="0.9 0.005 0.0001"/>
     <general gaintype="fixed" biastype="affine" forcelimited="true"/>
+    <default class="segmento">
+      <geom contype="16" conaffinity="16"/>
+    </default>
   </default>
 
   <worldbody>
     <light name="sole" pos="2 -2 6" dir="-0.3 0.3 -1" directional="true"/>
-    <geom name="pavimento" type="plane" size="6 6 0.1" contype="1" conaffinity="6" rgba="0.75 0.78 0.8 1"/>
+    <geom name="pavimento" type="plane" size="6 6 0.1" contype="1" conaffinity="22" rgba="0.75 0.78 0.8 1"/>
 
     <body name="bacino" pos="0 0 0.95">
       <joint name="root_z" type="slide" axis="0 0 1" range="-0.25 0.10" damping="40"/>
-      <geom name="g_bacino" type="capsule" fromto="0 -0.10 0 0 0.10 0" size="0.09" mass="11"/>
+      <geom name="g_bacino" class="segmento" type="capsule" fromto="0 -0.10 0 0 0.10 0" size="0.09" mass="11"/>
 
       <body name="tronco" pos="0 0 0.05">
         <joint name="lombare_flex" axis="0 1 0" range="-0.30 0.50"/>
         <joint name="lombare_lat" axis="1 0 0" range="-0.30 0.30"/>
-        <geom name="g_tronco" type="capsule" fromto="0 0 0.06 0 0 0.30" size="0.13" mass="19"/>
-        <geom name="g_cingolo" type="capsule" fromto="0 -0.15 0.40 0 0.15 0.40" size="0.06" mass="4"/>
+        <geom name="g_tronco" class="segmento" type="capsule" fromto="0 0 0.06 0 0 0.30" size="0.13" mass="19"/>
+        <geom name="g_cingolo" class="segmento" type="capsule" fromto="0 -0.15 0.40 0 0.15 0.40" size="0.06" mass="4"/>
 
         <body name="collo" pos="0 0 0.47">
           <joint name="collo_flex" axis="0 1 0" range="-0.90 0.40"/>
-          <geom name="g_collo" type="capsule" fromto="0 0 0 0 0 0.08" size="0.045" mass="1"/>
+          <geom name="g_collo" class="segmento" type="capsule" fromto="0 0 0 0 0 0.08" size="0.045" mass="1"/>
           <body name="testa" pos="0 0 0.12">
-            <geom name="g_testa" type="sphere" pos="0 0 0.10" size="0.11" mass="4.5"/>
-            <geom name="g_visiera" type="box" pos="0.095 0 0.11" size="0.025 0.07 0.02" mass="0.05"/>
+            <geom name="g_testa" class="segmento" type="sphere" pos="0 0 0.10" size="0.11" mass="4.5"/>
+            <geom name="g_visiera" class="segmento" type="box" pos="0.095 0 0.11" size="0.025 0.07 0.02" mass="0.05"/>
             <site name="sommita_testa" pos="0 0 0.21" size="0.01"/>
           </body>
         </body>
@@ -54,18 +59,18 @@
           <joint name="spalla_abd_sx" axis="1 0 0" range="-0.50 1.60"/>
           <joint name="spalla_flex_sx" axis="0 -1 0" range="-0.80 3.10"/>
           <joint name="spalla_rot_sx" axis="0 0 1" range="-1.00 1.00"/>
-          <geom name="g_omero_sx" type="capsule" fromto="0 0 0 0 0 -0.30" size="0.045" mass="2"/>
+          <geom name="g_omero_sx" class="segmento" type="capsule" fromto="0 0 0 0 0 -0.30" size="0.045" mass="2"/>
           <body name="avambraccio_sx" pos="0 0 -0.30">
             <joint name="gomito_sx" axis="0 -1 0" range="0 2.60"/>
-            <geom name="g_avambraccio_sx" type="capsule" fromto="0 0 0 0 0 -0.27" size="0.035" mass="1.3"/>
+            <geom name="g_avambraccio_sx" class="segmento" type="capsule" fromto="0 0 0 0 0 -0.27" size="0.035" mass="1.3"/>
             <body name="mano_sx" pos="0 0 -0.27">
               <joint name="polso_flex_sx" axis="0 -1 0" range="-1.60 1.20" armature="0.01" solreflimit="0.004 1"/>
               <joint name="polso_dev_sx" axis="1 0 0" range="-0.40 0.40" armature="0.01" solreflimit="0.004 1"/>
               <!-- Mano orientata verso l'asse del corpo (posizione di palleggio): il palmo è spostato
                    di 0.09 m verso la linea mediana, così il braccio lavora nel piano sagittale. -->
-              <geom name="g_dita_sx" type="capsule" fromto="0 0 0 0 -0.070 -0.05" size="0.022" mass="0.2"/>
+              <geom name="g_dita_sx" class="segmento" type="capsule" fromto="0 0 0 0 -0.070 -0.05" size="0.022" mass="0.2"/>
               <geom name="g_mano_sx" type="sphere" pos="0 -0.090 -0.065" size="0.045" mass="0.3"
-                    contype="8" conaffinity="0" solref="0.01 1" solimp="0.9 0.99 0.001"/>
+                    contype="24" conaffinity="16" solref="0.01 1" solimp="0.9 0.99 0.001"/>
               <site name="palmo_sx" pos="0 -0.090 -0.065" size="0.01"/>
             </body>
           </body>
@@ -76,18 +81,18 @@
           <joint name="spalla_abd_dx" axis="-1 0 0" range="-0.50 1.60"/>
           <joint name="spalla_flex_dx" axis="0 -1 0" range="-0.80 3.10"/>
           <joint name="spalla_rot_dx" axis="0 0 -1" range="-1.00 1.00"/>
-          <geom name="g_omero_dx" type="capsule" fromto="0 0 0 0 0 -0.30" size="0.045" mass="2"/>
+          <geom name="g_omero_dx" class="segmento" type="capsule" fromto="0 0 0 0 0 -0.30" size="0.045" mass="2"/>
           <body name="avambraccio_dx" pos="0 0 -0.30">
             <joint name="gomito_dx" axis="0 -1 0" range="0 2.60"/>
-            <geom name="g_avambraccio_dx" type="capsule" fromto="0 0 0 0 0 -0.27" size="0.035" mass="1.3"/>
+            <geom name="g_avambraccio_dx" class="segmento" type="capsule" fromto="0 0 0 0 0 -0.27" size="0.035" mass="1.3"/>
             <body name="mano_dx" pos="0 0 -0.27">
               <joint name="polso_flex_dx" axis="0 -1 0" range="-1.60 1.20" armature="0.01" solreflimit="0.004 1"/>
               <joint name="polso_dev_dx" axis="-1 0 0" range="-0.40 0.40" armature="0.01" solreflimit="0.004 1"/>
               <!-- Mano orientata verso l'asse del corpo (posizione di palleggio): il palmo è spostato
                    di 0.09 m verso la linea mediana, così il braccio lavora nel piano sagittale. -->
-              <geom name="g_dita_dx" type="capsule" fromto="0 0 0 0 0.070 -0.05" size="0.022" mass="0.2"/>
+              <geom name="g_dita_dx" class="segmento" type="capsule" fromto="0 0 0 0 0.070 -0.05" size="0.022" mass="0.2"/>
               <geom name="g_mano_dx" type="sphere" pos="0 0.090 -0.065" size="0.045" mass="0.3"
-                    contype="8" conaffinity="0" solref="0.01 1" solimp="0.9 0.99 0.001"/>
+                    contype="24" conaffinity="16" solref="0.01 1" solimp="0.9 0.99 0.001"/>
               <site name="palmo_dx" pos="0 0.090 -0.065" size="0.01"/>
             </body>
           </body>
@@ -99,15 +104,15 @@
         <joint name="anca_flex_sx" axis="0 -1 0" range="-0.50 1.90"/>
         <joint name="anca_abd_sx" axis="1 0 0" range="-0.40 0.60"/>
         <joint name="anca_rot_sx" axis="0 0 1" range="-0.60 0.60"/>
-        <geom name="g_coscia_sx" type="capsule" fromto="0 0 0 0 0 -0.40" size="0.065" mass="9.5"/>
+        <geom name="g_coscia_sx" class="segmento" type="capsule" fromto="0 0 0 0 0 -0.40" size="0.065" mass="9.5"/>
         <body name="tibia_sx" pos="0 0 -0.40">
           <joint name="ginocchio_sx" axis="0 1 0" range="0 2.40"/>
-          <geom name="g_tibia_sx" type="capsule" fromto="0 0 0 0 0 -0.42" size="0.05" mass="3.5"/>
+          <geom name="g_tibia_sx" class="segmento" type="capsule" fromto="0 0 0 0 0 -0.42" size="0.05" mass="3.5"/>
           <body name="piede_sx" pos="0 0 -0.42">
             <joint name="caviglia_flex_sx" axis="0 -1 0" range="-0.60 0.80"/>
             <joint name="caviglia_inv_sx" axis="1 0 0" range="-0.30 0.30"/>
             <geom name="g_piede_sx" type="box" pos="0.05 0 -0.045" size="0.12 0.045 0.035" mass="1.1"
-                  contype="2" conaffinity="0"/>
+                  contype="18" conaffinity="16"/>
           </body>
         </body>
       </body>
@@ -117,15 +122,15 @@
         <joint name="anca_flex_dx" axis="0 -1 0" range="-0.50 1.90"/>
         <joint name="anca_abd_dx" axis="-1 0 0" range="-0.40 0.60"/>
         <joint name="anca_rot_dx" axis="0 0 -1" range="-0.60 0.60"/>
-        <geom name="g_coscia_dx" type="capsule" fromto="0 0 0 0 0 -0.40" size="0.065" mass="9.5"/>
+        <geom name="g_coscia_dx" class="segmento" type="capsule" fromto="0 0 0 0 0 -0.40" size="0.065" mass="9.5"/>
         <body name="tibia_dx" pos="0 0 -0.40">
           <joint name="ginocchio_dx" axis="0 1 0" range="0 2.40"/>
-          <geom name="g_tibia_dx" type="capsule" fromto="0 0 0 0 0 -0.42" size="0.05" mass="3.5"/>
+          <geom name="g_tibia_dx" class="segmento" type="capsule" fromto="0 0 0 0 0 -0.42" size="0.05" mass="3.5"/>
           <body name="piede_dx" pos="0 0 -0.42">
             <joint name="caviglia_flex_dx" axis="0 -1 0" range="-0.60 0.80"/>
             <joint name="caviglia_inv_dx" axis="-1 0 0" range="-0.30 0.30"/>
             <geom name="g_piede_dx" type="box" pos="0.05 0 -0.045" size="0.12 0.045 0.035" mass="1.1"
-                  contype="2" conaffinity="0"/>
+                  contype="18" conaffinity="16"/>
           </body>
         </body>
       </body>
@@ -135,10 +140,22 @@
     <body name="pallone" pos="0 0 3.0">
       <joint name="pallone_libero" type="free" damping="0" armature="0" limited="false"/>
       <geom name="g_pallone" type="sphere" size="0.105" mass="0.27" shellinertia="true"
-            contype="4" conaffinity="8" solref="0.01 1" solimp="0.9 0.99 0.001"/>
+            contype="4" conaffinity="24" solref="0.01 1" solimp="0.9 0.99 0.001"/>
       <site name="centro_pallone" pos="0 0 0" size="0.01"/>
     </body>
   </worldbody>
+
+  <!--
+    Esclusioni: coppie che si sovrappongono per costruzione attorno a un'articolazione
+    (tronco/cosce attraverso il bacino). Tutte le altre coppie non padre-figlio collidono.
+  -->
+  <contact>
+    <exclude body1="tronco" body2="coscia_sx"/>
+    <exclude body1="tronco" body2="coscia_dx"/>
+    <!-- Mano contro mano: sotto il carico della presa il vincolo palmo-pallone-palmo tende a
+         stringere i palmi; contatto più rigido del default per limitare la compenetrazione morbida. -->
+    <pair geom1="g_mano_sx" geom2="g_mano_dx" condim="3" solref="0.004 1" solimp="0.95 0.99 0.001"/>
+  </contact>
 
   <!--
     Presa temporanea (dichiarata): contatto bilaterale ai due palmi modellato con un tendine

@@ -9,7 +9,11 @@ margine prima che il pallone ricada. La quota target nominale è `zTestaRiferime
 σ = 1/3 m (±1 m = 3σ). La fisica è calcolata dal **solver MuJoCo WASM ufficiale**
 (`@mujoco/mujoco` 4.1.0, build single-thread); Three.js disegna le pose lette dal solver;
 XState governa l'applicazione e due sottomacchine concorrenti: la corsa sul posto e la gestione
-del pallone.
+del pallone. Una **cinematica inversa generica del corpo** (`src/ik/bodyIK.ts`) permette al codice
+applicativo di esprimere una «volontà» su un nodo del corpo (posizione, velocità o accelerazione,
+orientamento di un asse): il modulo la traduce in comandi per gli attuatori, rispettando limiti
+articolari e distanze tra i segmenti, mentre gravità, contatti, urti e reazioni vincolari restano
+al solver. I segmenti del corpo collidono tra loro: nessuna compenetrazione libera.
 
 > Dimostrazione meccanica controllata: **non** è un modello clinico, né una simulazione di
 > muscoli, né equilibrio libero o locomozione biomeccanicamente validata (vedi «Limiti»).
@@ -32,7 +36,7 @@ npm run dev            # http://127.0.0.1:5173
 | Comando | Cosa fa |
 | --- | --- |
 | `npm run typecheck` | `vue-tsc --noEmit` su sorgenti, test e script |
-| `npm test` | Vitest: unità (IK, target gaussiano, ring buffer, passo fisso, macchina XState) + test con il solver reale |
+| `npm test` | Vitest: unità (IK analitica e generica, target gaussiano, ring buffer, passo fisso, macchina XState) + test con il solver reale |
 | `npm run validate` | 5 s di riscaldamento + 60 s simulati con il solver reale → `validation/results.json` |
 | `npm run build` | typecheck + build di produzione in `dist/` |
 | `npm run preview` | serve `dist/` su http://127.0.0.1:4173 |
@@ -50,8 +54,9 @@ velocità **0,25× / 1×** (cambia solo quanto tempo simulato si consuma per fra
 solver, fase di braccia e mani, stato del pallone (in salita, in discesa, nelle mani), impatto
 previsto, tempo simulato, target del rilancio corrente e target nominale, quota reale del
 pallone, riferimento testa (eretta) e testa attuale, apice dell'ultimo ciclo rispetto al suo
-target, contatto, presa attiva, assistenza orizzontale, modalità di stabilizzazione, fps e durata
-tick p50/p95. In pausa l'HUD mostra le fasi conservate nella history della macchina.
+target, contatto, presa attiva, assistenza orizzontale, esito della volontà di sguardo dell'IK
+(realizzabile / al limite del collo / non richiesta), contatti tra segmenti del corpo nell'ultimo
+passo con la compenetrazione massima, modalità di stabilizzazione, fps e durata tick p50/p95. In pausa l'HUD mostra le fasi conservate nella history della macchina.
 
 Pannello **Macchina a stati (XState)**: albero completo degli stati ricavato dalla definizione
 della macchina, con gli stati attivi evidenziati (● e grassetto, `aria-current` sulle foglie),
@@ -85,6 +90,8 @@ src/
   controller/kinematics.ts IK/FK analitica del braccio, apertura gomiti fattibile, cambio di riferimento
   controller/targets.ts   quota target per rilancio: gaussiana troncata riproducibile (mulberry32)
   controller/controller.ts JuggleController: riferimenti articolari, braccia, schiena, piano di contatto, rilascio, assistenza
+  ik/bodyIK.ts            BodyIK: cinematica inversa generica del corpo (volontà su posizione/velocità/accelerazione/asse dei nodi)
+  ik/bodyIntents.ts       volontà del palleggio espresse con BodyIK: sguardo verso il pallone, braccia (sperimentale)
   machine/simMachine.ts   statechart XState: app + sottomacchine corsa / gestione del pallone
   telemetry/telemetry.ts  RingBuffer, campioni per tick, CycleMetrics, export JSON
   sim/simulation.ts       Simulation: un tick = osserva → macchina → controllore → solver
@@ -96,7 +103,7 @@ src/
 ```
 
 Contratti principali (in `physics/engine.ts`, `model/config.ts`, `telemetry/telemetry.ts`):
-`SimulationConfig`, `ActuationCommand {tick, jointTargets}`, `ContactSample {tick, bodyA, bodyB}`,
+`SimulationConfig`, `ActuationCommand {tick, jointTargets}`, `ContactSample {tick, bodyA, bodyB, distance?}`,
 `SimulationSnapshot {tick, time, bodyPoses, ballPosition, ballVelocity}`,
 `CycleMetrics {apex, contactDuration, horizontalError, assisted, …}`.
 Corpi, giunti, geom, siti, tendini, vincoli e attuatori sono risolti **per nome** con
@@ -110,7 +117,8 @@ Sequenza di un tick (`Simulation.tick`, passo fisso `dt`):
 2. il controllore valuta la decisione di rilascio; la macchina XState riceve `TICK` con
    l'osservazione e aggiorna corsa e gestione del pallone (eventi e timeout sono contati in
    **tick simulati**); ogni cambio di stato per regione finisce nel registro delle transizioni;
-3. il controllore calcola i riferimenti degli attuatori per la fase corrente;
+3. il controllore calcola i riferimenti degli attuatori per la fase corrente; in ricezione e
+   rilancio il riferimento del collo viene dalla volontà «guarda il pallone» risolta da `BodyIK`;
 4. il simulatore attiva/disattiva la presa (solo dopo contatto reale) e l'assistenza orizzontale
    (solo con presa attiva in `contact`/`push`), poi esegue `mj_step`;
 5. controlli di integrità (NaN/Inf prima e dopo il passo, avvisi BADQPOS/BADQVEL/BADQACC di
@@ -191,7 +199,8 @@ L'accumulatore consuma al massimo `maxFrameDelta = 0,1 s` reali per frame e al m
 | appoggio / volo per passo | 65 % / 35 % (0,241 s / 0,130 s) | `athlete.stanceFraction`: nessun doppio appoggio |
 | ginocchio all'atterraggio, calcio del tallone, spinta di punta | 0,35 rad, +1,3 rad, 0,30 rad | `touchdownKnee`, `kneeLift`, `toePush` |
 | apertura gomiti (swivel) | ≤ 0,40 rad | `athlete.elbowSwivel`, ridotta se serve a restare nei limiti della spalla: gomiti a ≈ 0,46 m in presa (spalle 0,38 m) |
-| inclinazione schiena / estensione collo | 0,18 rad (≈ 10,7° misurati) / 0,82 rad | `backLean`, `neckExtension`; a riposo 0 / 0,25 rad |
+| inclinazione schiena / collo | 0,18 rad (≈ 10,8° misurati) / sguardo IK verso il pallone | `backLean`; con `ik.gaze = false` estensione fissa `neckExtension` 0,82 rad; a riposo 0 / 0,25 rad |
+| IK generica | `ik.armSolver = 'analytic'`, `ik.gaze = true`, distanza minima 0,01 m | braccia: IK analitica (default) o generica (sperimentale); postura preferita delle braccia `ik.preferredArm` |
 | target nominale / σ / troncamento | 5,40 m / 1/3 m / ±1 m | `targetHeadMultiple`, `targetSigma`, `targetMaxDeviation` |
 | asse di palleggio | +0,03 m in X | `contactForward` rispetto alla testa eretta |
 | discesa / risalita braccia / margine | 0,45 s / 0,45 s / 0,25 s | `lowerDuration`, `raiseDuration`, `prepMargin` |
@@ -231,8 +240,19 @@ Masse esplicite per geom, inerzie calcolate da MuJoCo (tutte positive, verificat
 Tutti i giunti dell'atleta hanno limiti e smorzamento; ogni attuatore è un **motore articolare
 di posizione PD** (`general`, `forcelimited`, intervallo di forza finito), **non un muscolo**.
 Il controllore aggiunge il feedforward di velocità spostando il riferimento
-(`ctrl = q* + (kv/kp)·q̇*`). Filtri di collisione: pavimento↔piedi, pavimento↔pallone,
-mani↔pallone; gli altri segmenti non collidono.
+(`ctrl = q* + (kv/kp)·q̇*`; con l'IK generica anche `+ τ/kp` per il feedforward di coppia).
+
+**Collisioni.** Pavimento↔piedi, pavimento↔pallone, mani↔pallone e, dalla classe `segmento`,
+**tutti i segmenti del corpo tra loro** (mani, avambracci, omeri, testa, tronco, bacino, cosce,
+tibie, piedi) e con pavimento e pallone. MuJoCo esclude da sé le coppie padre-figlio; nel modello
+sono escluse solo tronco↔cosce, che si sovrappongono per costruzione attorno all'anca. Il contatto
+mano↔mano ha parametri più rigidi (`<pair>`, `solref 0,004`), perché sotto il carico della presa
+il vincolo palmo-pallone-palmo tende a stringere i palmi. Prima di questa modifica i segmenti non
+collidevano e il moto conteneva compenetrazioni misurate: mani nelle cosce fino a 10 cm (posa
+iniziale) e mani sovrapposte fino a 9 cm in presa. Ora la compenetrazione massima tra segmenti è
+quella dei contatti morbidi di MuJoCo: 13 mm, solo mano↔mano durante la presa (VALIDATION). Al
+reset le braccia partono dalla posa di riposo (`restArm`): nella posa zero del modello le mani
+starebbero dentro le cosce.
 
 ## Stabilizzazione dichiarata
 
@@ -252,10 +272,14 @@ cinematico imposto ai giunti e allo slide del bacino: il corpo non si regge da s
 
 **Braccia, schiena e sguardo**:
 
-- *Ricezione e rilancio*: tronco inclinato all'indietro di 0,18 rad (giunto lombare) e collo
-  esteso di 0,82 rad. Le mani lavorano sull'asse di palleggio, davanti e sopra la fronte: all'impatto
-  i palmi sono 0,24–0,26 m davanti e 0,23–0,31 m sopra la visiera, e lo sguardo (asse della testa)
-  è a 0–3° dalla direzione del pallone (misure in VALIDATION).
+- *Ricezione e rilancio*: tronco inclinato all'indietro di 0,18 rad (giunto lombare). Il collo
+  esegue la volontà «guarda il pallone», risolta dall'IK generica con il solo collo libero.
+  Mentre il pallone è alto lo sguardo resta al limite di estensione del collo e l'HUD lo dichiara
+  («al limite del collo»). Le mani lavorano sull'asse di palleggio, davanti e sopra la fronte:
+  all'impatto i palmi sono 0,22–0,24 m davanti e 0,22–0,30 m sopra la visiera. Lo sguardo è a
+  2–7° dalla direzione del pallone: la soluzione IK è esatta, ma il collo fisico (attuatore da
+  80 N·m) resta indietro di 0,06–0,10 rad mentre si flette a ≈ 7 rad/s nell'ultimo istante
+  (misure in VALIDATION).
 - *Riposo*: dopo il rilascio le mani si ritraggono sotto la quota di presa (scarto che decade
   con costante di tempo 50 ms) e le braccia scendono lungo i fianchi in 0,45 s con profilo
   smoothstep in spazio giunti. Intanto schiena e collo tornano eretti. A riposo le braccia
@@ -292,20 +316,74 @@ esplicite, limitate alla fase di contatto e registrate per ogni ciclo:
    sospeso (niente doppio conteggio) e viene ripristinato appena le superfici si separano dopo il
    rilascio.
    *Limite di forza*: 400 N (misurati dall'accelerazione del pallone calcolata dal solver; picchi
-   osservati 210–341 N, mai raggiunto). *Rilascio*: quando la velocità verticale misurata
+   osservati 211–371 N, mai raggiunto). *Rilascio*: quando la velocità verticale misurata
    raggiunge quella necessaria per il target del ciclo (con anticipo di mezzo passo). *Durata*:
-   misurata dai contatti/vincoli effettivi, 74–84 ms nella validazione; oltre 200 ms → anomalia
+   misurata dai contatti/vincoli effettivi, 72–88 ms nella validazione; oltre 200 ms → anomalia
    «mancato rilancio».
 2. **Assistenza orizzontale**: con la presa attiva, la posizione orizzontale del pallone tra i
    palmi è libera; una forza orizzontale (≤ 40 N, componente verticale sempre 0) la porta su un
    riferimento che fa ricadere il pallone sull'asse di palleggio dopo un volo. La forza è un PD
    più la compensazione della spinta orizzontale del vincolo di presa misurata al passo
    precedente. Con la schiena inclinata quella spinta vale qualche newton e, non compensata,
-   spostava la ricaduta di 10–18 cm. Impulso registrato per ciclo 0,11–0,24 N·s, contro
+   spostava la ricaduta di 10–18 cm. Impulso registrato per ciclo 0,11–0,23 N·s, contro
    ≈ 4 N·s di impulso verticale fornito dalle braccia.
 
 In volo nessuna forza esterna e nessun vincolo agiscono sul pallone (verificato a ogni tick:
-0 tick violati su 57 239 di volo; accelerazione del pallone = g entro 1e-14 m/s²).
+0 tick violati su 57 221 di volo; accelerazione del pallone = g entro 1e-14 m/s²).
+
+## Cinematica inversa generica (volontà sui nodi)
+
+`BodyIK` (`src/ik/bodyIK.ts`) permette al codice applicativo di chiedere *cosa* deve fare un nodo
+del corpo, senza calcolare angoli:
+
+```ts
+const sol = sim.ik.solve({
+  tick,                                   // gli integratori avanzano una volta per tick
+  joints: ['braccio_sx'],                 // facoltativo: gruppi o giunti liberi (default: la catena del nodo)
+  intents: [
+    { node: 'palmo_sx', position: { x: 0.3, y: 0.12, z: 1.7 }, velocity: { x: 0, y: 0, z: 0.5 } },
+    { node: 'testa', axis: { local: { x: 1, y: 0, z: 0 }, toward: dirPallone, towardRate: velPallone } },
+  ],
+  feedforward: 'gravity',                 // 'none' | 'gravity' | 'dynamics'
+});
+engine.applyActuation({ tick, jointTargets: sol.jointTargets });
+if (!sol.feasible) console.log(sol.intents[0].issues); // 'fuoriPortata' | 'limiteArticolare' | 'contatto' | 'saturazione'
+```
+
+- **Nodi**: qualunque sito o corpo del modello (`palmo_sx`, `mano_dx`, `testa`, `piede_sx`, …),
+  con un punto locale facoltativo per i corpi. Il pallone non è un nodo del corpo.
+- **Volontà**: posizione (con velocità di feedforward), sola velocità o sola accelerazione (il
+  riferimento viene integrato a passo fisso partendo dallo stato misurato), allineamento di un asse
+  locale a una direzione del mondo, con l'eventuale velocità di rotazione del bersaglio. Più volontà
+  si combinano con pesi relativi.
+- **Calcolo**: minimi quadrati pesati e smorzati, iterati sugli Jacobiani calcolati da MuJoCo
+  (`mj_jacSite`, `mj_jac`, `mj_jacDot`) su una copia dei dati (`MjData` di lavoro). La soluzione
+  parte a caldo dal tick precedente. Una postura preferita, che è anche il punto di partenza a
+  freddo, risolve i gradi di libertà ridondanti nello spazio nullo, senza errore residuo sul
+  compito. q̇* = J⁺·v* compensa il moto misurato dei giunti non liberi (es. il tronco); q̈* =
+  J⁺·(a* − J̇q̇).
+- **Vincoli rispettati nel calcolo**: limiti articolari con margine (insieme attivo: i giunti al
+  limite si fermano e lo sforzo passa agli altri); distanza minima tra tutte le coppie di segmenti
+  che il modello fa collidere, imposta come vincolo rigido con proiezione finale; velocità
+  articolari ≤ 25 rad/s; passo per iterazione limitato.
+- **Vincoli rispettati nella fisica**: il modulo non scrive mai `qpos`/`qvel` della simulazione,
+  produce solo `ctrl = q* + (kv/kp)·q̇* + τ/kp`. Gravità, contatti, urti, reazioni vincolari e
+  limiti di forza degli attuatori restano a MuJoCo. Il feedforward di coppia (`mj_rne`) compensa
+  gravità e dinamica, ed eventuali carichi esterni noti sul nodo (`loads`, es. la reazione del
+  pallone): τ −= Jᵀ·f.
+- **Realizzabilità** («se fattibile»): per ogni volontà, l'errore residuo e i motivi per cui non è
+  realizzabile: fuori portata, limite articolare, contatto con un altro segmento, attuatore in
+  saturazione. In più la distanza minima tra segmenti nella soluzione e la coppia più vicina.
+
+**Uso nel prototipo.** Lo sguardo in ricezione e rilancio è una volontà sul nodo `testa`, con il
+solo collo libero (`BodyIKGaze`); costa ≈ 0,1 ms per tick. Le braccia del palleggio usano per
+default l'IK analitica dedicata, tarata insieme al modello di presa. Con `ik.armSolver =
+'generic'` le esprime come volontà sui palmi (`BodyIKArmSolver`: posizione, velocità e
+accelerazione dei palmi, mano verticale rispetto al braccio misurato, reazione del pallone in
+feedforward). Questa modalità è **sperimentale e non supera la validazione**: al primo rilancio
+il pallone arriva a 7,34 m/s contro i 7,85 m/s richiesti e viene mancato. Il controllore di
+contatto è tarato sulla dinamica dell'IK analitica, che calcola il polso dalla posa misurata del
+braccio, e richiederebbe una nuova messa a punto.
 
 ## Limiti scientifici
 
@@ -322,6 +400,11 @@ In volo nessuna forza esterna e nessun vincolo agiscono sul pallone (verificato 
 - La distribuzione dei target è gaussiana troncata a ±3σ: la deviazione standard effettiva è
   ≈ 0,986·σ; su 34 cicli la deviazione campionaria è una stima rumorosa.
 - Nessuna rotazione/effetto del pallone controllato, nessuna aerodinamica.
+- L'IK generica è cinematica differenziale (minimi quadrati smorzati), non un ottimizzatore
+  vincolato globale: con richieste in conflitto trova un compromesso pesato e può fermarsi in un
+  minimo locale. Le distanze minime tra segmenti sono imposte solo alle coppie entro 1 cm, e il
+  ramo della soluzione dipende dalla postura preferita. Le forze di contatto non sono pianificate:
+  le gestisce il solver.
 - Solo Chromium testato (vedi VALIDATION); 60 fps sono un obiettivo, non una garanzia.
 
 ## Versioni e licenze
@@ -341,6 +424,8 @@ WASM distribuito: `node_modules/@mujoco/mujoco/mujoco.wasm`, 5 915 142 byte,
 SHA-256 `b4b59d8129e7435b1f756cbdd58b8b20bb52f79026efbb84866a18dc6483d42b`
 (`mujoco.js` SHA-256 `34ac064deba9c3444404fe1d0515c5b03666a3465160faf4fe2169eb3caed4ce`).
 Binding e WASM provengono dallo stesso pacchetto/release; l'API effettiva della 4.1.0 è stata
-verificata (`DoubleBuffer(n)`/`GetView()`, `data.warning` come vista da non eliminare).
+verificata (`DoubleBuffer(n)`/`GetView()`, `data.warning` come vista da non eliminare, ma ogni
+`data.warning.get(i)` crea un wrapper da eliminare: prima di questa versione non veniva eliminato e
+l'heap WASM cresceva di continuo, staccando le viste tipizzate già lette).
 Modello, codice e geometrie del prototipo sono originali. `node_modules/` e `dist/` non sono
 versionati.

@@ -38,6 +38,8 @@ export interface ControllerInput {
   shoulderLeft: Vec3;
   shoulderRight: Vec3;
   headTop: Vec3;
+  /** Centro della testa (origine dello sguardo), misurato dal solver. */
+  headCenter?: Vec3;
   /**
    * Orientamento misurato del tronco (matrice 3×3 per righe, corpo→mondo). Le spalle sono figlie del
    * tronco: i bersagli dell'IK vanno espressi in questo riferimento quando la schiena è inclinata.
@@ -86,6 +88,39 @@ export interface ControllerOutput {
    * Il simulatore la applica solo se la presa è attiva in contact/push; z è sempre 0.
    */
   horizontalAssist: Vec3;
+}
+
+/**
+ * Risolutore delle braccia per «volontà» sui palmi: il controllore dice dove devono stare i palmi
+ * (e con che velocità verticale), il risolutore restituisce i riferimenti articolari di entrambe
+ * le braccia. Nel simulatore è la cinematica inversa generica del corpo (`BodyIK`).
+ */
+export interface ArmIntentSolver {
+  solve(
+    tick: number,
+    palms: [Vec3, Vec3],
+    palmVz: number,
+    palmAz: number,
+  ): [ArmReference, ArmReference];
+}
+
+/** Sguardo verso un punto: riferimento del collo calcolato dalla cinematica inversa generica. */
+export interface GazeSolver {
+  gaze(tick: number, eye: Vec3, target: Vec3, targetVelocity?: Vec3): GazeReference;
+}
+
+export interface GazeReference {
+  q: number;
+  qd: number;
+  /** Il punto è inquadrabile entro i limiti del collo. */
+  feasible: boolean;
+}
+
+/** Riferimenti di un braccio: posizione, velocità e (facoltativo) scostamento di feedforward τ/kp. */
+export interface ArmReference {
+  q: ArmPose;
+  qd: ArmPose;
+  bias?: ArmPose;
 }
 
 /** Rapporto kv/kp di ogni attuatore, per tradurre il feedforward di velocità in un riferimento. */
@@ -159,11 +194,17 @@ export class JuggleController {
   private retractPose: [ArmPose, ArmPose] | null = null;
   /** Peso dell'inclinazione all'ultimo tick (0 = eretto, 1 = ricezione). */
   private lastLean = 0;
+  /** Esito dell'ultima volontà di sguardo (null se non richiesta in questo tick). */
+  gazeFeasible: boolean | null = null;
 
   constructor(
     private readonly cfg: SimulationConfig,
     private readonly ff: FeedforwardRatios,
     headReference: Vec3,
+    /** Se presente sostituisce l'IK analitica del braccio (`kinematics.ts`). */
+    private readonly arms?: ArmIntentSolver,
+    /** Se presente, in ricezione e rilancio lo sguardo segue il pallone (altrimenti estensione fissa). */
+    private readonly gazeSolver?: GazeSolver,
   ) {
     const j = cfg.juggle;
     this.nominalTarget = headReference.z + j.targetHeadMultiple * cfg.athlete.nominalHeight;
@@ -190,6 +231,7 @@ export class JuggleController {
     this.fromLean = 0;
     this.retractPose = null;
     this.lastLean = 0;
+    this.gazeFeasible = null;
     this.sampler.reset();
     this.zTarget = this.nominalTarget;
   }
@@ -245,6 +287,24 @@ export class JuggleController {
     const qd = mapPose(() => 0);
     qd.flex = -a.restArmSwing * Math.sin(u) * uRate;
     return { q, qd };
+  }
+
+  /** Riferimenti di entrambe le braccia per due bersagli dei palmi (IK generica se disponibile). */
+  private armsTowards(
+    tick: number,
+    palmL: Vec3,
+    palmR: Vec3,
+    palmVz: number,
+    palmAz: number,
+    inp: ControllerInput,
+    sv: [Vec3, Vec3],
+    R: ArrayLike<number>,
+  ): [ArmReference, ArmReference] {
+    if (this.arms) return this.arms.solve(tick, [palmL, palmR], palmVz, palmAz);
+    return [
+      this.armTowards(1, palmL, palmVz, inp.shoulderLeft, sv[0], inp.armLeft, R),
+      this.armTowards(-1, palmR, palmVz, inp.shoulderRight, sv[1], inp.armRight, R),
+    ];
   }
 
   /** IK del braccio per un bersaglio del palmo: riferimenti e velocità (feedforward). */
@@ -316,10 +376,17 @@ export class JuggleController {
         const zero = { x: 0, y: 0, z: 0 };
         const z = cfg.juggle.catchHeight - cfg.juggle.palmBelowBall - 0.12;
         const sp = cfg.juggle.palmHalfSpacing;
-        this.retractPose = [
-          this.armTowards(1, { x: this.axis.x, y: this.axis.y + sp, z }, 0, inp.shoulderLeft, zero, inp.armLeft, R).q,
-          this.armTowards(-1, { x: this.axis.x, y: this.axis.y - sp, z }, 0, inp.shoulderRight, zero, inp.armRight, R).q,
-        ];
+        const [l, r] = this.armsTowards(
+          inp.tick,
+          { x: this.axis.x, y: this.axis.y + sp, z },
+          { x: this.axis.x, y: this.axis.y - sp, z },
+          0,
+          0,
+          inp,
+          [zero, zero],
+          R,
+        );
+        this.retractPose = [l.q, r.q];
       }
     }
     this.prevPhase = phase;
@@ -358,7 +425,18 @@ export class JuggleController {
     this.ref(targets, 'a_lombare_flex', -ath.backLean * lean, -ath.backLean * leanRate);
     targets['a_lombare_lat'] = 0;
     const neckSpan = ath.neckExtension - ath.neckRest;
-    this.ref(targets, 'a_collo_flex', -(ath.neckRest + neckSpan * lean), -neckSpan * leanRate);
+    let neckQ = -(ath.neckRest + neckSpan * lean);
+    let neckQd = -neckSpan * leanRate;
+    this.gazeFeasible = null;
+    if (this.gazeSolver && inp.headCenter && lean > 0) {
+      // Volontà «guarda il pallone» (IK generica sul solo collo), pesata come l'inclinazione:
+      // a riposo il collo resta alla postura eretta, in ricezione segue il pallone.
+      const g = this.gazeSolver.gaze(inp.tick, inp.headCenter, inp.ballPosition, inp.ballVelocity);
+      this.gazeFeasible = g.feasible;
+      neckQ = -ath.neckRest * (1 - lean) + g.q * lean;
+      neckQd = (g.q + ath.neckRest) * leanRate + g.qd * lean;
+    }
+    this.ref(targets, 'a_collo_flex', neckQ, neckQd);
 
     // --- Stato del pallone ------------------------------------------------------------
     const p = inp.ballPosition;
@@ -469,17 +547,19 @@ export class JuggleController {
     this.palmR = { x: cx, y: cy - spacing, z: palmZ };
 
     const poses: ArmPose[] = [];
-    for (const [i, side, sgn, palm, shoulder, arm, sv] of [
-      [0, 'sx', 1, this.palmL, inp.shoulderLeft, inp.armLeft, this.shoulderVel[0]],
-      [1, 'dx', -1, this.palmR, inp.shoulderRight, inp.armRight, this.shoulderVel[1]],
+    const reach =
+      phase === 'rest' || phase === 'lowering'
+        ? null
+        : this.armsTowards(inp.tick, this.palmL, this.palmR, palmVz, inContactPhase ? planAcc : 0, inp, this.shoulderVel, R);
+    for (const [i, side, sgn] of [
+      [0, 'sx', 1],
+      [1, 'dx', -1],
     ] as const) {
       let q: ArmPose;
       let qd: ArmPose;
-      if (phase === 'rest' || phase === 'lowering') {
-        ({ q, qd } = this.restPose(g0.stridePhase, sgn));
-      } else {
-        ({ q, qd } = this.armTowards(sgn, palm, palmVz, shoulder, sv, arm, R));
-      }
+      let bias: ArmPose | undefined;
+      if (reach) ({ q, qd, bias } = reach[i]);
+      else ({ q, qd } = this.restPose(g0.stridePhase, sgn));
       if (phase === 'lowering' && this.fromPose && this.retractPose) {
         // Dalla ritrazione al riposo (smoothstep); lo scarto iniziale dalla posa di rilascio decade
         // con costante di tempo 50 ms, senza feedforward (come il vecchio bersaglio filtrato).
@@ -499,6 +579,8 @@ export class JuggleController {
         qd = mapPose((k) => goalRate[k] * sArm + (goal[k] - from[k]) * sArmRate);
       }
       poses.push(q);
+      // Feedforward di coppia dell'IK (τ/kp), solo fuori dalle transizioni interpolate.
+      if (bias && phase !== 'raising') q = mapPose((k) => q[k] + bias[k]);
       this.ref(targets, `a_spalla_abd_${side}`, q.abd, qd.abd);
       // Riferimento entro il limite di `spalla_abd` (-0,50) con margine: niente urti sul fine corsa.
       targets[`a_spalla_abd_${side}`] = Math.max(targets[`a_spalla_abd_${side}`], -0.45);

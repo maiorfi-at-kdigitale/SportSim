@@ -101,6 +101,23 @@ export interface SimulationConfig {
     /** Frazione di passo con cui si anticipa il rilascio (compensa la discretizzazione) [passi]. */
     releaseLeadSteps: number;
   };
+  ik: {
+    /**
+     * Calcolo degli angoli delle braccia: 'analytic' = IK analitica dedicata (`kinematics.ts`, tarata
+     * con il modello di presa); 'generic' = cinematica inversa generica del corpo (`src/ik/bodyIK.ts`,
+     * volontà sui palmi). 'generic' è sperimentale: non raggiunge ancora la velocità di rilascio.
+     */
+    armSolver: 'generic' | 'analytic';
+    /** In ricezione e rilancio lo sguardo segue il pallone tramite l'IK generica (solo collo). */
+    gaze: boolean;
+    /** Distanza minima mantenuta tra segmenti del corpo nelle pose richieste [m]. */
+    clearance: number;
+    /**
+     * Postura preferita del braccio sinistro (il destro è speculare) per l'IK generica: sceglie il ramo
+     * della soluzione (gomiti aperti, rotazione dell'omero negativa) ed è inseguita nello spazio nullo.
+     */
+    preferredArm: { abd: number; flex: number; rot: number; elbow: number; wristFlex: number; wristDev: number };
+  };
   telemetry: {
     capacity: number;
     cycleCapacity: number;
@@ -160,6 +177,12 @@ export const DEFAULT_CONFIG: SimulationConfig = {
     maxReleaseSpeed: 12,
     gripForceLimit: 400,
     releaseLeadSteps: 0.5,
+  },
+  ik: {
+    armSolver: 'analytic',
+    gaze: true,
+    clearance: 0.01,
+    preferredArm: { abd: -0.3, flex: 2.2, rot: -0.6, elbow: 1.2, wristFlex: 0, wristDev: 0.15 },
   },
   telemetry: {
     capacity: 36000,

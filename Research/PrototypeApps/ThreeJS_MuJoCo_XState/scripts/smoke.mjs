@@ -99,6 +99,9 @@ try {
       result.contactPhase = await hud('hud-phase');
       result.contactArmsHudWhilePaused = result.contactPhase;
       result.contactLocomotionHudWhilePaused = await hud('hud-locomotion');
+      // Sguardo come volontà IK in ricezione: l'HUD riporta se è realizzabile o al limite del collo.
+      result.gazeHudAtContact = await hud('hud-gaze');
+      result.checks.gazeIkShownInHud = ['realizzabile', 'al limite del collo'].includes(result.gazeHudAtContact);
       await page.evaluate(() => {
         const v = window.__runtime.view;
         v.userData = { pos: v.camera.position.clone(), target: v.controls.target.clone() };

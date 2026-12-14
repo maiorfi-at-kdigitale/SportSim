@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import { expect, test } from 'vitest';
 import { loadSolver, MODEL_XML } from '../tests/helpers';
-import { Simulation, STABILIZATION_MODE } from '../src/sim/simulation';
+import { isSelfContact, Simulation, STABILIZATION_MODE } from '../src/sim/simulation';
 import { isFreePhase } from '../src/machine/simMachine';
 import { percentiles } from '../src/telemetry/telemetry';
 
@@ -20,9 +20,9 @@ test('validazione 60 s simulati dopo riscaldamento', async () => {
   const e = sim.engine;
   const m = e.model;
   const dt = sim.config.dt;
-  const range = m.jnt_range as Float64Array;
-  const qadr = m.jnt_qposadr as Int32Array;
-  const jtype = m.jnt_type as Int32Array;
+  const range = Float64Array.from(m.jnt_range as Float64Array);
+  const qadr = Int32Array.from(m.jnt_qposadr as Int32Array);
+  const jtype = Int32Array.from(m.jnt_type as Int32Array);
   const g = (m.opt.gravity as Float64Array)[2];
 
   let worstLimit = { value: 0, joint: '' };
@@ -42,6 +42,10 @@ test('validazione 60 s simulati dopo riscaldamento', async () => {
   const palms = [e.siteId('palmo_sx'), e.siteId('palmo_dx')];
   const impact: { gazeToBallDeg: number; palmsAheadOfForeheadM: number; palmsAboveForeheadM: number; torsoBackLeanDeg: number }[] = [];
   let prevPhase: string | null = null;
+  // Contatti tra segmenti del corpo (collisioni attive nel modello): conteggio e compenetrazione massima.
+  const selfContact = { ticks: 0, worstPenetrationM: 0, pairs: {} as Record<string, number> };
+  // Volontà di sguardo dell'IK generica all'impatto e nel complesso.
+  const gaze = { requestedTicks: 0, limitTicks: 0 };
   sim.start();
   const total = Math.round((WARMUP + MEASURED) / dt);
   const warmTicks = Math.round(WARMUP / dt);
@@ -77,6 +81,17 @@ test('validazione 60 s simulati dopo riscaldamento', async () => {
       if (jtype[j] === 0) continue;
       const v = Math.max(range[j * 2] - q[qadr[j]], q[qadr[j]] - range[j * 2 + 1]);
       if (v > worstLimit.value) worstLimit = { value: v, joint: mj.mj_id2name(m, mj.mjtObj.mjOBJ_JOINT.value, j) };
+    }
+    const self = sim.lastContacts.filter(isSelfContact);
+    if (self.length) selfContact.ticks++;
+    for (const c of self) {
+      const k = [c.bodyA, c.bodyB].sort().join('|');
+      selfContact.pairs[k] = (selfContact.pairs[k] ?? 0) + 1;
+      selfContact.worstPenetrationM = Math.max(selfContact.worstPenetrationM, -(c.distance ?? 0));
+    }
+    if (sim.controller.gazeFeasible !== null) {
+      gaze.requestedTicks++;
+      if (!sim.controller.gazeFeasible) gaze.limitTicks++;
     }
     const ph = sim.phase;
     if (ph === 'contact' && prevPhase !== 'contact') {
@@ -149,6 +164,8 @@ test('validazione 60 s simulati dopo riscaldamento', async () => {
     backLeanAtImpact: impact.every((x) => x.torsoBackLeanDeg > 5),
     handsAboveAndAheadOfForehead: impact.every((x) => x.palmsAheadOfForeheadM > 0.05 && x.palmsAboveForeheadM > 0.1),
     gazeTowardsBall: impact.every((x) => x.gazeToBallDeg < 15),
+    // Collisioni tra segmenti attive nel solver: compenetrazione limitata alla cedevolezza dei contatti morbidi.
+    noSelfPenetration: selfContact.worstPenetrationM < 0.03,
     // Tutti gli stati foglia di corsa e gestione del pallone visitati.
     allStatesVisited: [
       'running.locomotion.leftStance.absorb',
@@ -223,6 +240,17 @@ test('validazione 60 s simulati dopo riscaldamento', async () => {
         palmsAheadOfForeheadM: stat(impact.map((x) => x.palmsAheadOfForeheadM)),
         palmsAboveForeheadM: stat(impact.map((x) => x.palmsAboveForeheadM)),
         torsoBackLeanDeg: stat(impact.map((x) => x.torsoBackLeanDeg)),
+      },
+      selfContact: {
+        ticksWithContact: selfContact.ticks,
+        worstPenetrationM: selfContact.worstPenetrationM,
+        pairs: selfContact.pairs,
+      },
+      ik: {
+        armSolver: sim.config.ik.armSolver,
+        gazeRequestedTicks: gaze.requestedTicks,
+        gazeAtNeckLimitTicks: gaze.limitTicks,
+        monitoredPairs: sim.ik.monitoredPairs.length,
       },
       stateMachine: {
         // Tempo trascorso in ogni foglia (intera esecuzione) e ingressi per regione.

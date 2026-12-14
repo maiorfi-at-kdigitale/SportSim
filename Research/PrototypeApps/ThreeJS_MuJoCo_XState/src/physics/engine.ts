@@ -17,6 +17,8 @@ export interface ContactSample {
   tick: number;
   bodyA: string;
   bodyB: string;
+  /** Distanza firmata delle superfici [m]: negativa = compenetrazione (contatto morbido MuJoCo). */
+  distance?: number;
 }
 
 export interface SimulationSnapshot {
@@ -138,6 +140,21 @@ export class PhysicsEngine {
     }
     this.mj.mj_forward(this.model, this.data);
     this.tick = 0;
+  }
+
+  /**
+   * Posa iniziale esplicita (solo durante il reset, prima del primo passo): angoli per nome del giunto.
+   * Serve a partire da una configurazione senza compenetrazioni tra i segmenti.
+   */
+  setInitialPose(pose: Record<string, number>): void {
+    const q = this.data.qpos as Float64Array;
+    const v = this.data.qvel as Float64Array;
+    for (const [name, value] of Object.entries(pose)) {
+      const j = this.jointId(name);
+      q[this.model.jnt_qposadr[j]] = value;
+      v[this.model.jnt_dofadr[j]] = 0;
+    }
+    this.mj.mj_forward(this.model, this.data);
   }
 
   actuatorNames(): string[] {
@@ -313,10 +330,11 @@ export class PhysicsEngine {
         const g1 = c.geom1;
         const g2 = c.geom2;
         const frame = Float64Array.from(c.frame as Float64Array);
+        const dist = c.dist;
         c.delete();
         const ballIdx = g1 === this.ballGeomId ? 1 : g2 === this.ballGeomId ? 2 : 0;
         if (collectSamples) {
-          obs.samples.push({ tick: this.tick, bodyA: this.bodyNames[geomBody[g1]], bodyB: this.bodyNames[geomBody[g2]] });
+          obs.samples.push({ tick: this.tick, bodyA: this.bodyNames[geomBody[g1]], bodyB: this.bodyNames[geomBody[g2]], distance: dist });
         }
         if (!ballIdx) continue;
         const other = ballIdx === 1 ? g2 : g1;
@@ -352,13 +370,20 @@ export class PhysicsEngine {
       this.mj.mjtWarning.mjWARN_BADQACC.value,
     ];
     // `data.warning` è una vista sulla memoria di MjData (non una copia): non va eliminata.
+    // Ogni `get(id)` crea invece un wrapper nell'heap WASM che va liberato (altrimenti l'heap
+    // cresce di continuo: misurato, una crescita ogni ~20 s simulati).
     let count = 0;
     let text = '';
     for (const id of ids) {
       const stat = w.get(id);
-      if (stat && stat.number > 0) {
-        count += stat.number;
-        text ||= this.mj.mju_warningText(id, stat.lastinfo);
+      if (!stat) continue;
+      try {
+        if (stat.number > 0) {
+          count += stat.number;
+          text ||= this.mj.mju_warningText(id, stat.lastinfo);
+        }
+      } finally {
+        stat.delete();
       }
     }
     return { count, text };

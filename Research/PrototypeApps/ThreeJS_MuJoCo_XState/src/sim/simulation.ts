@@ -19,6 +19,8 @@ import {
   type Region,
   type TopState,
 } from '../machine/simMachine';
+import { BodyIK } from '../ik/bodyIK';
+import { BodyIKArmSolver, BodyIKGaze } from '../ik/bodyIntents';
 import { Telemetry, type CycleInProgress, type CycleMetrics, type TransitionRecord } from '../telemetry/telemetry';
 
 export const STABILIZATION_MODE =
@@ -52,6 +54,17 @@ export interface SimulationStatus {
   cycles: number;
   fault: string | null;
   error: string | null;
+  /** Volontà di sguardo dell'IK generica: realizzabile, al limite del collo, o non richiesta. */
+  gaze: 'ok' | 'limit' | 'off';
+  /** Contatti tra segmenti del corpo nell'ultimo passo (gestiti dal solver, mai compenetrazioni libere). */
+  selfContacts: number;
+  /** Compenetrazione massima dei contatti morbidi tra segmenti nell'ultimo passo [m]. */
+  selfPenetration: number;
+}
+
+/** Il contatto è tra due segmenti del corpo (non pavimento, non pallone). */
+export function isSelfContact(c: ContactSample): boolean {
+  return c.bodyA !== 'world' && c.bodyB !== 'world' && c.bodyA !== 'pallone' && c.bodyB !== 'pallone';
 }
 
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
@@ -63,6 +76,10 @@ const now = () => (typeof performance !== 'undefined' ? performance.now() : Date
 export class Simulation {
   readonly engine: PhysicsEngine;
   readonly controller: JuggleController;
+  /** Cinematica inversa generica del corpo (volontà su posizione/velocità/accelerazione dei nodi). */
+  readonly ik: BodyIK;
+  readonly armSolver: BodyIKArmSolver | null;
+  readonly gaze: BodyIKGaze | null;
   readonly actor: Actor<typeof simMachine>;
   readonly telemetry: Telemetry;
   readonly headReferenceZ: number;
@@ -72,6 +89,7 @@ export class Simulation {
   private readonly shoulderL: number;
   private readonly shoulderR: number;
   private readonly torso: number;
+  private readonly head: number;
   private readonly armJoints: { q: number[]; v: number[] }[];
   private readonly palmSites: number[];
   private readonly footBodies: Record<'sx' | 'dx', string> = { sx: 'piede_sx', dx: 'piede_dx' };
@@ -102,7 +120,20 @@ export class Simulation {
     }
     this.headReference = this.engine.headTop();
     this.headReferenceZ = this.headReference.z;
-    this.controller = new JuggleController(config, feedforwardRatios(this.engine), this.headReference);
+    this.ik = new BodyIK(this.engine);
+    this.armSolver =
+      config.ik.armSolver === 'generic'
+        ? new BodyIKArmSolver(this.ik, { clearance: config.ik.clearance, preferredArm: config.ik.preferredArm })
+        : null;
+    this.gaze = config.ik.gaze ? new BodyIKGaze(this.ik) : null;
+    this.controller = new JuggleController(
+      config,
+      feedforwardRatios(this.engine),
+      this.headReference,
+      this.armSolver ?? undefined,
+      this.gaze ?? undefined,
+    );
+    this.head = this.engine.bodyId('testa');
     this.nominalTargetZ = this.controller.nominalTarget;
     this.palmSites = ['palmo_sx', 'palmo_dx'].map((n) => this.engine.siteId(n));
     this.shoulderL = this.engine.bodyId('omero_sx');
@@ -196,7 +227,11 @@ export class Simulation {
   private resetPhysics(): void {
     // Il pallone parte fermo sull'asse di palleggio.
     this.engine.reset(this.config.ball.initialHeight, this.controller.axis.x, this.controller.axis.y);
+    // Braccia nella posa di riposo: nella posa zero del modello le mani compenetrerebbero le cosce.
+    this.engine.setInitialPose(restArmJoints(this.config));
     this.controller.reset();
+    this.ik.reset();
+    if (this.armSolver) this.armSolver.gripLoad = { x: 0, y: 0, z: 0 };
     this.telemetry.clear();
     this.feet = 'none';
     this.timeToCatch = Infinity;
@@ -206,6 +241,13 @@ export class Simulation {
     this.flightAssistViolations = 0;
     this.gripForceLimitHits = 0;
     this.suspendedTicks = 0;
+  }
+
+  /** Centro della sfera della testa (0,10 m lungo l'asse locale z del corpo `testa`). */
+  private headCenter(): Vec3 {
+    const p = this.engine.bodyPosition(this.head);
+    const R = this.engine.bodyRotation(this.head);
+    return { x: p.x + R[2] * 0.1, y: p.y + R[5] * 0.1, z: p.z + R[8] * 0.1 };
   }
 
   private armMeasure(i: number) {
@@ -249,6 +291,7 @@ export class Simulation {
       shoulderLeft: e.bodyPosition(this.shoulderL),
       shoulderRight: e.bodyPosition(this.shoulderR),
       headTop: head,
+      headCenter: this.headCenter(),
       armPhaseStart: armPhaseStart(),
       torsoRotation: e.bodyRotation(this.torso),
       graspDisturbance: this.graspDisturbance,
@@ -291,6 +334,7 @@ export class Simulation {
               shoulderLeft: e.bodyPosition(this.shoulderL),
               shoulderRight: e.bodyPosition(this.shoulderR),
               headTop: head,
+              headCenter: this.headCenter(),
               armPhaseStart: armPhaseStart(),
               torsoRotation: e.bodyRotation(this.torso),
               graspDisturbance: this.graspDisturbance,
@@ -330,6 +374,11 @@ export class Simulation {
     const fMag = Math.hypot(fBall.x, fBall.y, fBall.z);
     // Disturbo orizzontale del vincolo di presa (forza non gravitazionale meno l'assistenza applicata).
     this.graspDisturbance = gripThisTick ? { x: fBall.x - assist.x, y: fBall.y - assist.y, z: 0 } : { x: 0, y: 0, z: 0 };
+    // Carico delle mani per il feedforward dell'IK: forza del vincolo di presa e dei contatti sul pallone.
+    if (this.armSolver) {
+      this.armSolver.gripLoad =
+        gripThisTick || contacts.handBall ? { x: fBall.x - assist.x, y: fBall.y - assist.y, z: fBall.z } : { x: 0, y: 0, z: 0 };
+    }
     if (gripThisTick && fMag > this.config.juggle.gripForceLimit) {
       e.setGrip(false);
       e.setBallExternalForce({ x: 0, y: 0, z: 0 });
@@ -463,6 +512,7 @@ export class Simulation {
     const c = this.cycle;
     // In pausa si mostrano le fasi conservate dalla history (riprese con «Riprendi»).
     const value = this.state === 'paused' ? pathsToValue(this.pausedPaths) : snap.value;
+    const self = this.lastContacts.filter(isSelfContact);
     return {
       state: this.state,
       phase: jugglePhase(value),
@@ -486,6 +536,9 @@ export class Simulation {
       cycles: this.telemetry.cycles.size,
       fault: snap.context.fault,
       error: snap.context.errorMessage,
+      gaze: this.controller.gazeFeasible === null ? 'off' : this.controller.gazeFeasible ? 'ok' : 'limit',
+      selfContacts: self.length,
+      selfPenetration: self.reduce((w, c) => Math.max(w, -(c.distance ?? 0)), 0),
     };
   }
 
@@ -495,6 +548,7 @@ export class Simulation {
 
   dispose(): void {
     this.actor.stop();
+    this.ik.dispose();
     this.engine.dispose();
   }
 }
@@ -513,6 +567,21 @@ export function createSimActor(config: SimulationConfig): Actor<typeof simMachin
   });
   actor.start();
   return actor;
+}
+
+/** Angoli di riposo delle braccia (sinistro da configurazione, destro speculare) per nome del giunto. */
+export function restArmJoints(config: SimulationConfig): Record<string, number> {
+  const r = config.athlete.restArm;
+  const out: Record<string, number> = {};
+  for (const side of ['sx', 'dx']) {
+    out[`spalla_abd_${side}`] = r.abd;
+    out[`spalla_flex_${side}`] = r.flex;
+    out[`spalla_rot_${side}`] = r.rot;
+    out[`gomito_${side}`] = r.elbow;
+    out[`polso_flex_${side}`] = r.wristFlex;
+    out[`polso_dev_${side}`] = r.wristDev;
+  }
+  return out;
 }
 
 /** Ricostruisce un valore di stato annidato dai percorsi delle foglie. */

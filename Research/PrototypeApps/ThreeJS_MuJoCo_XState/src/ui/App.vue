@@ -148,6 +148,10 @@ function exportJson() {
           <dd>{{ apex ? `${apex.assistImpulse.toFixed(3)} N·s` : t.none }}</dd>
           <dt>{{ t.cycles }}</dt>
           <dd data-testid="hud-cycles">{{ s?.cycles ?? 0 }}</dd>
+          <dt>{{ t.gaze }}</dt>
+          <dd data-testid="hud-gaze">{{ s?.gaze ? t.gazeStates[s.gaze] : t.none }}</dd>
+          <dt>{{ t.selfContacts }}</dt>
+          <dd>{{ s?.selfContacts !== undefined ? `${s.selfContacts} (${((s.selfPenetration ?? 0) * 1000).toFixed(1)} mm)` : t.none }}</dd>
           <dt>{{ t.stabilization }}</dt>
           <dd class="small">{{ s?.stabilization }}</dd>
         </dl>
