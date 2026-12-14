@@ -1,0 +1,200 @@
+/** Buffer circolare a capacità fissa: le voci più vecchie vengono sovrascritte. */
+export class RingBuffer<T> {
+  private readonly items: (T | undefined)[];
+  private head = 0;
+  private count = 0;
+
+  constructor(readonly capacity: number) {
+    if (!Number.isInteger(capacity) || capacity <= 0) throw new Error('Capacità non valida');
+    this.items = new Array<T | undefined>(capacity);
+  }
+
+  push(item: T): void {
+    this.items[this.head] = item;
+    this.head = (this.head + 1) % this.capacity;
+    if (this.count < this.capacity) this.count++;
+  }
+
+  get size(): number {
+    return this.count;
+  }
+
+  last(): T | undefined {
+    return this.count ? this.items[(this.head - 1 + this.capacity) % this.capacity] : undefined;
+  }
+
+  toArray(): T[] {
+    const out: T[] = [];
+    const start = (this.head - this.count + this.capacity) % this.capacity;
+    for (let i = 0; i < this.count; i++) out.push(this.items[(start + i) % this.capacity] as T);
+    return out;
+  }
+
+  clear(): void {
+    this.items.fill(undefined);
+    this.head = 0;
+    this.count = 0;
+  }
+}
+
+export interface TelemetrySample {
+  tick: number;
+  time: number;
+  ballZ: number;
+  ballVz: number;
+  /** Distanza orizzontale del centro pallone dalla verticale della sommità della testa [m]. */
+  horizontalError: number;
+  handBallContacts: number;
+  /** Durata del contatto in corso [s] (0 se assente). */
+  contactDuration: number;
+  phase: string;
+  state: string;
+  /** Stato della sottomacchina della corsa (es. `leftStance.absorb`). */
+  locomotion: string | null;
+  /** Stato balistico del pallone (`rising`, `falling`, `held`). */
+  ball: string | null;
+  /** Piedi al suolo misurati dai contatti del solver. */
+  feet: 'none' | 'sx' | 'dx' | 'both';
+  /** Quota target del rilancio corrente [m]. */
+  targetZ: number;
+  /** Presa temporanea attiva nel passo. */
+  grip: boolean;
+  /** Modulo dell'assistenza orizzontale applicata nel passo [N]. */
+  assistForce: number;
+  /** Modulo della forza non gravitazionale sul pallone durante contatto/presa [N]. */
+  handForce: number;
+}
+
+export interface CycleMetrics {
+  index: number;
+  /** Quota target estratta per questo rilancio [m]. */
+  target: number;
+  /** Quota massima del centro pallone nel volo successivo al rilascio [m]. */
+  apex: number;
+  apexError: number;
+  /** Durata del contatto mani-pallone (contatti del solver o presa attiva) [s]. */
+  contactDuration: number;
+  /** Durata della presa temporanea (vincolo attivo) [s]. */
+  gripDuration: number;
+  /** Forza massima mani->pallone (contatto + presa) [N]. */
+  peakHandForce: number;
+  /** Impulso dell'assistenza orizzontale nel contatto [N·s]. */
+  assistImpulse: number;
+  /** Errore orizzontale massimo durante il volo [m]. */
+  horizontalError: number;
+  /** Il ciclo ha usato la presa temporanea. */
+  assisted: boolean;
+  releaseSpeed: number;
+  releaseHeight: number;
+  /** Tick di volo con presa attiva (deve essere 0). */
+  flightAssistTicks: number;
+  /** Le braccia hanno raggiunto la posa di riposo durante il volo. */
+  restReached: boolean;
+  /** Quota minima dei palmi durante il volo [m] (braccia lungo i fianchi). */
+  minPalmZ: number;
+  /** Anticipo con cui le braccia erano pronte in ricezione prima del contatto successivo [s]. */
+  readyLead: number;
+  startTick: number;
+  endTick: number;
+}
+
+export interface CycleInProgress {
+  firstContactTick: number;
+  lastContactTick: number;
+  gripTicks: number;
+  peakHandForce: number;
+  assistImpulse: number;
+  releaseSpeed: number;
+  releaseHeight: number;
+  apex: number;
+  maxHorizontal: number;
+  flightAssistTicks: number;
+  inFlight: boolean;
+  target: number;
+  restReached: boolean;
+  minPalmZ: number;
+  /** Tempo d'ingresso in `anticipate` durante il volo (NaN se non raggiunto). */
+  readyAt: number;
+}
+
+/** Transizione di una regione della macchina a stati. */
+export interface TransitionRecord {
+  tick: number;
+  time: number;
+  region: string;
+  from: string | null;
+  to: string | null;
+  event: string;
+}
+
+export class Telemetry {
+  readonly samples: RingBuffer<TelemetrySample>;
+  readonly cycles: RingBuffer<CycleMetrics>;
+  readonly transitions: RingBuffer<TransitionRecord>;
+  /** Tick trascorsi in ciascuno stato foglia attivo (percorso completo) e numero di ingressi. */
+  readonly stateTicks = new Map<string, number>();
+  readonly stateEntries = new Map<string, number>();
+  private cycleIndex = 0;
+  tickDurationsMs: RingBuffer<number>;
+
+  constructor(capacity: number, cycleCapacity: number, transitionCapacity = 4096) {
+    this.samples = new RingBuffer(capacity);
+    this.cycles = new RingBuffer(cycleCapacity);
+    this.transitions = new RingBuffer(transitionCapacity);
+    this.tickDurationsMs = new RingBuffer(4096);
+  }
+
+  record(s: TelemetrySample): void {
+    this.samples.push(s);
+  }
+
+  recordTransition(t: TransitionRecord): void {
+    this.transitions.push(t);
+    if (t.to) this.stateEntries.set(`${t.region}:${t.to}`, (this.stateEntries.get(`${t.region}:${t.to}`) ?? 0) + 1);
+  }
+
+  /** Conta un tick per ciascuno stato foglia attivo. */
+  countStates(paths: readonly string[]): void {
+    for (const p of paths) this.stateTicks.set(p, (this.stateTicks.get(p) ?? 0) + 1);
+  }
+
+  closeCycle(c: Omit<CycleMetrics, 'index'>): CycleMetrics {
+    const m = { ...c, index: ++this.cycleIndex };
+    this.cycles.push(m);
+    return m;
+  }
+
+  clear(): void {
+    this.samples.clear();
+    this.cycles.clear();
+    this.transitions.clear();
+    this.stateTicks.clear();
+    this.stateEntries.clear();
+    this.tickDurationsMs.clear();
+    this.cycleIndex = 0;
+  }
+
+  export(extra: Record<string, unknown> = {}): string {
+    return JSON.stringify(
+      {
+        generatedAt: new Date().toISOString(),
+        ...extra,
+        tickDurationMs: percentiles(this.tickDurationsMs.toArray()),
+        cycles: this.cycles.toArray(),
+        stateTicks: Object.fromEntries(this.stateTicks),
+        stateEntries: Object.fromEntries(this.stateEntries),
+        transitions: this.transitions.toArray(),
+        samples: this.samples.toArray(),
+      },
+      null,
+      0,
+    );
+  }
+}
+
+export function percentiles(values: number[]): { p50: number; p95: number; n: number } {
+  if (!values.length) return { p50: NaN, p95: NaN, n: 0 };
+  const s = [...values].sort((a, b) => a - b);
+  const q = (p: number) => s[Math.min(s.length - 1, Math.floor(p * (s.length - 1)))];
+  return { p50: q(0.5), p95: q(0.95), n: s.length };
+}

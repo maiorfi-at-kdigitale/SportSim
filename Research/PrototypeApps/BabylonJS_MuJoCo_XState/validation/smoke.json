@@ -1,0 +1,56 @@
+{
+  "url": "http://127.0.0.1:4174/",
+  "startedAt": "2026-12-14T15:48:43.631Z",
+  "checks": {
+    "wasmInitializedAndModelLoaded": true,
+    "sceneCanvasVisible": true,
+    "textureCloseUps": true,
+    "firstTabFocusIsStart": true,
+    "focusVisibleOutline": true,
+    "keyboardStart": true,
+    "activeLoopsAfterStart": 1,
+    "apexScreenshot": true,
+    "gazeIkShownInHud": true,
+    "contactScreenshot": true,
+    "pausedHudKeepsPhases": true,
+    "stateTreeShowsBothSubmachines": true,
+    "transitionsLogged": true,
+    "pauseFreezesTime": true,
+    "resumeAdvancesTime": true,
+    "activeLoopsAfterResets": 1,
+    "timeAfterReset": 0
+  },
+  "consoleErrors": [],
+  "pageErrors": [],
+  "browser": "chromium 160.0.8195.19",
+  "gpu": {
+    "vendor": "Google Inc. (Google)",
+    "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+  },
+  "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/160.0.8195.19 Safari/537.36",
+  "firstTabFocus": "BUTTON:Avvia",
+  "screenshotApexBallZ": 5.20087272204682,
+  "screenshotTargetZ": 5.552100108677297,
+  "screenshotArms": "A riposo lungo i fianchi",
+  "contactPhase": "Contatto (frenata)",
+  "contactArmsHudWhilePaused": "Contatto (frenata)",
+  "contactLocomotionHudWhilePaused": "Appoggio destro · ammortizzazione",
+  "gazeHudAtContact": "realizzabile",
+  "fpsObserved": 2,
+  "cyclesAfterRun": 2,
+  "stateTree": {
+    "activeLeaves": [
+      "● flightAfterRight · volo (attivo)",
+      "● falling · in discesa (attivo)",
+      "● raising · risalita in ricezione (attivo)"
+    ],
+    "transitionsShown": 8,
+    "locomotionHud": "Volo (dopo il destro)"
+  },
+  "cycleTargets": [
+    5.236,
+    5.552
+  ],
+  "ok": true,
+  "finishedAt": "2026-12-14T15:51:00.567Z"
+}

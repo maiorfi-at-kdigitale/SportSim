@@ -1,0 +1,205 @@
+import type { MainModule } from '@mujoco/mujoco';
+import type { Actor } from 'xstate';
+import { DEFAULT_CONFIG, type SimulationConfig } from '../model/config';
+import type { simMachine } from '../machine/simMachine';
+import { FixedStepAccumulator } from '../sim/fixedStep';
+import { createSimActor, Simulation, STABILIZATION_MODE, type SimulationStatus } from '../sim/simulation';
+import { SceneView, WebGLUnavailableError } from '../view/sceneView';
+
+export interface RuntimeStatus extends Partial<SimulationStatus> {
+  state: SimulationStatus['state'];
+  loadingMessage: string | null;
+  error: string | null;
+  fps: number;
+  tickP50Ms: number;
+  tickP95Ms: number;
+  speed: number;
+  skeleton: boolean;
+  stabilization: string;
+  droppedTime: number;
+}
+
+export interface FrameScheduler {
+  request(cb: (t: number) => void): number;
+  cancel(handle: number): void;
+}
+
+const browserScheduler: FrameScheduler = {
+  request: (cb) => requestAnimationFrame(cb),
+  cancel: (h) => cancelAnimationFrame(h),
+};
+
+/**
+ * Collega simulazione, accumulatore a passo fisso e vista. Esiste un solo ciclo di frame,
+ * creato all'inizializzazione: Avvia/Pausa/Reset cambiano solo lo stato della macchina.
+ */
+export class AppRuntime {
+  sim: Simulation | null = null;
+  view: SceneView | null = null;
+  readonly actor: Actor<typeof simMachine>;
+  private readonly acc: FixedStepAccumulator;
+  private frameHandle: number | null = null;
+  private lastFrame: number | null = null;
+  private fpsFrames = 0;
+  private fpsT0 = 0;
+  private fps = 0;
+  private lastPublish = 0;
+  /** Numero di cicli di frame attivi (deve restare ≤ 1). */
+  activeLoops = 0;
+  private loadingMessage: string | null = 'Caricamento del modulo MuJoCo WASM…';
+  private fatalError: string | null = null;
+  private readonly onVisibility = () => {
+    if (document.hidden) this.pause();
+  };
+
+  constructor(
+    private readonly onStatus: (s: RuntimeStatus) => void,
+    readonly config: SimulationConfig = DEFAULT_CONFIG,
+    private readonly scheduler: FrameScheduler = browserScheduler,
+  ) {
+    this.actor = createSimActor(config);
+    this.acc = new FixedStepAccumulator(config.dt, config.maxSubstepsPerFrame, config.maxFrameDelta);
+    this.actor.subscribe(() => this.publish(true));
+  }
+
+  async init(host: HTMLElement, loadSolver: () => Promise<MainModule>, xml: string): Promise<void> {
+    this.publish(true);
+    let mj: MainModule;
+    try {
+      mj = await loadSolver();
+      this.loadingMessage = 'Compilazione del modello MJCF…';
+      this.publish(true);
+      this.sim = new Simulation(mj, xml, this.config, this.actor);
+    } catch (e) {
+      this.loadingMessage = null;
+      this.actor.send({ type: 'LOAD_FAILED', message: `Impossibile caricare MuJoCo WASM o il modello: ${errMsg(e)}` });
+      return;
+    }
+    try {
+      this.view = new SceneView(host, this.sim.engine, {
+        nominalTargetZ: this.sim.nominalTargetZ,
+        targetMaxDeviation: this.config.juggle.targetMaxDeviation,
+        headReferenceZ: this.sim.headReferenceZ,
+        axis: this.sim.axis,
+      });
+    } catch (e) {
+      this.fatalError =
+        e instanceof WebGLUnavailableError
+          ? `WebGL non disponibile: impossibile disegnare la scena (${e.message}).`
+          : `Errore del renderer: ${errMsg(e)}`;
+    }
+    this.loadingMessage = null;
+    document.addEventListener('visibilitychange', this.onVisibility);
+    this.startFrameLoop();
+    this.publish(true);
+  }
+
+  private startFrameLoop(): void {
+    if (this.frameHandle !== null) return;
+    this.activeLoops++;
+    const frame = (t: number) => {
+      this.frameHandle = this.scheduler.request(frame);
+      this.onFrame(t);
+    };
+    this.frameHandle = this.scheduler.request(frame);
+  }
+
+  /** Un frame: avanza la fisica a passo fisso (se in esecuzione) e disegna. */
+  onFrame(t: number): void {
+    const sim = this.sim;
+    if (!sim) return;
+    const delta = this.lastFrame === null ? 0 : (t - this.lastFrame) / 1000;
+    this.lastFrame = t;
+    if (sim.state === 'running') this.acc.advance(delta, () => sim.tick());
+    this.view?.setTarget(sim.targetZ);
+    this.view?.render();
+    this.fpsFrames++;
+    if (t - this.fpsT0 >= 1000) {
+      this.fps = (this.fpsFrames * 1000) / (t - this.fpsT0);
+      this.fpsFrames = 0;
+      this.fpsT0 = t;
+    }
+    if (t - this.lastPublish > 100) {
+      this.lastPublish = t;
+      this.publish(false);
+    }
+  }
+
+  start(): void {
+    this.acc.reset();
+    this.sim?.start();
+  }
+
+  pause(): void {
+    this.sim?.pause();
+  }
+
+  reset(): void {
+    this.acc.reset();
+    this.sim?.reset();
+  }
+
+  setSpeed(speed: number): void {
+    this.acc.speed = speed;
+    this.publish(true);
+  }
+
+  setSkeleton(on: boolean): void {
+    this.view?.setSkeletonVisible(on);
+    this.publish(true);
+  }
+
+  exportTelemetry(): string {
+    const s = this.sim;
+    if (!s) return '{}';
+    return s.telemetry.export({
+      config: s.config,
+      targetZ: s.targetZ,
+      nominalTargetZ: s.nominalTargetZ,
+      axis: s.axis,
+      headReferenceZ: s.headReferenceZ,
+      stabilization: STABILIZATION_MODE,
+      status: s.status(),
+      fps: this.fps,
+      userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : 'n/d',
+    });
+  }
+
+  private publish(_force: boolean): void {
+    const st = this.sim?.status();
+    const snap = this.actor.getSnapshot();
+    const ticks = this.sim?.telemetry.tickDurationsMs.toArray() ?? [];
+    const sorted = ticks.length ? [...ticks].sort((a, b) => a - b) : [];
+    this.onStatus({
+      ...(st ?? {}),
+      state: st?.state ?? (typeof snap.value === 'string' ? (snap.value as SimulationStatus['state']) : 'loading'),
+      loadingMessage: this.loadingMessage,
+      error: this.fatalError ?? snap.context.errorMessage,
+      fps: this.fps,
+      tickP50Ms: sorted.length ? sorted[Math.floor(sorted.length * 0.5)] : NaN,
+      tickP95Ms: sorted.length ? sorted[Math.floor(sorted.length * 0.95)] : NaN,
+      speed: this.acc.speed,
+      skeleton: this.view?.isSkeletonVisible ?? false,
+      stabilization: STABILIZATION_MODE,
+      droppedTime: this.acc.droppedTime,
+    });
+  }
+
+  dispose(): void {
+    if (this.frameHandle !== null) {
+      this.scheduler.cancel(this.frameHandle);
+      this.frameHandle = null;
+      this.activeLoops--;
+    }
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.onVisibility);
+    this.view?.dispose();
+    this.view = null;
+    if (this.sim) this.sim.dispose();
+    else this.actor.stop();
+    this.sim = null;
+  }
+}
+
+function errMsg(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
