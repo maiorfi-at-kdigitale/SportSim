@@ -36,7 +36,7 @@ npm run dev            # http://127.0.0.1:5173
 | Comando | Cosa fa |
 | --- | --- |
 | `npm run typecheck` | `vue-tsc --noEmit` su sorgenti, test e script |
-| `npm test` | Vitest: unità (IK analitica e generica, target gaussiano, ring buffer, passo fisso, macchina XState) + test con il solver reale |
+| `npm test` | Vitest: unità (IK analitica e generica, target gaussiano, ring buffer, passo fisso, macchina XState, aggiornamento HUD per frame, viste MuJoCo in cache) + test con il solver reale |
 | `npm run validate` | 5 s di riscaldamento + 60 s simulati con il solver reale → `validation/results.json` |
 | `npm run build` | typecheck + build di produzione in `dist/` |
 | `npm run preview` | serve `dist/` su http://127.0.0.1:4173 |

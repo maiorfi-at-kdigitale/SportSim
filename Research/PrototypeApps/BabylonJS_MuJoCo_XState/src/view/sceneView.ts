@@ -11,7 +11,7 @@ import { Texture } from '@babylonjs/core/Materials/Textures/texture';
 import { Color3, Color4 } from '@babylonjs/core/Maths/math.color';
 import { Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
-import type { Mesh } from '@babylonjs/core/Meshes/mesh';
+import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { VertexBuffer } from '@babylonjs/core/Buffers/buffer';
 import type { LinesMesh } from '@babylonjs/core/Meshes/linesMesh';
 import { CreateBox } from '@babylonjs/core/Meshes/Builders/boxBuilder';
@@ -154,8 +154,11 @@ export class SceneView {
   private readonly ballMarker: Mesh;
   private readonly resizeObserver: ResizeObserver;
   private skeletonVisible = false;
-  /** Anelli del target corrente e della sua tolleranza ±0,25 m (si spostano a ogni rilancio). */
-  private readonly targetRings: { mesh: Mesh; offset: number }[] = [];
+  /**
+   * Anelli del target corrente e della sua tolleranza ±0,25 m, uniti in una sola mesh (una draw
+   * call): si spostano insieme a ogni rilancio.
+   */
+  private targetRings!: Mesh;
   /** Texture già cotte, condivise tra parti identiche (es. braccio sinistro e destro). */
   private readonly textureCache = new Map<string, { albedo: RawTexture; normal: RawTexture }>();
 
@@ -378,17 +381,28 @@ export class SceneView {
     const line = (name: string, x0: number, y0: number, x1: number, y1: number) => {
       const len = Math.hypot(x1 - x0, y1 - y0);
       const box = CreateBox(name, { width: len, height: 0.05, depth: 0.002 }, this.scene);
-      box.parent = this.root;
       box.position.set((x0 + x1) / 2, (y0 + y1) / 2, 0.001);
       box.rotation.z = Math.atan2(y1 - y0, x1 - x0);
-      box.material = mat;
-      box.isPickable = false;
-      box.receiveShadows = true;
+      box.bakeCurrentTransformIntoVertices();
+      return box;
     };
-    line('linea_fondo', -1.2, -4.5, -1.2, 4.5);
-    line('linea_laterale_sx', -1.2, 4.5, 6, 4.5);
-    line('linea_laterale_dx', -1.2, -4.5, 6, -4.5);
-    line('linea_attacco', 4.8, -4.5, 4.8, 4.5);
+    // Le quattro righe, statiche e con lo stesso materiale, sono una sola mesh: 1 draw call invece di 4.
+    const lines = Mesh.MergeMeshes(
+      [
+        line('linea_fondo', -1.2, -4.5, -1.2, 4.5),
+        line('linea_laterale_sx', -1.2, 4.5, 6, 4.5),
+        line('linea_laterale_dx', -1.2, -4.5, 6, -4.5),
+        line('linea_attacco', 4.8, -4.5, 4.8, 4.5),
+      ],
+      true,
+      true,
+    )!;
+    lines.name = 'linee_campo';
+    lines.parent = this.root;
+    lines.material = mat;
+    lines.isPickable = false;
+    lines.receiveShadows = true;
+    lines.freezeWorldMatrix();
   }
 
   private addReferences(refs: SceneReferences): void {
@@ -401,26 +415,41 @@ export class SceneView {
     );
     axis.color = new Color3(0.29, 0.31, 0.34);
     axis.parent = this.root;
+    axis.freezeWorldMatrix();
+    // Gli anelli sono uniti in due mesh (fissi e mobili) con colore e trasparenza per vertice:
+    // stesso aspetto di un anello per mesh, 2 draw call invece di 7.
     const ring = (z: number, r: number, color: number, alpha = 0.9) => {
       const mesh = axisYtoZ(CreateTorus(`anello_${z.toFixed(2)}_${r}`, { diameter: 2 * r + 0.025, thickness: 0.025, tessellation: 48 }, this.scene));
       mesh.scaling.z = 0.08;
-      mesh.material = this.flatMaterial(`anello_${color.toString(16)}`, Color3.FromHexString(`#${color.toString(16).padStart(6, '0')}`), alpha);
-      mesh.parent = this.root;
       mesh.position.set(x, y, z);
+      mesh.bakeCurrentTransformIntoVertices();
+      const c = Color3.FromHexString(`#${color.toString(16).padStart(6, '0')}`);
+      const n = mesh.getTotalVertices();
+      const rgba = new Float32Array(n * 4);
+      for (let i = 0; i < rgba.length; i += 4) rgba.set([c.r, c.g, c.b, alpha], i);
+      mesh.setVerticesData(VertexBuffer.ColorKind, rgba);
+      return mesh;
+    };
+    // Materiale piatto bianco: il colore finale è quello del vertice (emissivo × colore vertice).
+    const ringMat = this.flatMaterial('anelli', Color3.White());
+    const ringMesh = (name: string, parts: Mesh[]) => {
+      const mesh = Mesh.MergeMeshes(parts, true, true)!;
+      mesh.name = name;
+      mesh.material = ringMat;
+      mesh.hasVertexAlpha = true;
+      mesh.parent = this.root;
       mesh.isPickable = false;
       return mesh;
     };
-    ring(refs.nominalTargetZ, 0.36, 0x868e96, 0.7); // target nominale (zTesta + 2H)
-    ring(refs.nominalTargetZ - refs.targetMaxDeviation, 0.2, 0xadb5bd, 0.6); // estremi della gaussiana (±3σ)
-    ring(refs.nominalTargetZ + refs.targetMaxDeviation, 0.2, 0xadb5bd, 0.6);
-    for (const [offset, r, color] of [
-      [0, 0.3, 0xc92a2a], // target del rilancio corrente
-      [-0.25, 0.22, 0xffa8a8], // tolleranza -0,25 m
-      [0.25, 0.22, 0xffa8a8], // tolleranza +0,25 m
-    ] as const) {
-      this.targetRings.push({ mesh: ring(refs.nominalTargetZ + offset, r, color), offset });
-    }
-    ring(refs.headReferenceZ, 0.18, 0x5f3dc4); // riferimento testa
+    ringMesh('anelli_fissi', [
+      ring(refs.nominalTargetZ, 0.36, 0x868e96, 0.7), // target nominale (zTesta + 2H)
+      ring(refs.nominalTargetZ - refs.targetMaxDeviation, 0.2, 0xadb5bd, 0.6), // estremi della gaussiana (±3σ)
+      ring(refs.nominalTargetZ + refs.targetMaxDeviation, 0.2, 0xadb5bd, 0.6),
+      ring(refs.headReferenceZ, 0.18, 0x5f3dc4), // riferimento testa
+    ]).freezeWorldMatrix();
+    // Target del rilancio corrente e tolleranza ±0,25 m, in coordinate relative alla quota target.
+    this.targetRings = ringMesh('anelli_target', [ring(0, 0.3, 0xc92a2a), ring(-0.25, 0.22, 0xffa8a8), ring(0.25, 0.22, 0xffa8a8)]);
+    this.targetRings.position.z = refs.nominalTargetZ;
   }
 
   /** Coppie (genitore, figlio) di corpi per i segmenti dello scheletro (escluso il pallone). */
@@ -437,7 +466,7 @@ export class SceneView {
 
   /** Crea o aggiorna (instance) il LineSystem dello scheletro con le posizioni correnti dei corpi. */
   private makeBoneLines(instance: LinesMesh | null): LinesMesh {
-    const pos = this.engine.data.xpos as Float64Array;
+    const pos = this.engine.dv.f64('xpos');
     const p = (b: number) => new Vector3(pos[b * 3], pos[b * 3 + 1], pos[b * 3 + 2]);
     const lines = this.bonePairs().map(([a, b]) => [p(a), p(b)]);
     const mesh = CreateLineSystem('scheletro', { lines, updatable: true, instance: instance ?? undefined }, this.scene);
@@ -451,7 +480,7 @@ export class SceneView {
 
   /** Sposta gli anelli del target sulla quota estratta per il rilancio corrente. */
   setTarget(z: number): void {
-    for (const r of this.targetRings) r.mesh.position.z = z + r.offset;
+    this.targetRings.position.z = z;
   }
 
   setSkeletonVisible(on: boolean): void {
@@ -479,9 +508,10 @@ export class SceneView {
 
   /** Copia le pose dal solver (unica fonte autorevole) e disegna un frame. */
   render(): void {
-    const d = this.engine.data;
-    const xpos = d.geom_xpos as Float64Array;
-    const xmat = d.geom_xmat as Float64Array;
+    // Viste in cache sulla memoria del solver (nessuna nuova vista embind a ogni frame).
+    const dv = this.engine.dv;
+    const xpos = dv.f64('geom_xpos');
+    const xmat = dv.f64('geom_xmat');
     for (const { id, mesh } of this.geomMeshes) {
       mesh.position.set(xpos[id * 3], xpos[id * 3 + 1], xpos[id * 3 + 2]);
       quatFromMat(xmat.subarray(id * 9, id * 9 + 9), mesh.rotationQuaternion!);
@@ -489,7 +519,7 @@ export class SceneView {
     const ball = this.engine.ballPosition();
     this.ballMarker.position.set(ball.x, ball.y, 0.003);
     if (this.skeletonVisible) {
-      const anchor = d.xanchor as Float64Array;
+      const anchor = dv.f64('xanchor');
       for (const { joint: j, mesh } of this.jointMarkers) mesh.position.set(anchor[j * 3], anchor[j * 3 + 1], anchor[j * 3 + 2]);
       this.boneLines = this.makeBoneLines(this.boneLines);
     }

@@ -1,0 +1,743 @@
+{
+  "renderer": "babylon",
+  "startedAt": "2026-12-14T17:12:12.475Z",
+  "measureSeconds": 6,
+  "warmupSeconds": 2,
+  "scenarios": [
+    {
+      "name": "riferimento (impostazioni attuali)",
+      "fps": 2.83,
+      "frameIntervalMs": {
+        "mean": 343.73,
+        "p95": 500
+      },
+      "perFrameMs": {
+        "fisica": 169.84,
+        "render": 11.77,
+        "hud": 153.68,
+        "altro": 0.11,
+        "totaleJS": 335.4
+      },
+      "ticksPerFrame": 100,
+      "hudUpdatesPerFrame": 101,
+      "drawCallsPerFrame": 56,
+      "tickMs": 1.7,
+      "simSpeed": 0.28,
+      "droppedSimSeconds": 0,
+      "state": "running",
+      "pageErrors": []
+    },
+    {
+      "name": "solo fisica (render disattivato)",
+      "fps": 32.26,
+      "frameIntervalMs": {
+        "mean": 30.77,
+        "p95": 83.3
+      },
+      "perFrameMs": {
+        "fisica": 6.72,
+        "render": 0,
+        "hud": 19.69,
+        "altro": 0.02,
+        "totaleJS": 26.43
+      },
+      "ticksPerFrame": 26.95,
+      "hudUpdatesPerFrame": 27.17,
+      "drawCallsPerFrame": 0,
+      "tickMs": 0.25,
+      "simSpeed": 0.87,
+      "droppedSimSeconds": 0,
+      "state": "running",
+      "pageErrors": []
+    },
+    {
+      "name": "solo render (simulazione in pausa)",
+      "fps": 3.16,
+      "frameIntervalMs": {
+        "mean": 299.99,
+        "p95": 500
+      },
+      "perFrameMs": {
+        "fisica": 0,
+        "render": 10.43,
+        "hud": 0.04,
+        "altro": 0.03,
+        "totaleJS": 10.5
+      },
+      "ticksPerFrame": 0,
+      "hudUpdatesPerFrame": 0.95,
+      "drawCallsPerFrame": 56,
+      "tickMs": 0,
+      "simSpeed": 0,
+      "droppedSimSeconds": 0,
+      "state": "ready",
+      "pageErrors": []
+    },
+    {
+      "name": "HUD una volta per frame",
+      "fps": 5.1,
+      "frameIntervalMs": {
+        "mean": 189.99,
+        "p95": 600
+      },
+      "perFrameMs": {
+        "fisica": 101.79,
+        "render": 14.52,
+        "hud": 0.8,
+        "altro": 0.05,
+        "totaleJS": 117.15
+      },
+      "ticksPerFrame": 90.29,
+      "hudUpdatesPerFrame": 1,
+      "drawCallsPerFrame": 56,
+      "tickMs": 1.13,
+      "simSpeed": 0.46,
+      "droppedSimSeconds": 0,
+      "state": "running",
+      "pageErrors": []
+    },
+    {
+      "name": "HUD una volta per frame + solo fisica",
+      "fps": 43.12,
+      "frameIntervalMs": {
+        "mean": 23.64,
+        "p95": 83.4
+      },
+      "perFrameMs": {
+        "fisica": 8.28,
+        "render": 0,
+        "hud": 0.56,
+        "altro": 0.01,
+        "totaleJS": 8.86
+      },
+      "ticksPerFrame": 22.39,
+      "hudUpdatesPerFrame": 1,
+      "drawCallsPerFrame": 0,
+      "tickMs": 0.37,
+      "simSpeed": 0.97,
+      "droppedSimSeconds": 0,
+      "state": "running",
+      "pageErrors": []
+    },
+    {
+      "name": "senza ombre",
+      "fps": 3.16,
+      "frameIntervalMs": {
+        "mean": 314.8,
+        "p95": 400.1
+      },
+      "perFrameMs": {
+        "fisica": 114.89,
+        "render": 14.59,
+        "hud": 157.85,
+        "altro": 4.43,
+        "totaleJS": 291.77
+      },
+      "ticksPerFrame": 100,
+      "hudUpdatesPerFrame": 101,
+      "drawCallsPerFrame": 35,
+      "tickMs": 1.15,
+      "simSpeed": 0.32,
+      "droppedSimSeconds": 0,
+      "state": "running",
+      "pageErrors": []
+    },
+    {
+      "name": "senza normal map",
+      "fps": 2.75,
+      "frameIntervalMs": {
+        "mean": 362.49,
+        "p95": 600
+      },
+      "perFrameMs": {
+        "fisica": 171.31,
+        "render": 1.55,
+        "hud": 167.64,
+        "altro": 0.05,
+        "totaleJS": 340.55
+      },
+      "ticksPerFrame": 100,
+      "hudUpdatesPerFrame": 101,
+      "drawCallsPerFrame": 56,
+      "tickMs": 1.71,
+      "simSpeed": 0.27,
+      "droppedSimSeconds": 0,
+      "state": "running",
+      "pageErrors": []
+    },
+    {
+      "name": "senza texture (colori piatti)",
+      "fps": 2.82,
+      "frameIntervalMs": {
+        "mean": 347.04,
+        "p95": 600
+      },
+      "perFrameMs": {
+        "fisica": 116.29,
+        "render": 10.73,
+        "hud": 211.67,
+        "altro": 0.08,
+        "totaleJS": 338.77
+      },
+      "ticksPerFrame": 100,
+      "hudUpdatesPerFrame": 101,
+      "drawCallsPerFrame": 56,
+      "tickMs": 1.16,
+      "simSpeed": 0.28,
+      "droppedSimSeconds": 0,
+      "state": "running",
+      "pageErrors": []
+    },
+    {
+      "name": "risoluzione 50%",
+      "fps": 2.74,
+      "frameIntervalMs": {
+        "mean": 349.98,
+        "p95": 500.1
+      },
+      "perFrameMs": {
+        "fisica": 87.84,
+        "render": 16.53,
+        "hud": 226.75,
+        "altro": 0.08,
+        "totaleJS": 331.2
+      },
+      "ticksPerFrame": 100,
+      "hudUpdatesPerFrame": 101,
+      "drawCallsPerFrame": 56,
+      "tickMs": 0.88,
+      "simSpeed": 0.27,
+      "droppedSimSeconds": 0,
+      "state": "running",
+      "pageErrors": []
+    },
+    {
+      "name": "risoluzione 75%",
+      "fps": 2.74,
+      "frameIntervalMs": {
+        "mean": 362.48,
+        "p95": 500
+      },
+      "perFrameMs": {
+        "fisica": 122.85,
+        "render": 32.27,
+        "hud": 196.45,
+        "altro": 0.13,
+        "totaleJS": 351.7
+      },
+      "ticksPerFrame": 100,
+      "hudUpdatesPerFrame": 101,
+      "drawCallsPerFrame": 56,
+      "tickMs": 1.23,
+      "simSpeed": 0.27,
+      "droppedSimSeconds": 0,
+      "state": "running",
+      "pageErrors": []
+    },
+    {
+      "name": "ombre off + normal map off",
+      "fps": 3.02,
+      "frameIntervalMs": {
+        "mean": 322.21,
+        "p95": 500
+      },
+      "perFrameMs": {
+        "fisica": 124.98,
+        "render": 1.12,
+        "hud": 167.66,
+        "altro": 0.04,
+        "totaleJS": 293.8
+      },
+      "ticksPerFrame": 100,
+      "hudUpdatesPerFrame": 101,
+      "drawCallsPerFrame": 35,
+      "tickMs": 1.25,
+      "simSpeed": 0.3,
+      "droppedSimSeconds": 0,
+      "state": "running",
+      "pageErrors": []
+    },
+    {
+      "name": "ombre off + normal map off + 75%",
+      "fps": 2.77,
+      "frameIntervalMs": {
+        "mean": 352.93,
+        "p95": 500
+      },
+      "perFrameMs": {
+        "fisica": 141.17,
+        "render": 1.14,
+        "hud": 206.96,
+        "altro": 0.04,
+        "totaleJS": 349.31
+      },
+      "ticksPerFrame": 100,
+      "hudUpdatesPerFrame": 101,
+      "drawCallsPerFrame": 35,
+      "tickMs": 1.41,
+      "simSpeed": 0.28,
+      "droppedSimSeconds": 0,
+      "state": "running",
+      "pageErrors": []
+    },
+    {
+      "name": "senza anelli/assi di riferimento",
+      "fps": 3.42,
+      "frameIntervalMs": {
+        "mean": 295.83,
+        "p95": 499.9
+      },
+      "perFrameMs": {
+        "fisica": 85.7,
+        "render": 5.04,
+        "hud": 190.56,
+        "altro": 0.05,
+        "totaleJS": 281.36
+      },
+      "ticksPerFrame": 100,
+      "hudUpdatesPerFrame": 101,
+      "drawCallsPerFrame": 44,
+      "tickMs": 0.86,
+      "simSpeed": 0.34,
+      "droppedSimSeconds": 0,
+      "state": "running",
+      "pageErrors": []
+    },
+    {
+      "name": "HUD per frame + ombre off + normal map off",
+      "fps": 5.25,
+      "frameIntervalMs": {
+        "mean": 190.85,
+        "p95": 583.3
+      },
+      "perFrameMs": {
+        "fisica": 101.88,
+        "render": 8.53,
+        "hud": 0.54,
+        "altro": 0.04,
+        "totaleJS": 111
+      },
+      "ticksPerFrame": 97.41,
+      "hudUpdatesPerFrame": 1,
+      "drawCallsPerFrame": 35,
+      "tickMs": 1.05,
+      "simSpeed": 0.51,
+      "droppedSimSeconds": 0,
+      "state": "running",
+      "pageErrors": []
+    },
+    {
+      "name": "scheletro visibile",
+      "fps": 2.97,
+      "frameIntervalMs": {
+        "mean": 333.32,
+        "p95": 516.7
+      },
+      "perFrameMs": {
+        "fisica": 135.43,
+        "render": 2.21,
+        "hud": 169.64,
+        "altro": 0.08,
+        "totaleJS": 307.37
+      },
+      "ticksPerFrame": 100,
+      "hudUpdatesPerFrame": 101,
+      "drawCallsPerFrame": 65,
+      "tickMs": 1.35,
+      "simSpeed": 0.3,
+      "droppedSimSeconds": 0,
+      "state": "running",
+      "pageErrors": []
+    },
+    {
+      "name": "profilo CPU: riferimento",
+      "fps": 2.62,
+      "frameIntervalMs": {
+        "mean": 368.74,
+        "p95": 583.3
+      },
+      "perFrameMs": {
+        "fisica": 107.45,
+        "render": 11.89,
+        "hud": 235.42,
+        "altro": 4.92,
+        "totaleJS": 359.69
+      },
+      "ticksPerFrame": 100,
+      "hudUpdatesPerFrame": 101,
+      "drawCallsPerFrame": 56,
+      "tickMs": 1.07,
+      "simSpeed": 0.26,
+      "droppedSimSeconds": 0,
+      "state": "running",
+      "pageErrors": [],
+      "cpuProfile": {
+        "byCategoryMs": [
+          [
+            "codice app (fisica/controllo/IK/vista/HUD)",
+            5074
+          ],
+          [
+            "browser (program)",
+            1302
+          ],
+          [
+            "MuJoCo WASM (solver)",
+            627
+          ],
+          [
+            "MuJoCo binding JS",
+            336
+          ],
+          [
+            "JS (nativo)",
+            313
+          ],
+          [
+            "XState",
+            276
+          ],
+          [
+            "garbage collector",
+            263
+          ],
+          [
+            "renderer (libreria)",
+            116
+          ],
+          [
+            "Vue (HUD)",
+            94
+          ],
+          [
+            "inattivo (attesa frame/GPU)",
+            6
+          ]
+        ],
+        "topFunctionsSelfMs": [
+          [
+            "publish @ index.js",
+            2375
+          ],
+          [
+            "(anonima) @ index.js",
+            1860
+          ],
+          [
+            "(program) @ ",
+            1302
+          ],
+          [
+            "(garbage collector) @ ",
+            263
+          ],
+          [
+            "decodeMemoryView @ lib-mujoco.js",
+            179
+          ],
+          [
+            "get @ ",
+            103
+          ],
+          [
+            "makeClassHandle @ lib-mujoco.js",
+            101
+          ],
+          [
+            "toArray @ index.js",
+            98
+          ],
+          [
+            "mj_collision @ mujoco-BToO3HC2.wasm",
+            93
+          ],
+          [
+            "memcmp @ mujoco-BToO3HC2.wasm",
+            91
+          ],
+          [
+            "rotNegY @ index.js",
+            89
+          ],
+          [
+            "bindTexture @ ",
+            88
+          ],
+          [
+            "now @ ",
+            88
+          ],
+          [
+            "instabilityWarnings @ index.js",
+            88
+          ],
+          [
+            "transitionAtomicNode @ lib-xstate.js",
+            87
+          ],
+          [
+            "legUnderHip @ index.js",
+            87
+          ],
+          [
+            "PerspectiveFovRHToRef @ lib-renderer.js",
+            86
+          ],
+          [
+            "_relay @ lib-xstate.js",
+            85
+          ],
+          [
+            "record @ index.js",
+            85
+          ],
+          [
+            "macrostep @ lib-xstate.js",
+            84
+          ],
+          [
+            "now @ index.js",
+            84
+          ],
+          [
+            "rotX @ index.js",
+            83
+          ],
+          [
+            "js-to-wasm:iiiiiii: @ mujoco-BToO3HC2.wasm",
+            82
+          ],
+          [
+            "mj_crb @ mujoco-BToO3HC2.wasm",
+            82
+          ],
+          [
+            "mujoco::wasm::mj_jac_wrapper(mujoco::wasm::MjModel const&, mujoco::wasm::MjData const&, emscripten::val const&, emscripten::val const&, mujoco::wasm::NumberArray const&, int) @ mujoco-BToO3HC2.wasm",
+            82
+          ],
+          [
+            "track @ lib-vue.js",
+            82
+          ],
+          [
+            "frame @ index.js",
+            79
+          ],
+          [
+            "mju_addScl @ mujoco-BToO3HC2.wasm",
+            70
+          ],
+          [
+            "activePaths @ index.js",
+            15
+          ],
+          [
+            "solve @ index.js",
+            13
+          ]
+        ]
+      }
+    },
+    {
+      "name": "profilo CPU: solo fisica",
+      "fps": 32.29,
+      "frameIntervalMs": {
+        "mean": 30.91,
+        "p95": 83.3
+      },
+      "perFrameMs": {
+        "fisica": 7.2,
+        "render": 0,
+        "hud": 19.38,
+        "altro": 0.02,
+        "totaleJS": 26.6
+      },
+      "ticksPerFrame": 27.23,
+      "hudUpdatesPerFrame": 27.45,
+      "drawCallsPerFrame": 0,
+      "tickMs": 0.26,
+      "simSpeed": 0.88,
+      "droppedSimSeconds": 0,
+      "state": "running",
+      "pageErrors": [],
+      "cpuProfile": {
+        "byCategoryMs": [
+          [
+            "codice app (fisica/controllo/IK/vista/HUD)",
+            3954
+          ],
+          [
+            "MuJoCo WASM (solver)",
+            503
+          ],
+          [
+            "browser (program)",
+            443
+          ],
+          [
+            "inattivo (attesa frame/GPU)",
+            423
+          ],
+          [
+            "JS (nativo)",
+            320
+          ],
+          [
+            "MuJoCo binding JS",
+            258
+          ],
+          [
+            "garbage collector",
+            168
+          ],
+          [
+            "Vue (HUD)",
+            76
+          ],
+          [
+            "XState",
+            49
+          ],
+          [
+            "renderer (libreria)",
+            0
+          ]
+        ],
+        "topFunctionsSelfMs": [
+          [
+            "publish @ index.js",
+            1872
+          ],
+          [
+            "(anonima) @ index.js",
+            1704
+          ],
+          [
+            "(program) @ ",
+            443
+          ],
+          [
+            "(idle) @ ",
+            423
+          ],
+          [
+            "(garbage collector) @ ",
+            168
+          ],
+          [
+            "get @ ",
+            119
+          ],
+          [
+            "(anonima) @ ",
+            101
+          ],
+          [
+            "fromWireType @ lib-mujoco.js",
+            89
+          ],
+          [
+            "mju_add @ mujoco-BToO3HC2.wasm",
+            81
+          ],
+          [
+            "mju_mulSymVecSparse @ mujoco-BToO3HC2.wasm",
+            76
+          ],
+          [
+            "wasm-to-js @ ",
+            39
+          ],
+          [
+            "rt.publish @ ",
+            38
+          ],
+          [
+            "RegisteredPointer_fromWireType @ lib-mujoco.js",
+            35
+          ],
+          [
+            "mj_kinematics @ mujoco-BToO3HC2.wasm",
+            28
+          ],
+          [
+            "applyActuation @ index.js",
+            28
+          ],
+          [
+            "solve @ index.js",
+            27
+          ],
+          [
+            "activePaths @ index.js",
+            26
+          ],
+          [
+            "ref @ index.js",
+            24
+          ],
+          [
+            "collisionRows @ index.js",
+            24
+          ],
+          [
+            "observeContacts @ index.js",
+            23
+          ],
+          [
+            "get @ lib-mujoco.js",
+            23
+          ],
+          [
+            "compute @ index.js",
+            21
+          ],
+          [
+            "mj_collision @ mujoco-BToO3HC2.wasm",
+            21
+          ],
+          [
+            "getWasmTableEntry @ lib-mujoco.js",
+            20
+          ],
+          [
+            "__emval_take_value @ lib-mujoco.js",
+            19
+          ],
+          [
+            "mj_makeConstraint @ mujoco-BToO3HC2.wasm",
+            18
+          ],
+          [
+            "tick @ index.js",
+            16
+          ],
+          [
+            "decodeMemoryView @ lib-mujoco.js",
+            15
+          ],
+          [
+            "findNonFinite @ index.js",
+            14
+          ],
+          [
+            "__emval_get_property @ lib-mujoco.js",
+            14
+          ]
+        ]
+      }
+    }
+  ],
+  "browser": "chromium 160.0.8195.19",
+  "cpu": "AMD EPYC 9354P 32-Core Processor",
+  "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+  "sceneInfo": {
+    "meshes": 64,
+    "vertices": 40974,
+    "materials": 34,
+    "textures": 33,
+    "textureMB": 32.1,
+    "canvas": "1000×839"
+  },
+  "finishedAt": "2026-12-14T17:15:46.892Z"
+}

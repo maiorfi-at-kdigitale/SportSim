@@ -4,6 +4,7 @@ import { DEFAULT_CONFIG, type SimulationConfig } from '../model/config';
 import type { simMachine } from '../machine/simMachine';
 import { FixedStepAccumulator } from '../sim/fixedStep';
 import { createSimActor, Simulation, STABILIZATION_MODE, type SimulationStatus } from '../sim/simulation';
+import { percentiles } from '../telemetry/telemetry';
 import { SceneView, WebGLUnavailableError } from '../view/sceneView';
 
 export interface RuntimeStatus extends Partial<SimulationStatus> {
@@ -23,6 +24,9 @@ export interface FrameScheduler {
   request(cb: (t: number) => void): number;
   cancel(handle: number): void;
 }
+
+/** Periodo minimo di ricalcolo dei percentili della durata del tick mostrati nell'HUD [ms]. */
+const TICK_STATS_PERIOD_MS = 500;
 
 const browserScheduler: FrameScheduler = {
   request: (cb) => requestAnimationFrame(cb),
@@ -44,6 +48,16 @@ export class AppRuntime {
   private fpsT0 = 0;
   private fps = 0;
   private lastPublish = 0;
+  /**
+   * Lo stato dell'HUD è cambiato e va pubblicato al prossimo frame. L'attore XState emette uno
+   * snapshot a ogni tick (1000 al secondo): pubblicare a ogni emissione costava più della fisica.
+   * L'HUD non può comunque mostrare più di un valore per frame; telemetria e transizioni restano
+   * registrate a ogni tick dalla simulazione.
+   */
+  private hudDirty = true;
+  /** Percentili della durata del tick, ricalcolati al più ogni `TICK_STATS_PERIOD_MS`. */
+  private tickStats = { p50: NaN, p95: NaN };
+  private tickStatsAt = -Infinity;
   /** Numero di cicli di frame attivi (deve restare ≤ 1). */
   activeLoops = 0;
   private loadingMessage: string | null = 'Caricamento del modulo MuJoCo WASM…';
@@ -59,7 +73,16 @@ export class AppRuntime {
   ) {
     this.actor = createSimActor(config);
     this.acc = new FixedStepAccumulator(config.dt, config.maxSubstepsPerFrame, config.maxFrameDelta);
-    this.actor.subscribe(() => this.publish(true));
+    this.actor.subscribe(() => this.requestPublish());
+  }
+
+  /**
+   * Con il ciclo di frame attivo segna solo l'HUD come da aggiornare (lo pubblica `onFrame`, una
+   * volta per frame); prima che il ciclo parta (caricamento, errori di avvio) pubblica subito.
+   */
+  private requestPublish(): void {
+    if (this.frameHandle === null) this.publish(true);
+    else this.hudDirty = true;
   }
 
   async init(host: HTMLElement, loadSolver: () => Promise<MainModule>, xml: string): Promise<void> {
@@ -119,8 +142,10 @@ export class AppRuntime {
       this.fpsFrames = 0;
       this.fpsT0 = t;
     }
-    if (t - this.lastPublish > 100) {
+    // Una sola pubblicazione per frame, se qualcosa è cambiato; comunque ogni 100 ms per l'fps.
+    if (this.hudDirty || t - this.lastPublish > 100) {
       this.lastPublish = t;
+      this.hudDirty = false;
       this.publish(false);
     }
   }
@@ -136,17 +161,18 @@ export class AppRuntime {
 
   reset(): void {
     this.acc.reset();
+    this.tickStatsAt = -Infinity; // la telemetria riparte: percentili ricalcolati subito
     this.sim?.reset();
   }
 
   setSpeed(speed: number): void {
     this.acc.speed = speed;
-    this.publish(true);
+    this.requestPublish();
   }
 
   setSkeleton(on: boolean): void {
     this.view?.setSkeletonVisible(on);
-    this.publish(true);
+    this.requestPublish();
   }
 
   exportTelemetry(): string {
@@ -168,16 +194,22 @@ export class AppRuntime {
   private publish(_force: boolean): void {
     const st = this.sim?.status();
     const snap = this.actor.getSnapshot();
-    const ticks = this.sim?.telemetry.tickDurationsMs.toArray() ?? [];
-    const sorted = ticks.length ? [...ticks].sort((a, b) => a - b) : [];
+    // Copiare e ordinare 4096 durate costa: i percentili si aggiornano al più ogni 0,5 s.
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const firstSamples = Number.isNaN(this.tickStats.p50) && (this.sim?.telemetry.tickDurationsMs.size ?? 0) > 0;
+    if (this.sim && (firstSamples || now - this.tickStatsAt >= TICK_STATS_PERIOD_MS)) {
+      this.tickStatsAt = now;
+      const { p50, p95 } = percentiles(this.sim.telemetry.tickDurationsMs.toArray());
+      this.tickStats = { p50, p95 };
+    }
     this.onStatus({
       ...(st ?? {}),
       state: st?.state ?? (typeof snap.value === 'string' ? (snap.value as SimulationStatus['state']) : 'loading'),
       loadingMessage: this.loadingMessage,
       error: this.fatalError ?? snap.context.errorMessage,
       fps: this.fps,
-      tickP50Ms: sorted.length ? sorted[Math.floor(sorted.length * 0.5)] : NaN,
-      tickP95Ms: sorted.length ? sorted[Math.floor(sorted.length * 0.95)] : NaN,
+      tickP50Ms: this.tickStats.p50,
+      tickP95Ms: this.tickStats.p95,
       speed: this.acc.speed,
       skeleton: this.view?.isSkeletonVisible ?? false,
       stabilization: STABILIZATION_MODE,

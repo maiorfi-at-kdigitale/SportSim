@@ -44,15 +44,13 @@ const VIEW_VARIANTS = {
     'risoluzione 75%': `rt.view.gl.setHardwareScalingLevel(rt.view.gl.getHardwareScalingLevel() / 0.75);`,
     'ombre off + normal map off': `rt.view.scene.shadowsEnabled = false; for (const m of rt.view.scene.materials) if (m.bumpTexture) m.bumpTexture = null;`,
     'ombre off + normal map off + 75%': `rt.view.scene.shadowsEnabled = false; for (const m of rt.view.scene.materials) if (m.bumpTexture) m.bumpTexture = null; rt.view.gl.setHardwareScalingLevel(rt.view.gl.getHardwareScalingLevel() / 0.75);`,
-    'senza anelli/assi di riferimento': `for (const m of rt.view.scene.meshes) if (/anello|asse|linea/.test(m.name)) m.setEnabled(false);`,
-    'HUD per frame + ombre off + normal map off': `window.__hudPerFrame = true; rt.view.scene.shadowsEnabled = false; for (const m of rt.view.scene.materials) if (m.bumpTexture) m.bumpTexture = null;`,
+    'senza anelli/assi di riferimento': `for (const m of rt.view.scene.meshes) if (/anell|asse|line/.test(m.name)) m.setEnabled(false);`,
     'scheletro visibile': `rt.setSkeleton(true);`,
   },
   three: {
     'senza ombre': `rt.view.renderer.shadowMap.enabled = false; rt.view.scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; });`,
     'risoluzione 50%': `rt.view.renderer.setPixelRatio(rt.view.renderer.getPixelRatio() * 0.5);`,
     'risoluzione 75%': `rt.view.renderer.setPixelRatio(rt.view.renderer.getPixelRatio() * 0.75);`,
-    'HUD per frame + ombre off': `window.__hudPerFrame = true; rt.view.renderer.shadowMap.enabled = false; rt.view.scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; });`,
     'scheletro visibile': `rt.setSkeleton(true);`,
   },
 };
@@ -61,9 +59,8 @@ const VIEW_VARIANTS = {
 const BREAKDOWN = {
   'solo fisica (render disattivato)': `rt.view.render = () => {};`,
   'solo render (simulazione in pausa)': `window.__profPaused = true;`,
-  // Correzione dell'HUD (nessun effetto su fisica e controllo): un solo aggiornamento per frame.
-  'HUD una volta per frame': `window.__hudPerFrame = true;`,
-  'HUD una volta per frame + solo fisica': `window.__hudPerFrame = true; rt.view.render = () => {};`,
+  // Per confronto con la versione precedente: HUD pubblicato a ogni tick come prima della correzione.
+  'HUD a ogni tick (come prima della correzione)': `rt.actor.subscribe(() => rt.publish(true));`,
 };
 
 // vite lanciato direttamente (non via npx), così kill() termina davvero il server.
@@ -138,11 +135,6 @@ try {
       };
       const pub = rt.publish.bind(rt);
       rt.publish = (f) => {
-        // Variante «HUD una volta per frame»: le chiamate segnano solo lo stato come da aggiornare.
-        if (window.__hudPerFrame && !P.flushing) {
-          P.hudDirty = true;
-          return;
-        }
         const t0 = now();
         pub(f);
         P.publish += now() - t0;
@@ -162,11 +154,6 @@ try {
         const t0 = now();
         const dc0 = window.__drawCalls;
         onFrame(t);
-        if (window.__hudPerFrame && P.hudDirty) {
-          P.flushing = true;
-          rt.publish(true);
-          P.flushing = P.hudDirty = false;
-        }
         const total = now() - t0;
         P.dc = window.__drawCalls - dc0;
         view.render = render;

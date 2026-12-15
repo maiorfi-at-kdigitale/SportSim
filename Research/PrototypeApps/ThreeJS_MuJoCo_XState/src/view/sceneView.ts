@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { PhysicsEngine } from '../physics/engine';
 
 // Convenzione: anche Three.js è configurato Z-up, come MuJoCo. Le pose (geom_xpos/geom_xmat)
@@ -42,8 +43,11 @@ export class SceneView {
   private readonly bodyMaterials: THREE.MeshStandardMaterial[] = [];
   private readonly resizeObserver: ResizeObserver;
   private skeletonVisible = false;
-  /** Anelli del target corrente e della sua tolleranza ±0,25 m (si spostano a ogni rilancio). */
-  private readonly targetRings: { mesh: THREE.Mesh; offset: number }[] = [];
+  /**
+   * Anelli del target corrente e della sua tolleranza ±0,25 m, uniti in una sola mesh (una draw
+   * call): si spostano insieme a ogni rilancio.
+   */
+  private targetRings!: THREE.Mesh;
 
   constructor(
     private readonly host: HTMLElement,
@@ -184,31 +188,38 @@ export class SceneView {
     );
     axis.computeLineDistances();
     this.scene.add(axis);
+    // Gli anelli sono uniti in due mesh (fissi e mobili) con colore e opacità per vertice:
+    // stesso aspetto di un anello per mesh, 2 draw call invece di 7.
     const ring = (z: number, r: number, color: number, opacity = 0.9) => {
-      const mesh = new THREE.Mesh(
-        new THREE.RingGeometry(r, r + 0.025, 48),
-        new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: true, opacity }),
-      );
-      mesh.position.set(x, y, z);
+      const geo = new THREE.RingGeometry(r, r + 0.025, 48).translate(x, y, z);
+      const c = new THREE.Color(color);
+      const rgba = new Float32Array(geo.getAttribute('position').count * 4);
+      for (let i = 0; i < rgba.length; i += 4) rgba.set([c.r, c.g, c.b, opacity], i);
+      geo.setAttribute('color', new THREE.BufferAttribute(rgba, 4));
+      return geo;
+    };
+    const ringMesh = (parts: THREE.BufferGeometry[]) => {
+      const geo = mergeGeometries(parts);
+      parts.forEach((p) => p.dispose());
+      const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, transparent: true }));
       this.scene.add(mesh);
       return mesh;
     };
-    ring(refs.nominalTargetZ, 0.36, 0x868e96, 0.7); // target nominale (zTesta + 2H)
-    ring(refs.nominalTargetZ - refs.targetMaxDeviation, 0.2, 0xadb5bd, 0.6); // estremi della gaussiana (±3σ)
-    ring(refs.nominalTargetZ + refs.targetMaxDeviation, 0.2, 0xadb5bd, 0.6);
-    for (const [offset, r, color] of [
-      [0, 0.3, 0xc92a2a], // target del rilancio corrente
-      [-0.25, 0.22, 0xffa8a8], // tolleranza -0,25 m
-      [0.25, 0.22, 0xffa8a8], // tolleranza +0,25 m
-    ] as const) {
-      this.targetRings.push({ mesh: ring(refs.nominalTargetZ + offset, r, color), offset });
-    }
-    ring(refs.headReferenceZ, 0.18, 0x5f3dc4); // riferimento testa
+    const fixed = ringMesh([
+      ring(refs.nominalTargetZ, 0.36, 0x868e96, 0.7), // target nominale (zTesta + 2H)
+      ring(refs.nominalTargetZ - refs.targetMaxDeviation, 0.2, 0xadb5bd, 0.6), // estremi della gaussiana (±3σ)
+      ring(refs.nominalTargetZ + refs.targetMaxDeviation, 0.2, 0xadb5bd, 0.6),
+      ring(refs.headReferenceZ, 0.18, 0x5f3dc4), // riferimento testa
+    ]);
+    fixed.matrixAutoUpdate = false;
+    // Target del rilancio corrente e tolleranza ±0,25 m, in coordinate relative alla quota target.
+    this.targetRings = ringMesh([ring(0, 0.3, 0xc92a2a), ring(-0.25, 0.22, 0xffa8a8), ring(0.25, 0.22, 0xffa8a8)]);
+    this.targetRings.position.z = refs.nominalTargetZ;
   }
 
   /** Sposta gli anelli del target sulla quota estratta per il rilancio corrente. */
   setTarget(z: number): void {
-    for (const r of this.targetRings) r.mesh.position.z = z + r.offset;
+    this.targetRings.position.z = z;
   }
 
   setSkeletonVisible(on: boolean): void {
@@ -223,10 +234,11 @@ export class SceneView {
 
   /** Copia le pose dal solver (unica fonte autorevole) e disegna un frame. */
   render(): void {
-    const d = this.engine.data;
     const m = this.engine.model;
-    const xpos = d.geom_xpos as Float64Array;
-    const xmat = d.geom_xmat as Float64Array;
+    // Viste in cache sulla memoria del solver (nessuna nuova vista embind a ogni frame).
+    const dv = this.engine.dv;
+    const xpos = dv.f64('geom_xpos');
+    const xmat = dv.f64('geom_xmat');
     const mat4 = new THREE.Matrix4();
     for (const { id, mesh } of this.geomMeshes) {
       const R = xmat.subarray(id * 9, id * 9 + 9);
@@ -236,13 +248,13 @@ export class SceneView {
     const ball = this.engine.ballPosition();
     this.ballMarker.position.set(ball.x, ball.y, 0.003);
     if (this.skeletonVisible) {
-      const anchor = d.xanchor as Float64Array;
+      const anchor = dv.f64('xanchor');
       for (const marker of this.jointMarkers) {
         const j = marker.userData.jointId as number;
         marker.position.set(anchor[j * 3], anchor[j * 3 + 1], anchor[j * 3 + 2]);
       }
-      const bodyPos = d.xpos as Float64Array;
-      const parent = m.body_parentid as Int32Array;
+      const bodyPos = dv.f64('xpos');
+      const parent = this.engine.mv.i32('body_parentid');
       const arr = (this.boneLines.geometry.getAttribute('position') as THREE.BufferAttribute).array as Float32Array;
       let k = 0;
       for (let b = 1; b < m.nbody; b++) {

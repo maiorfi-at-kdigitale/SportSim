@@ -23,6 +23,14 @@ export class RingBuffer<T> {
     return this.count ? this.items[(this.head - 1 + this.capacity) % this.capacity] : undefined;
   }
 
+  /** Le ultime `n` voci, dalla più vecchia alla più recente, senza copiare l'intero buffer. */
+  lastN(n: number): T[] {
+    const k = Math.min(Math.max(0, Math.floor(n)), this.count);
+    const out: T[] = [];
+    for (let i = k; i > 0; i--) out.push(this.items[(this.head - i + this.capacity) % this.capacity] as T);
+    return out;
+  }
+
   toArray(): T[] {
     const out: T[] = [];
     const start = (this.head - this.count + this.capacity) % this.capacity;

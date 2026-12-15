@@ -520,7 +520,7 @@ export class Simulation {
       locomotion: locomotionPhase(value),
       activePaths: activePaths(snap.value),
       historyPaths: this.state === 'paused' ? [...this.pausedPaths] : [],
-      recentTransitions: this.telemetry.transitions.toArray().slice(-10),
+      recentTransitions: this.telemetry.transitions.lastN(10),
       feet: this.feet,
       timeToCatch: this.timeToCatch,
       nominalTargetZ: this.nominalTargetZ,

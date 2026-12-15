@@ -1,9 +1,70 @@
 # Profilazione del frame rate dei due prototipi
 
-14 dicembre 2026. Riguarda `ThreeJS_MuJoCo_XState` e `BabylonJS_MuJoCo_XState` al commit `1a3d0a0`.
-Ho misurato senza modificare il codice delle app. Gli interventi sotto sono **proposte**, non applicate.
+Prima misura: 14 dicembre 2026, su `ThreeJS_MuJoCo_XState` e `BabylonJS_MuJoCo_XState` al commit
+`1a3d0a0`, senza modificare il codice. Aggiornamento del 15 dicembre 2026: le correzioni del
+**livello 0, punti 1–3** sono applicate in entrambe le versioni. Le misure prima/dopo sono nella
+sezione [Dopo le correzioni](#dopo-le-correzioni-15-dicembre-2026). Il resto del documento descrive
+la misura iniziale.
 
-## Risposta breve
+## Dopo le correzioni (15 dicembre 2026)
+
+**Cosa è cambiato** (identico nelle due versioni; fisica, controllo, IK e macchina a stati invariati):
+
+- **HUD una volta per frame** (`src/app/runtime.ts`). La sottoscrizione all'attore segna solo
+  l'HUD come da aggiornare; `onFrame` lo pubblica al più una volta per frame. I percentili p50/p95
+  del tick si ricalcolano al più ogni 0,5 s. Le ultime 10 transizioni si leggono con
+  `RingBuffer.lastN(10)`, senza copiare l'intero buffer (`src/telemetry/telemetry.ts`).
+- **Viste MuJoCo in cache** (`src/physics/views.ts`, usate da `engine.ts` e `ik/bodyIK.ts`). Le
+  viste su `qpos`, `qvel`, `xpos`, `ctrl`… si creano una volta e si ricreano solo se l'heap WASM
+  cresce e le stacca. Solo per i campi a dimensione fissa; `efc_*` e `contact` restano letti
+  direttamente.
+- **Riferimenti statici uniti** (`src/view/sceneView.ts`). Anelli del target, assi e righe del
+  campo sono uniti in poche mesh con matrici congelate. Draw call per frame: Three.js 60 → 50,
+  Babylon 56 → 48. Aspetto invariato (screenshot dello smoke test aggiornati).
+- **Test nuovi** (`tests/performance.test.ts`): `lastN`, coerenza delle viste in cache con le
+  letture dirette, HUD pubblicato al più una volta per frame.
+
+**Risultati della simulazione identici.** `npm run validate` (60 s simulati) dà gli stessi valori
+di prima in entrambe le versioni, criterio per criterio: 22/22 superati, stessi rilanci, apici,
+contatti e forze. In `validation/results.json` cambiano solo data e durata del tick.
+
+**Misure prima/dopo** (stesso ambiente: 2 core, Chromium 160 headless, SwiftShader). Prima:
+`validation/profile-swiftshader-prima.json`; dopo: `validation/profile-swiftshader.json`.
+
+| Misura | Three.js prima | Three.js dopo | Babylon prima | Babylon dopo |
+|---|---:|---:|---:|---:|
+| fps, scena completa | 6,2 | **8,2–10,1** | 2,6–2,8 | **3,8–5,3** |
+| Tempo simulato / reale, scena completa | 0,62× | 0,71–0,83× | 0,26–0,28× | 0,35–0,44× |
+| HUD, ms per frame (scena completa) | 101 | **0,1–1,5** | 154 | **0,2–2,7** |
+| fps, solo fisica (render disattivato) | 32,6 | **48,5–50,5** | 32,3 | **48,3–48,6** |
+| Tempo simulato / reale, solo fisica | 0,87× | **0,99–1,01×** | 0,87× | **0,99–1,01×** |
+| Draw call per frame | 60 | **50** | 56 | **48** |
+| Tick p50 / p95 in Node (`validate`, 65 000 tick) | 0,176 / 0,289 ms | **0,153 / 0,246 ms** | 0,176 / 0,273 ms | **0,151 / 0,240 ms** |
+
+Gli intervalli sono i valori dei due scenari equivalenti della stessa esecuzione («riferimento»
+e «profilo CPU: riferimento»; idem per «solo fisica»). Danno un'idea del rumore, che qui resta
+del ±15–20 %.
+
+**Come leggere i numeri:**
+
+- **L'HUD non è più un costo:** da 100–150 ms a 0,1–2,7 ms per frame. Era la correzione decisiva.
+- **Senza rendering la simulazione ora va in tempo reale** in entrambe le versioni, con un margine
+  (≈ 49 fps lato JS, 5 ms di fisica per frame).
+- **Con il rendering, qui, resta sotto il tempo reale.** Non per l'HUD: SwiftShader occupa i 2 core
+  e il tick rallenta da 0,25 a ≈ 1 ms. È un limite di questo ambiente senza GPU, non delle app.
+- **Viste in cache: −13 % sul tick in Node**, contro il −20–30 % che avevo stimato. In browser,
+  nel solo scenario «solo fisica», la differenza sul tick (0,23–0,28 ms) resta nel rumore.
+  Nel profilo CPU il ponte embind è sceso ma non sparito: restano le chiamate alle funzioni
+  MuJoCo (`mj_*`) e alcuni accessi a campi variabili.
+- **Unione dei riferimenti statici:** −8/−10 draw call. In software l'effetto da solo è nel rumore.
+  In Babylon, togliere del tutto anelli e assi porta ancora a 44 draw call: sono le 4 mesh unite.
+
+**Cosa resta da fare, se serve:** misurare su una macchina con GPU (`npm run profile -- --gpu --headed`).
+Solo se resta sotto l'obiettivo, valutare il Web Worker (livello 0, punto 4) o i compromessi
+visivi del livello 1. Il confronto «HUD a ogni tick» nel nuovo profilo non riproduce il costo di
+prima, perché anche `publish` ora è più leggero; per il «prima» vale il file `-prima`.
+
+## Risposta breve (misura iniziale)
 
 - **Per migliorare il frame rate non serve sacrificare nessuna funzionalità core.** La prima causa
   di lentezza è l'aggiornamento dell'HUD, che parte **a ogni tick di fisica**: 1000 volte al
@@ -34,7 +95,8 @@ Ho misurato senza modificare il codice delle app. Gli interventi sotto sono **pr
     `Simulation.tick` (fisica + controllo + IK + XState + telemetria), in `view.render` e in
     `publish` (HUD), le draw call WebGL e la velocità della simulazione rispetto al tempo reale.
   - **Profilo CPU:** registrato via CDP, con il tempo «self» aggregato per libreria e per funzione.
-  - **Risultati:** `validation/profile-swiftshader.json` di ciascuna app.
+  - **Risultati:** `validation/profile-swiftshader-prima.json` di ciascuna app (prima delle
+    correzioni); `npm run profile` scrive ora `validation/profile-swiftshader.json`.
 - **Gli scenari cambiano solo la vista o l'HUD**, oppure escludono un componente per misurarne il
   costo. La fisica non viene mai toccata.
 - **Rumore:** ±10–15 % tra esecuzioni ripetute dello stesso scenario, per la contesa dei 2 core con
@@ -179,9 +241,8 @@ dato guadagni misurabili.
 
 ## Prossimi passi proposti
 
-1. Applicare il livello 0, punti 1–3, in entrambe le versioni e rieseguire `validate`, `smoke` e
-   `profile`. Mi aspetto risultati di validazione identici, perché cambiano solo HUD, accessi in
-   lettura e mesh statiche.
+1. ~~Applicare il livello 0, punti 1–3, in entrambe le versioni e rieseguire `validate`, `smoke` e
+   `profile`.~~ Fatto il 15 dicembre 2026: vedi [Dopo le correzioni](#dopo-le-correzioni-15-dicembre-2026).
 2. Misurare su una macchina con GPU: `npm run profile -- --gpu --headed`. Il risultato va in
    `validation/profile-gpu.json`.
 3. Solo se la GPU di riferimento resta sotto l'obiettivo, scegliere tra il Web Worker (livello 0,

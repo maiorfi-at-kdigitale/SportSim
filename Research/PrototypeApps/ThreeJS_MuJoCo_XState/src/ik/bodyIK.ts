@@ -1,5 +1,6 @@
 import type { DoubleBuffer, MjData, MjModel } from '@mujoco/mujoco';
 import type { PhysicsEngine, Vec3 } from '../physics/engine';
+import { BufferView, FieldViews } from '../physics/views';
 
 /**
  * Cinematica inversa generica del corpo dell'atleta, calcolata con il modello MuJoCo stesso.
@@ -197,6 +198,12 @@ export class BodyIK {
   private readonly jacr: DoubleBuffer;
   private readonly fromto: DoubleBuffer;
   private readonly rneOut: DoubleBuffer;
+  /** Viste in cache su dati di lavoro e buffer (evitano una vista embind nuova a ogni accesso). */
+  private readonly sv: FieldViews;
+  private readonly jacpV: BufferView;
+  private readonly jacrV: BufferView;
+  private readonly fromtoV: BufferView;
+  private readonly rneOutV: BufferView;
   private readonly dofs = new Map<string, Dof>();
   private readonly pairs: GeomPair[] = [];
   private readonly geomNames: string[] = [];
@@ -213,6 +220,8 @@ export class BodyIK {
   /** Ultima soluzione per giunto (partenza «a caldo» del tick successivo). */
   private readonly warm = new Map<string, { tick: number; q: number }>();
   private disposed = false;
+  /** Nodi già risolti per nome (gli identificatori del modello compilato non cambiano). */
+  private readonly nodeCache = new Map<string, { site: number; body: number }>();
 
   constructor(private readonly engine: PhysicsEngine) {
     const mj = engine.mj;
@@ -222,6 +231,11 @@ export class BodyIK {
     this.jacr = new mj.DoubleBuffer(3 * m.nv);
     this.fromto = new mj.DoubleBuffer(6);
     this.rneOut = new mj.DoubleBuffer(m.nv);
+    this.sv = new FieldViews(this.s);
+    this.jacpV = new BufferView(this.jacp);
+    this.jacrV = new BufferView(this.jacr);
+    this.fromtoV = new BufferView(this.fromto);
+    this.rneOutV = new BufferView(this.rneOut);
     const o = mj.mjtObj;
     const trn = m.actuator_trnid as Int32Array;
     const trnType = m.actuator_trntype as Int32Array;
@@ -316,11 +330,10 @@ export class BodyIK {
     const s = this.s;
     const dt = this.dt;
     const nv = this.nv;
-    const live = this.engine.data;
-    const measuredQ = Float64Array.from(live.qpos as Float64Array);
-    const measuredV = Float64Array.from(live.qvel as Float64Array);
-    (s.qpos as Float64Array).set(measuredQ);
-    (s.qvel as Float64Array).set(measuredV);
+    const measuredQ = Float64Array.from(this.engine.dv.f64('qpos'));
+    const measuredV = Float64Array.from(this.engine.dv.f64('qvel'));
+    this.sv.f64('qpos').set(measuredQ);
+    this.sv.f64('qvel').set(measuredV);
     mj.mj_kinematics(m, s);
 
     const nodes = req.intents.map((it) => this.resolveNode(it.node));
@@ -423,7 +436,7 @@ export class BodyIK {
         // Velocità angolare richiesta (nulla o quella del bersaglio): i giunti liberi forniscono la
         // differenza rispetto alla rotazione portata dagli altri giunti.
         this.pointJacobian(nodes[i]);
-        const Jr = this.jacr.GetView() as Float64Array;
+        const Jr = this.jacrV.view;
         const spin = [0, 0, 0];
         for (let row = 0; row < 3; row++)
           for (let c = 0; c < nv; c++) if (!isFree[c]) spin[row] += Jr[row * nv + c] * measuredV[c];
@@ -451,7 +464,7 @@ export class BodyIK {
     const wantsAcc = req.intents.some((it) => it.acceleration);
     if (wantsAcc || req.feedforward === 'dynamics') {
       // Viste rilette: una chiamata WASM può far crescere l'heap e staccare le viste precedenti.
-      const sv = s.qvel as Float64Array;
+      const sv = this.sv.f64('qvel');
       sv.fill(0);
       free.forEach((d, k) => (sv[d.dadr] = qd[k]));
       mj.mj_comVel(m, s);
@@ -467,9 +480,9 @@ export class BodyIK {
     const tau = new Float64Array(n);
     if (req.feedforward && req.feedforward !== 'none') {
       const full = req.feedforward === 'dynamics';
-      const sv = s.qvel as Float64Array;
+      const sv = this.sv.f64('qvel');
       sv.fill(0);
-      const sa = s.qacc as Float64Array;
+      const sa = this.sv.f64('qacc');
       sa.fill(0);
       if (full) {
         free.forEach((d, k) => {
@@ -479,7 +492,7 @@ export class BodyIK {
       }
       mj.mj_comVel(m, s);
       mj.mj_rne(m, s, full ? 1 : 0, this.rneOut);
-      const out = this.rneOut.GetView() as Float64Array;
+      const out = this.rneOutV.view;
       free.forEach((d, k) => (tau[k] = out[d.dadr]));
       for (const load of req.loads ?? []) {
         const J = this.pointJacobian(this.resolveNode(load.node));
@@ -533,8 +546,8 @@ export class BodyIK {
       };
     });
     // Lo stato di lavoro torna a coincidere con quello misurato (nessun effetto collaterale visibile).
-    (s.qpos as Float64Array).set(measuredQ);
-    (s.qvel as Float64Array).set(measuredV);
+    this.sv.f64('qpos').set(measuredQ);
+    this.sv.f64('qvel').set(measuredV);
     return {
       joints,
       jointTargets,
@@ -589,7 +602,7 @@ export class BodyIK {
   private measuredNodeVelocity(node: { site: number; body: number }, point?: Vec3): Vec3 {
     this.engine.mj.mj_comPos(this.m, this.s);
     const J = this.pointJacobian(node, point);
-    const v = this.s.qvel as Float64Array;
+    const v = this.sv.f64('qvel');
     const nv = this.nv;
     const out = [0, 0, 0];
     for (let r = 0; r < 3; r++) for (let c = 0; c < nv; c++) out[r] += J[r * nv + c] * v[c];
@@ -597,9 +610,18 @@ export class BodyIK {
   }
 
   private resolveNode(name: string): { site: number; body: number } {
+    let node = this.nodeCache.get(name);
+    if (!node) {
+      node = this.lookupNode(name);
+      this.nodeCache.set(name, node);
+    }
+    return node;
+  }
+
+  private lookupNode(name: string): { site: number; body: number } {
     const mj = this.engine.mj;
     const site = mj.mj_name2id(this.m, mj.mjtObj.mjOBJ_SITE.value, name);
-    if (site >= 0) return { site, body: (this.m.site_bodyid as Int32Array)[site] };
+    if (site >= 0) return { site, body: this.engine.mv.i32('site_bodyid')[site] };
     const body = mj.mj_name2id(this.m, mj.mjtObj.mjOBJ_BODY.value, name);
     if (body < 0) throw new Error(`Nodo "${name}" assente nel modello`);
     if (body === this.engine.ballBodyId) throw new Error('Il pallone non appartiene al corpo');
@@ -655,18 +677,17 @@ export class BodyIK {
   }
 
   private setFree(free: Dof[], q: Float64Array): void {
-    const sq = this.s.qpos as Float64Array;
+    const sq = this.sv.f64('qpos');
     free.forEach((d, k) => (sq[d.qadr] = q[k]));
   }
 
   private nodePosition(node: { site: number; body: number }, point?: Vec3): Vec3 {
-    const s = this.s;
     if (node.site >= 0) {
-      const p = s.site_xpos as Float64Array;
+      const p = this.sv.f64('site_xpos');
       return v3(p[node.site * 3], p[node.site * 3 + 1], p[node.site * 3 + 2]);
     }
-    const p = s.xpos as Float64Array;
-    const R = s.xmat as Float64Array;
+    const p = this.sv.f64('xpos');
+    const R = this.sv.f64('xmat');
     const o = node.body * 9;
     const l = point ?? v3();
     const b = node.body * 3;
@@ -678,7 +699,7 @@ export class BodyIK {
   }
 
   private nodeAxis(node: { site: number; body: number }, local: Vec3): Vec3 {
-    const R = (node.site >= 0 ? this.s.site_xmat : this.s.xmat) as Float64Array;
+    const R = this.sv.f64(node.site >= 0 ? 'site_xmat' : 'xmat');
     const o = (node.site >= 0 ? node.site : node.body) * 9;
     const l = unit(local);
     return v3(
@@ -696,7 +717,7 @@ export class BodyIK {
       const p = this.nodePosition(node, point);
       mj.mj_jac(this.m, this.s, this.jacp, this.jacr, [p.x, p.y, p.z], node.body);
     }
-    return Float64Array.from(this.jacp.GetView() as Float64Array);
+    return Float64Array.from(this.jacpV.view);
   }
 
   private pushPointRows(rows: Row[], free: Dof[], node: { site: number; body: number }, point: Vec3 | undefined, e: Vec3, w: number): void {
@@ -708,7 +729,7 @@ export class BodyIK {
 
   private pushRotRows(rows: Row[], free: Dof[], node: { site: number; body: number }, e: Vec3, w: number): void {
     this.pointJacobian(node);
-    const J = this.jacr.GetView() as Float64Array;
+    const J = this.jacrV.view;
     const nv = this.nv;
     const ev = [e.x, e.y, e.z];
     for (let r = 0; r < 3; r++) rows.push({ j: Float64Array.from(free, (d) => J[r * nv + d.dadr]), e: ev[r], w });
@@ -719,8 +740,8 @@ export class BodyIK {
     const mj = this.engine.mj;
     const p = this.nodePosition(node, point);
     mj.mj_jacDot(this.m, this.s, this.jacp, this.jacr, [p.x, p.y, p.z], node.body);
-    const J = this.jacp.GetView() as Float64Array;
-    const v = this.s.qvel as Float64Array;
+    const J = this.jacpV.view;
+    const v = this.sv.f64('qvel');
     const nv = this.nv;
     const out = [0, 0, 0];
     for (let r = 0; r < 3; r++) for (let c = 0; c < nv; c++) out[r] += J[r * nv + c] * v[c];
@@ -736,7 +757,7 @@ export class BodyIK {
     if (len(sub(c2, c1)) - rb[p.g1] - rb[p.g2] > cutoff) return null;
     const dist = this.engine.mj.mj_geomDistance(this.m, this.s, p.g1, p.g2, cutoff, this.fromto);
     if (dist >= cutoff) return null;
-    const f = this.fromto.GetView() as Float64Array;
+    const f = this.fromtoV.view;
     const p1 = v3(f[0], f[1], f[2]);
     const p2 = v3(f[3], f[4], f[5]);
     // (to - from)/dist punta da g1 a g2 sia a distanza positiva sia in compenetrazione.
@@ -750,14 +771,14 @@ export class BodyIK {
     if (!free.length) return rows;
     const mj = this.engine.mj;
     const nv = this.nv;
-    const gx = this.s.geom_xpos as Float64Array;
+    const gx = this.sv.f64('geom_xpos');
     for (const p of this.relevantPairs(free)) {
       const r = this.pairDistance(p, clearance, gx);
       if (!r) continue;
       mj.mj_jac(this.m, this.s, this.jacp, this.jacr, [r.p1.x, r.p1.y, r.p1.z], p.b1);
-      const J1 = Float64Array.from(this.jacp.GetView() as Float64Array);
+      const J1 = Float64Array.from(this.jacpV.view);
       mj.mj_jac(this.m, this.s, this.jacp, this.jacr, [r.p2.x, r.p2.y, r.p2.z], p.b2);
-      const J2 = this.jacp.GetView() as Float64Array;
+      const J2 = this.jacpV.view;
       const j = Float64Array.from(free, (d) => {
         const c = d.dadr;
         return (
@@ -772,7 +793,7 @@ export class BodyIK {
   private closest(free: Dof[]): { min: number; pair: [string, string] | null } {
     let min = Infinity;
     let pair: [string, string] | null = null;
-    const gx = this.s.geom_xpos as Float64Array;
+    const gx = this.sv.f64('geom_xpos');
     for (const p of this.relevantPairs(free)) {
       const r = this.pairDistance(p, 0.05, gx);
       if (r && r.dist < min) {

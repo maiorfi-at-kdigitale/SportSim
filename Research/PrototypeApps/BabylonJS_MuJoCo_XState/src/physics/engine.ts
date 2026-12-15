@@ -1,4 +1,5 @@
 import type { MainModule, MjData, MjModel, DoubleBuffer } from '@mujoco/mujoco';
+import { BufferView, FieldViews } from './views';
 
 export interface Vec3 {
   x: number;
@@ -66,7 +67,19 @@ export class PhysicsEngine {
   readonly grips: { eqId: number; tendonId: number }[];
   private readonly actuatorIds = new Map<string, number>();
   private readonly forceBuf: DoubleBuffer;
+  private readonly forceView: BufferView;
+  /** Viste in cache sui campi di MjData e MjModel (vedi `FieldViews`). */
+  readonly dv: FieldViews;
+  readonly mv: FieldViews;
+  /** Gravità del modello (costante: il prototipo non modifica `opt`). */
+  private readonly gravity: Float64Array;
   private disposed = false;
+  /**
+   * Ultimo conteggio degli avvisi di instabilità, valido finché il solver avanza regolarmente.
+   * Leggere `data.warning` costa 8 chiamate embind: si rilegge solo quando serve (vedi `step`).
+   */
+  private warnCache: { count: number; text: string } | null = null;
+  private readonly dt: number;
   tick = 0;
 
   constructor(
@@ -76,6 +89,11 @@ export class PhysicsEngine {
     this.model = mj.MjModel.from_xml_string(xml);
     this.data = new mj.MjData(this.model);
     this.forceBuf = new mj.DoubleBuffer(6);
+    this.forceView = new BufferView(this.forceBuf);
+    this.dv = new FieldViews(this.data);
+    this.mv = new FieldViews(this.model);
+    this.gravity = Float64Array.from(this.model.opt.gravity as Float64Array);
+    this.dt = this.model.opt.timestep;
     const m = this.model;
     const o = mj.mjtObj;
     const MJOBJ_BODY = o.mjOBJ_BODY.value;
@@ -130,15 +148,16 @@ export class PhysicsEngine {
   /** Stato iniziale del modello; il pallone (fermo) può essere posto in (ballX, ballY, ballHeight). */
   reset(ballHeight?: number, ballX?: number, ballY?: number): void {
     this.mj.mj_resetData(this.model, this.data);
-    if (ballHeight !== undefined) this.data.qpos[this.ballQposAdr + 2] = ballHeight;
-    if (ballX !== undefined) this.data.qpos[this.ballQposAdr] = ballX;
-    if (ballY !== undefined) this.data.qpos[this.ballQposAdr + 1] = ballY;
-    (this.data.xfrc_applied as Float64Array).fill(0);
+    if (ballHeight !== undefined) this.dv.f64('qpos')[this.ballQposAdr + 2] = ballHeight;
+    if (ballX !== undefined) this.dv.f64('qpos')[this.ballQposAdr] = ballX;
+    if (ballY !== undefined) this.dv.f64('qpos')[this.ballQposAdr + 1] = ballY;
+    this.dv.f64('xfrc_applied').fill(0);
     if (this.grips) {
       this.setGrip(false);
       this.restoreHandContact();
     }
     this.mj.mj_forward(this.model, this.data);
+    this.warnCache = null;
     this.tick = 0;
   }
 
@@ -147,14 +166,15 @@ export class PhysicsEngine {
    * Serve a partire da una configurazione senza compenetrazioni tra i segmenti.
    */
   setInitialPose(pose: Record<string, number>): void {
-    const q = this.data.qpos as Float64Array;
-    const v = this.data.qvel as Float64Array;
+    const q = this.dv.f64('qpos');
+    const v = this.dv.f64('qvel');
     for (const [name, value] of Object.entries(pose)) {
       const j = this.jointId(name);
-      q[this.model.jnt_qposadr[j]] = value;
-      v[this.model.jnt_dofadr[j]] = 0;
+      q[this.mv.i32('jnt_qposadr')[j]] = value;
+      v[this.mv.i32('jnt_dofadr')[j]] = 0;
     }
     this.mj.mj_forward(this.model, this.data);
+    this.warnCache = null;
   }
 
   actuatorNames(): string[] {
@@ -162,7 +182,7 @@ export class PhysicsEngine {
   }
 
   applyActuation(cmd: ActuationCommand): void {
-    const ctrl = this.data.ctrl as Float64Array;
+    const ctrl = this.dv.f64('ctrl');
     for (const [name, value] of Object.entries(cmd.jointTargets)) {
       const id = this.actuatorIds.get(name);
       if (id === undefined) throw new Error(`Attuatore sconosciuto: ${name}`);
@@ -172,7 +192,7 @@ export class PhysicsEngine {
 
   /** Forza esterna (mondo) sul centro di massa del pallone; usata SOLO durante il contatto. */
   setBallExternalForce(f: Vec3): void {
-    const x = this.data.xfrc_applied as Float64Array;
+    const x = this.dv.f64('xfrc_applied');
     const o = this.ballBodyId * 6;
     x[o] = f.x;
     x[o + 1] = f.y;
@@ -183,13 +203,13 @@ export class PhysicsEngine {
   }
 
   ballExternalForce(): Vec3 {
-    const x = this.data.xfrc_applied as Float64Array;
+    const x = this.dv.f64('xfrc_applied');
     const o = this.ballBodyId * 6;
     return { x: x[o], y: x[o + 1], z: x[o + 2] };
   }
 
   get gripActive(): boolean {
-    const act = this.data.eq_active as Uint8Array;
+    const act = this.dv.u8('eq_active');
     return this.grips.some((g) => act[g.eqId] !== 0);
   }
 
@@ -198,13 +218,13 @@ export class PhysicsEngine {
    * palmo-pallone-palmo è la lunghezza corrente (nessun salto di posizione imposto).
    */
   setGrip(on: boolean): void {
-    const act = this.data.eq_active as Uint8Array;
+    const act = this.dv.u8('eq_active');
     if (on === this.gripActive) return;
     if (on) {
-      const eqData = this.model.eq_data as Float64Array;
+      const eqData = this.mv.f64('eq_data');
       const stride = eqData.length / this.model.neq;
-      const len = this.data.ten_length as Float64Array;
-      const len0 = this.model.tendon_length0 as Float64Array;
+      const len = this.dv.f64('ten_length');
+      const len0 = this.mv.f64('tendon_length0');
       for (const g of this.grips) {
         const o = g.eqId * stride;
         // Vincolo MuJoCo: L - L0 = polycoef[0] (L0 = lunghezza a qpos0) -> mantiene la lunghezza attuale.
@@ -213,7 +233,7 @@ export class PhysicsEngine {
         act[g.eqId] = 1;
       }
       // Durante la presa il vincolo sostituisce il contatto mani-pallone (niente doppio conteggio).
-      (this.model.geom_conaffinity as Int32Array)[this.ballGeomId] = 0;
+      this.mv.i32('geom_conaffinity')[this.ballGeomId] = 0;
     } else {
       for (const g of this.grips) act[g.eqId] = 0;
     }
@@ -221,18 +241,18 @@ export class PhysicsEngine {
 
   /** Il contatto mani-pallone è sospeso (presa attiva o appena rilasciata). */
   get handContactSuspended(): boolean {
-    return (this.model.geom_conaffinity as Int32Array)[this.ballGeomId] !== this.ballConaffinity;
+    return this.mv.i32('geom_conaffinity')[this.ballGeomId] !== this.ballConaffinity;
   }
 
   /** Ripristina il contatto mani-pallone dopo il rilascio. */
   restoreHandContact(): void {
-    (this.model.geom_conaffinity as Int32Array)[this.ballGeomId] = this.ballConaffinity;
+    this.mv.i32('geom_conaffinity')[this.ballGeomId] = this.ballConaffinity;
   }
 
   /** Distanza minima tra la superficie del pallone e quella delle mani [m]. */
   handBallClearance(): number {
-    const gx = this.data.geom_xpos as Float64Array;
-    const size = this.model.geom_size as Float64Array;
+    const gx = this.dv.f64('geom_xpos');
+    const size = this.mv.f64('geom_size');
     const b = this.ballGeomId;
     let best = Infinity;
     for (const h of this.handGeomIds) {
@@ -247,62 +267,67 @@ export class PhysicsEngine {
    * ricavata dall'accelerazione calcolata dal solver nell'ultimo passo: F = m·(a - g).
    */
   ballNonGravityForce(): Vec3 {
-    const a = this.data.qacc as Float64Array;
+    const a = this.dv.f64('qacc');
     const o = this.ballDofAdr;
-    const m = (this.model.body_mass as Float64Array)[this.ballBodyId];
-    const g = this.model.opt.gravity as Float64Array;
+    const m = this.mv.f64('body_mass')[this.ballBodyId];
+    const g = this.gravity;
     return { x: m * (a[o] - g[0]), y: m * (a[o + 1] - g[1]), z: m * (a[o + 2] - g[2]) };
   }
 
   step(): void {
+    const t0 = this.data.time;
     this.mj.mj_step(this.model, this.data);
     this.tick++;
+    // Gli avvisi BADQPOS/BADQVEL/BADQACC si accompagnano sempre al reset automatico di MjData, che
+    // riporta il tempo a 0 (poi +dt): se il tempo non è avanzato esattamente di dt (stessa somma in
+    // doppia precisione del solver) gli avvisi vanno riletti. Il primo passo si verifica sempre.
+    if (t0 === 0 || this.data.time !== t0 + this.dt) this.warnCache = null;
   }
 
   ballPosition(): Vec3 {
-    const q = this.data.qpos as Float64Array;
+    const q = this.dv.f64('qpos');
     const a = this.ballQposAdr;
     return { x: q[a], y: q[a + 1], z: q[a + 2] };
   }
 
   /** Velocità lineare del pallone nel riferimento mondo (giunto libero). */
   ballVelocity(): Vec3 {
-    const v = this.data.qvel as Float64Array;
+    const v = this.dv.f64('qvel');
     const a = this.ballDofAdr;
     return { x: v[a], y: v[a + 1], z: v[a + 2] };
   }
 
   headTop(): Vec3 {
-    const s = this.data.site_xpos as Float64Array;
+    const s = this.dv.f64('site_xpos');
     const o = this.headTopSiteId * 3;
     return { x: s[o], y: s[o + 1], z: s[o + 2] };
   }
 
   sitePosition(id: number): Vec3 {
-    const s = this.data.site_xpos as Float64Array;
+    const s = this.dv.f64('site_xpos');
     return { x: s[id * 3], y: s[id * 3 + 1], z: s[id * 3 + 2] };
   }
 
   /** Orientamento del corpo nel mondo (matrice 3×3 per righe). */
   bodyRotation(id: number): Float64Array {
-    return (this.data.xmat as Float64Array).slice(id * 9, id * 9 + 9);
+    return this.dv.f64('xmat').slice(id * 9, id * 9 + 9);
   }
 
   bodyPosition(id: number): Vec3 {
-    const p = this.data.xpos as Float64Array;
+    const p = this.dv.f64('xpos');
     return { x: p[id * 3], y: p[id * 3 + 1], z: p[id * 3 + 2] };
   }
 
   qpos(): Float64Array {
-    return this.data.qpos as Float64Array;
+    return this.dv.f64('qpos');
   }
 
   qvel(): Float64Array {
-    return this.data.qvel as Float64Array;
+    return this.dv.f64('qvel');
   }
 
   qacc(): Float64Array {
-    return this.data.qacc as Float64Array;
+    return this.dv.f64('qacc');
   }
 
   /**
@@ -323,7 +348,7 @@ export class PhysicsEngine {
     const contacts = d.contact;
     try {
       const n = contacts.size();
-      const geomBody = m.geom_bodyid as Int32Array;
+      const geomBody = this.mv.i32('geom_bodyid');
       for (let i = 0; i < n; i++) {
         const c = contacts.get(i);
         if (!c) continue;
@@ -344,7 +369,7 @@ export class PhysicsEngine {
           obs.handBall = true;
           obs.handBallCount++;
           this.mj.mj_contactForce(m, d, i, this.forceBuf);
-          const f = this.forceBuf.GetView() as Float64Array;
+          const f = this.forceView.view;
           // Forza su geom2 = frame^T * f (righe del frame: normale, tangente1, tangente2).
           const sign = ballIdx === 2 ? 1 : -1;
           obs.handForceOnBall.x += sign * (frame[0] * f[0] + frame[3] * f[1] + frame[6] * f[2]);
@@ -363,6 +388,7 @@ export class PhysicsEngine {
    * MuJoCo azzera autonomamente lo stato: il simulatore li tratta come divergenza, mai come reset.
    */
   instabilityWarnings(): { count: number; text: string } {
+    if (this.warnCache) return this.warnCache;
     const w = this.data.warning;
     const ids = [
       this.mj.mjtWarning.mjWARN_BADQPOS.value,
@@ -386,7 +412,8 @@ export class PhysicsEngine {
         stat.delete();
       }
     }
-    return { count, text };
+    this.warnCache = { count, text };
+    return this.warnCache;
   }
 
   /** Verifica numerica dello stato: restituisce la prima grandezza non finita, se presente. */
@@ -396,15 +423,15 @@ export class PhysicsEngine {
       return null;
     };
     return (
-      check(this.data.qpos as Float64Array, 'qpos') ??
-      check(this.data.qvel as Float64Array, 'qvel') ??
-      check(this.data.qacc as Float64Array, 'qacc')
+      check(this.dv.f64('qpos'), 'qpos') ??
+      check(this.dv.f64('qvel'), 'qvel') ??
+      check(this.dv.f64('qacc'), 'qacc')
     );
   }
 
   snapshot(): SimulationSnapshot {
-    const xpos = this.data.xpos as Float64Array;
-    const xquat = this.data.xquat as Float64Array;
+    const xpos = this.dv.f64('xpos');
+    const xquat = this.dv.f64('xquat');
     const bodyPoses: BodyPose[] = [];
     for (let i = 1; i < this.model.nbody; i++) {
       bodyPoses.push({

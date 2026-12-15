@@ -9,7 +9,13 @@ mkdirSync(OUT, { recursive: true });
 const URL_APP = 'http://127.0.0.1:4174/';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const server = spawn('npx', ['vite', 'preview'], { cwd: new URL('..', import.meta.url), stdio: 'pipe' });
+// vite lanciato direttamente (non via npx): così server.kill() termina davvero il server e non resta
+// un `vite preview` orfano che blocca i comandi successivi (lock di Vite sulla cartella).
+// stdio 'ignore': un pipe non letto si riempie e può bloccare il server.
+const server = spawn(new URL('../node_modules/.bin/vite', import.meta.url).pathname, ['preview'], {
+  cwd: new URL('..', import.meta.url),
+  stdio: 'ignore',
+});
 const result = { url: URL_APP, startedAt: new Date().toISOString(), checks: {}, consoleErrors: [], pageErrors: [] };
 let browser;
 try {

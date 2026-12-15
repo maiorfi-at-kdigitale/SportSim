@@ -596,6 +596,12 @@ calcola la distanza minima superficie-superficie fra pallone e mani dalle posizi
   vista da **non** eliminare, ma ogni `warning.get(i)` crea un wrapper nell'heap WASM che **va**
   eliminato (`stat.delete()`). Prima non lo era: l'heap cresceva ogni ~20 s simulati e le viste
   tipizzate già lette (per esempio `model.jnt_range`) diventavano vuote.
+  - Leggere `data.warning` costa 8 chiamate embind e avveniva due volte per tick. Ora il conteggio
+    resta in cache e `step()` lo invalida solo quando serve: MuJoCo emette questi avvisi sempre
+    insieme al reset automatico di `MjData`, che riporta il tempo a 0 (poi +dt). Se dopo
+    `mj_step` il tempo non è esattamente `t0 + dt`, cioè la stessa somma in doppia precisione del
+    solver, gli avvisi vengono riletti. Il primo passo e ogni `reset`/`setInitialPose` li
+    rileggono sempre. Il test `performance.test.ts` verifica che un NaN iniettato venga rilevato.
 
 ### 6.7 Altro
 
@@ -605,8 +611,17 @@ nome solo al reset, prima del primo passo: serve a partire da una posa senza com
 
 **Viste tipizzate e crescita dell'heap.** Le proprietà come `data.qpos` restituiscono viste sulla
 memoria WASM. Se l'heap cresce (allocazioni nel WASM), le viste lette prima si staccano e
-diventano vuote. Regola seguita nel codice: rileggere la vista dopo ogni chiamata WASM, oppure
-copiarla (`Float64Array.from`) se serve a lungo.
+diventano vuote.
+
+**Viste in cache (`physics/views.ts`).** Ogni lettura di `data.qpos` passa da embind e crea una
+nuova vista: tra controllore, IK e vista erano migliaia per tick, con un costo misurabile.
+`FieldViews` crea la vista di un campo una volta sola e la riusa; la ricrea solo se è staccata
+(`buffer.byteLength === 0`, cioè l'heap è cresciuto). `BufferView` fa lo stesso per
+`DoubleBuffer.GetView()`. Il motore espone `engine.dv` (campi di `MjData`) e `engine.mv` (campi di
+`MjModel`); l'IK ha la sua `FieldViews` sui dati di lavoro. Le viste condividono la memoria del
+solver, quindi letture e scritture (`ctrl`, `xfrc_applied`, `eq_active`, `geom_conaffinity`)
+sono identiche a quelle dirette: la validazione dà risultati uguali bit a bit. La cache vale solo
+per i campi a dimensione fissa; `contact` e `efc_*` cambiano dimensione e si leggono come prima.
 
 ---
 
@@ -1375,12 +1390,23 @@ e stabilità. Il browser invece chiama `requestAnimationFrame` a intervalli irre
   cicli attivi; lo smoke test verifica che resti 1 dopo avvii e reset ripetuti. Avvia, Pausa e
   Reset cambiano solo lo stato della macchina, non creano né distruggono loop.
 - **`onFrame(t)`**: calcola il delta, avanza la fisica solo se `running`, aggiorna gli anelli del
-  target, disegna, calcola gli fps ogni secondo e pubblica lo stato alla UI al più ogni 100 ms
-  (oltre che a ogni cambio di stato della macchina).
+  target, disegna e calcola gli fps ogni secondo. Pubblica lo stato alla UI **una volta per
+  frame** se qualcosa è cambiato, e comunque ogni 100 ms.
+- **HUD una volta per frame.** L'attore XState emette uno snapshot a ogni evento, quindi a ogni
+  tick (1000 al secondo). Prima ogni snapshot chiamava `publish`, che costava ≈ 0,7 ms e da solo
+  occupava più tempo della fisica. Ora la sottoscrizione chiama `requestPublish`: con il ciclo di
+  frame attivo segna solo `hudDirty`, prima dell'avvio del ciclo (caricamento, errori) pubblica
+  subito. Anche `setSpeed` e `setSkeleton` passano da qui. L'HUD non può comunque mostrare più di
+  un valore per frame; telemetria, transizioni e conteggi per stato restano registrati a ogni tick
+  dalla simulazione.
 - **`start`/`reset`** azzerano l'accumulatore. Senza, alla ripresa da una pausa lunga il primo
   frame proverebbe a recuperare tutto il tempo trascorso.
 - **`publish`**: compone `RuntimeStatus` (stato della simulazione + fps, percentili della durata
-  del tick, velocità, scheletro, modalità di stabilizzazione, tempo scartato).
+  del tick, velocità, scheletro, modalità di stabilizzazione, tempo scartato). I percentili usano
+  `telemetry.percentiles` e si ricalcolano al più ogni 0,5 s (`TICK_STATS_PERIOD_MS`): copiare e
+  ordinare 4096 durate a ogni pubblicazione era la seconda voce del profilo. Si ricalcolano
+  subito dopo un Reset e appena arrivano i primi campioni. Le ultime 10 transizioni mostrate
+  vengono da `RingBuffer.lastN(10)`, senza copiare l'intero buffer.
 - **`dispose`**: cancella il frame, rimuove il listener, libera vista e simulazione (che ferma
   l'attore e libera la memoria WASM).
 - `FrameScheduler` è un'interfaccia iniettabile (default: `requestAnimationFrame`) per poter
@@ -1460,9 +1486,20 @@ Inoltre:
 `addReferences` disegna l'asse di palleggio tratteggiato (`CreateDashedLines`) e degli anelli
 orizzontali (tori schiacciati, materiali emissivi non illuminati): target nominale (grigio),
 estremi ±1 m della gaussiana, target del rilancio corrente (rosso) con tolleranza ±0,25 m (rosa),
-sommità della testa eretta (viola). `setTarget(z)`, chiamato a ogni frame, sposta i tre anelli
-rossi alla quota estratta. `addCourtLines` aggiunge le righe del campo sul parquet: linea di fondo,
-laterali e d'attacco, solo decorative.
+sommità della testa eretta (viola). `addCourtLines` aggiunge le righe del campo sul parquet:
+linea di fondo, laterali e d'attacco, solo decorative.
+
+Per ridurre le draw call gli oggetti statici sono uniti con `Mesh.MergeMeshes` dopo aver «cotto»
+le trasformazioni nei vertici (`bakeCurrentTransformIntoVertices`):
+
+- le quattro righe del campo sono una sola mesh (`linee_campo`), con matrice del mondo congelata;
+- gli anelli sono due mesh: `anelli_fissi` (quattro anelli, matrice congelata) e `anelli_target`
+  (i tre del rilancio corrente, costruiti attorno a quota 0). Colore e trasparenza sono per
+  vertice (`VertexBuffer.ColorKind` RGBA, `hasVertexAlpha`) con un solo materiale piatto bianco:
+  con l'illuminazione disattivata il colore finale è emissivo × colore del vertice, cioè il
+  colore dell'anello. Stesso aspetto di prima, 2 draw call invece di 7.
+
+`setTarget(z)`, chiamato a ogni frame, sposta la mesh `anelli_target` alla quota estratta.
 
 ### 16.5 Texture procedurali: `view/textures.ts`
 
@@ -1646,6 +1683,9 @@ volta e legge l'XML dal disco). Non ci sono mock del solver.
   volo balistico puro, rilevamento di NaN, palleggio completo nei limiti, pausa e reset
   deterministici, anomalie leggibili, divergenza → errore.
 - `telemetry.test.ts`: ring buffer, percentili, accumulatore a passo fisso.
+- `performance.test.ts` (solver reale): viste in cache che leggono e scrivono la stessa memoria del
+  solver e si ricreano dopo la crescita dell'heap; avvisi di instabilità rilevati anche con il
+  conteggio in cache; `lastN`; un frame con 50 tick pubblica lo stato dell'HUD una sola volta.
 - `bodyIK.test.ts` (solver reale): coppie sorvegliate, raggiungimento, stato del solver non
   modificato, anello chiuso con i soli attuatori, bersaglio fuori portata, compenetrazione
   impedita (palmo verso la coscia, due palmi nello stesso punto), velocità con differenze finite,
@@ -1714,9 +1754,8 @@ ripristino del contatto (5 mm / 10 tick) in controller e simulation; il margine 
 
 **Piccole incoerenze**
 
-- I percentili della durata del tick sono calcolati in due modi leggermente diversi:
-  `floor(n·p)` in `AppRuntime.publish`, `floor(p·(n−1))` in `telemetry.percentiles`.
-- `AppRuntime.publish(_force)` non usa il parametro.
+- `AppRuntime.publish(_force)` non usa il parametro. (I due calcoli dei percentili ora coincidono:
+  `publish` usa `telemetry.percentiles`.)
 - L'export JSON contiene solo gli ultimi 36 s di campioni per tick (capacità del ring buffer),
   mentre cicli e transizioni coprono più tempo.
 

@@ -1,6 +1,6 @@
 {
   "url": "http://127.0.0.1:4174/",
-  "startedAt": "2026-12-14T15:48:43.631Z",
+  "startedAt": "2026-12-15T08:56:36.205Z",
   "checks": {
     "wasmInitializedAndModelLoaded": true,
     "sceneCanvasVisible": true,
@@ -29,28 +29,29 @@
   },
   "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/160.0.8195.19 Safari/537.36",
   "firstTabFocus": "BUTTON:Avvia",
-  "screenshotApexBallZ": 5.20087272204682,
+  "screenshotApexBallZ": 5.197886566860041,
   "screenshotTargetZ": 5.552100108677297,
   "screenshotArms": "A riposo lungo i fianchi",
   "contactPhase": "Contatto (frenata)",
   "contactArmsHudWhilePaused": "Contatto (frenata)",
   "contactLocomotionHudWhilePaused": "Appoggio destro · ammortizzazione",
   "gazeHudAtContact": "realizzabile",
-  "fpsObserved": 2,
-  "cyclesAfterRun": 2,
+  "fpsObserved": 4,
+  "cyclesAfterRun": 3,
   "stateTree": {
     "activeLeaves": [
       "● flightAfterRight · volo (attivo)",
-      "● falling · in discesa (attivo)",
-      "● raising · risalita in ricezione (attivo)"
+      "● rising · in salita (attivo)",
+      "● lowering · discesa a riposo (attivo)"
     ],
     "transitionsShown": 8,
     "locomotionHud": "Volo (dopo il destro)"
   },
   "cycleTargets": [
     5.236,
-    5.552
+    5.552,
+    5.112
   ],
   "ok": true,
-  "finishedAt": "2026-12-14T15:51:00.567Z"
+  "finishedAt": "2026-12-15T08:58:20.147Z"
 }
