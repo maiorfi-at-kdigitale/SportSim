@@ -45,6 +45,11 @@ export interface TickObservation {
   releaseReady: boolean;
   /** Tempo balistico previsto fino alla quota di presa (Infinity se non la raggiunge) [s]. */
   timeToCatch: number;
+  /**
+   * L'inseguimento prevede che il pallone non sarà raggiungibile in tempo: le braccia non risalgono in
+   * posa di ricezione e restano nell'oscillazione della corsa (fase `rest`).
+   */
+  catchUnreachable: boolean;
   gait: GaitObservation;
 }
 
@@ -147,7 +152,8 @@ const LOSE_TIMEOUT = {
  *  - `juggle` (gestione del pallone):
  *     - `free` (pallone libero, regioni parallele): `ball` rising→falling (balistica) e
  *       `arms` lowering → rest → raising → anticipate (braccia a riposo durante il volo e
- *       risalita anticipata in base al tempo d'impatto previsto, con margine);
+ *       risalita anticipata in base al tempo d'impatto previsto, con margine; se l'inseguimento
+ *       prevede il pallone irraggiungibile le braccia restano in `rest`, nell'oscillazione della corsa);
  *     - `handling` (pallone nelle mani): contact (frenata) → push (spinta) → release;
  *     - `recovery` (pallone perso): dropping (caduta fisica) → grounded (sul pavimento, attesa
  *       `groundTicks`) → respawn (il simulatore pone una nuova palla e invia BALL_RESPAWNED) → free.
@@ -174,8 +180,9 @@ export const simMachine = setup({
       isTick(event) && event.obs.ballZ < context.missHeight && !event.obs.handBall && !event.obs.grip,
     // Regione `ball` del pallone libero.
     pastApex: ({ context, event }) => isTick(event) && calm(context, event) && event.obs.ballVz < 0,
-    // Regione `arms` del pallone libero.
-    catchSoon: ({ context, event }) => isTick(event) && calm(context, event) && event.obs.timeToCatch <= context.raiseLead,
+    // Regione `arms` del pallone libero: la risalita parte solo se il pallone è raggiungibile.
+    catchSoon: ({ context, event }) =>
+      isTick(event) && calm(context, event) && event.obs.timeToCatch <= context.raiseLead && !event.obs.catchUnreachable,
     loweringDone: ({ context, event }) => isTick(event) && calm(context, event) && armElapsed(context, event) >= context.lowerTicks,
     raisingDone: ({ context, event }) => isTick(event) && calm(context, event) && armElapsed(context, event) >= context.raiseTicks,
     // Recupero del pallone perso.

@@ -32,6 +32,7 @@ const obs = (o: Partial<TickObservation>): TickObservation => ({
   ballFloor: false,
   releaseReady: false,
   timeToCatch: 1,
+  catchUnreachable: false,
   gait: { support: 'sx', stanceProgress: 0.1 },
   ...o,
 });
@@ -141,6 +142,25 @@ describe('macchina XState', () => {
     tick(a, { tick: 453, ballVz: 5, timeToCatch: 0.9 });
     expect(phase(a)).toBe('lowering');
     tick(a, { tick: 600, ballVz: 2, timeToCatch: 0.65 });
+    expect(phase(a)).toBe('raising');
+  });
+
+  it('pallone destinato a essere irraggiungibile: le braccia restano a riposo (oscillazione della corsa)', () => {
+    const a = running();
+    tick(a, { tick: 450 });
+    tick(a, { tick: 451, handBall: true });
+    tick(a, { tick: 452, grip: true, ballVz: 1 });
+    tick(a, { tick: 453, ballVz: 5, timeToCatch: 1.5 });
+    expect(phase(a)).toBe('lowering');
+    // Impatto entro raiseLead ma irraggiungibile: la discesa si completa e le braccia non risalgono.
+    tick(a, { tick: 600, ballVz: -2, timeToCatch: 0.65, catchUnreachable: true });
+    expect(phase(a)).toBe('lowering');
+    tick(a, { tick: 903, ballVz: -4, timeToCatch: 0.4, catchUnreachable: true });
+    expect(phase(a)).toBe('rest');
+    tick(a, { tick: 904, ballVz: -5, timeToCatch: 0.3, catchUnreachable: true });
+    expect(phase(a)).toBe('rest');
+    // Se l'inseguimento torna a prevederlo raggiungibile, la risalita riparte.
+    tick(a, { tick: 905, ballVz: -5, timeToCatch: 0.3, catchUnreachable: false });
     expect(phase(a)).toBe('raising');
   });
 

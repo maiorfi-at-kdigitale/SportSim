@@ -1,6 +1,6 @@
 {
   "url": "http://127.0.0.1:4174/",
-  "startedAt": "2026-12-16T10:09:58.667Z",
+  "startedAt": "2026-12-16T11:02:08.560Z",
   "checks": {
     "wasmInitializedAndModelLoaded": true,
     "sceneCanvasVisible": true,
@@ -33,30 +33,30 @@
   },
   "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/160.0.8195.19 Safari/537.36",
   "firstTabFocus": "BUTTON:Avvia",
-  "screenshotApexBallZ": 5.008314450670967,
+  "screenshotApexBallZ": 5.286687621153648,
   "screenshotTargetZ": 5.552100108677297,
   "screenshotArms": "A riposo lungo i fianchi",
-  "contactPhase": "Spinta",
-  "contactArmsHudWhilePaused": "Spinta",
+  "contactPhase": "Contatto (frenata)",
+  "contactArmsHudWhilePaused": "Contatto (frenata)",
   "contactLocomotionHudWhilePaused": "Appoggio destro · ammortizzazione",
   "gazeHudAtContact": "realizzabile",
   "fpsObserved": 3,
   "cyclesAfterRun": 2,
   "stateTree": {
     "activeLeaves": [
-      "● flightAfterLeft · volo (attivo)",
+      "● absorb · ammortizzazione (attivo)",
       "● falling · in discesa (attivo)",
-      "● raising · risalita in ricezione (attivo)"
+      "● anticipate · pronte, sincronizzazione (attivo)"
     ],
     "transitionsShown": 8,
-    "locomotionHud": "Volo (dopo il sinistro)"
+    "locomotionHud": "Appoggio destro · ammortizzazione"
   },
   "cycleTargets": [
     5.236,
     5.552
   ],
   "locomotion": {
-    "hudPos": "x -0.52 m · y 0.27 m",
+    "hudPos": "x -0.53 m · y 0.27 m",
     "hudMode": "automatica (inseguimento)",
     "maxBodyTravel": 0.41001060571304787,
     "maxCatchOffset": 0.010263474565329991,
@@ -75,13 +75,13 @@
     "violations": 0
   },
   "manual": {
-    "dx": 1.1336730868648353,
-    "dy": 0.8640341599299743,
-    "dirDeg": 37.31300430437849,
-    "yawDeg": 90.0012090139592,
+    "dx": 1.150737185460882,
+    "dy": 0.8760471415347038,
+    "dirDeg": 37.28173209049492,
+    "yawDeg": 89.92130828070809,
     "hudYaw": "90°",
     "hudDirection": "37°"
   },
   "ok": true,
-  "finishedAt": "2026-12-16T10:12:22.039Z"
+  "finishedAt": "2026-12-16T11:04:37.037Z"
 }

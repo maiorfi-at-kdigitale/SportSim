@@ -1161,7 +1161,10 @@ verifica.
     1. `catchSoon` → `raising` (volo breve: si risale senza finire la discesa);
     2. `loweringDone` (450 tick trascorsi) → `rest`;
   - `rest` → `raising` quando `catchSoon`: il tempo balistico all'impatto è ≤
-    `raiseLead = raiseDuration + prepMargin` = 0,70 s;
+    `raiseLead = raiseDuration + prepMargin` = 0,70 s **e** il pallone non è previsto
+    irraggiungibile (`obs.catchUnreachable`, dal piano d'inseguimento del tick precedente). Con il
+    pallone destinato a essere perso le braccia restano in `rest`, nell'oscillazione della corsa,
+    senza alzare le mani; se il piano torna `tracking` la risalita riparte;
   - `raising` → `anticipate` dopo 450 tick;
   - `anticipate`: nessuna uscita propria. Si esce solo con il contatto (transizione di `free`).
 

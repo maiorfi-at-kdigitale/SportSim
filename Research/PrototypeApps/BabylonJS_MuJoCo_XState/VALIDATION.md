@@ -70,10 +70,12 @@ semi.
 - **Palleggio automatico con yaw ≠ 0** (40 s ciascuno, dopo una rotazione): yaw 2,0 rad → 23 rilanci,
   0 perdite, ricezione 7–12 mm; yaw −2,8 rad → 23 rilanci, 0 perdite, ricezione 5–17 mm.
 - **Recupero**: 60 s con 4 rilanci resi irraggiungibili (deriva 2 m/s) → 4 perdite (`missed`),
-  caduta fino al pavimento in 0,155–0,163 s (z a terra 0,081–0,087 m = raggio), nuova palla dopo
-  0,300 s a 5,624 m sopra il punto ideale, primo contatto reale 0,858–0,859 s dopo la comparsa,
-  generazioni 2–5 tutte rilanciate con successo, stato sempre `running`, nessuna presa o forza a
-  palla persa, tempo globale continuo. Massima distanza del corpo dall'origine 2,84 m.
+  braccia mai alzate in ricezione durante il volo perso (restano in `rest`, oscillazione della
+  corsa), caduta fino al pavimento in 0,169–0,449 s (più lunga quando il pallone urta fisicamente
+  una mano o una coscia lungo i fianchi; z a terra 0,081–0,094 m), nuova palla dopo 0,300 s a
+  5,624 m sopra il punto ideale, primo contatto reale 0,857–0,859 s dopo la comparsa, generazioni
+  2–5 tutte rilanciate con successo, stato sempre `running`, nessuna presa o forza a palla persa,
+  tempo globale continuo. Massima distanza del corpo dall'origine 3,71 m.
 
 ### Smoke test (Chromium, SwiftShader, 1–2 fps)
 
@@ -171,6 +173,8 @@ Unità:
   - corsa: appoggio sx con ammortizzazione → spinta, volo, appoggio dx, volo;
   - palleggio: raising → anticipate → contact → push → release → lowering → rest → raising;
   - pallone: in mano → salita → discesa; volo breve in cui la risalita interrompe la discesa;
+  - pallone destinato a essere irraggiungibile: le braccia restano in `rest` (niente risalita) finché
+    il piano non torna raggiungibile;
   - un contatto ha la precedenza sulle transizioni delle braccia nello stesso tick;
   - la history profonda conserva entrambe le sottomacchine in pausa;
   - timeout in tick, anomalie, errore fatale di caricamento, START ripetuti, albero degli stati.

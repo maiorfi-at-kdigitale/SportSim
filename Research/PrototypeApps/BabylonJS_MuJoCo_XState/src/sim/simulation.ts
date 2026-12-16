@@ -498,6 +498,9 @@ export class Simulation {
         ballFloor: contacts.ballFloor,
         releaseReady: pre.releaseReady,
         timeToCatch: this.timeToCatch,
+        // Piano d'inseguimento del tick precedente (1 passo di ritardo): con pallone destinato a essere
+        // irraggiungibile le braccia non risalgono e restano nell'oscillazione della corsa.
+        catchUnreachable: this.interceptPlan?.status === 'unreachable',
         gait: { support: gait.support, stanceProgress: gait.stanceProgress },
       },
     });

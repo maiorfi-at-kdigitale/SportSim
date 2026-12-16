@@ -29,7 +29,16 @@ describe('recupero del pallone perso (solver reale)', () => {
     const r = sim.config.ball.radius;
     sim.start();
     let lastTime = -1;
+    // Fasi delle braccia dall'ultimo rilascio (ingresso in `lowering`) fino alla perdita del pallone.
+    let armsSinceRelease: string[] = [];
+    const lostFlights: string[][] = [];
+    let prevPhase = sim.phase;
     const checks = () => {
+      const ph = sim.phase;
+      if (ph === 'lowering' && prevPhase !== 'lowering') armsSinceRelease = [];
+      if (ph && ph !== prevPhase) armsSinceRelease.push(ph);
+      if (ph === 'recover' && prevPhase !== 'recover') lostFlights.push([...armsSinceRelease]);
+      prevPhase = ph;
       // Tempo globale continuo (mai azzerato) e, a palla persa, nessuna presa né forza esterna.
       expect(e.time).toBeGreaterThan(lastTime);
       lastTime = e.time;
@@ -70,6 +79,12 @@ describe('recupero del pallone perso (solver reale)', () => {
       expect(resumed.lost).toBe(false);
       expect(resumed.assisted).toBe(true);
       expect(Math.abs(resumed.apexError)).toBeLessThan(0.25);
+    }
+    // Pallone destinato a essere irraggiungibile: le braccia non risalgono mai in posa di ricezione,
+    // restano nell'oscillazione della corsa (`rest`) fino alla perdita.
+    expect(lostFlights).toHaveLength(2);
+    for (const f of lostFlights) {
+      expect(f).toEqual(['lowering', 'rest', 'recover']);
     }
     const st = sim.status();
     expect(st.losses).toBe(2);

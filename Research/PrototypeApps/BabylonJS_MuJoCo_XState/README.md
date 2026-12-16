@@ -191,8 +191,10 @@ sim
   (`lowering`, 0,45 s) e restano lungo i fianchi (`rest`). Quando il tempo balistico previsto
   fino alla quota di presa scende sotto `raiseDuration + prepMargin` = 0,45 + 0,25 s, salgono in
   posa di ricezione (`raising`, 0,45 s) e restano pronte (`anticipate`) almeno 0,25 s prima
-  dell'impatto. Con un volo breve la risalita interrompe la discesa. Un contatto reale ha sempre
-  la precedenza sulle transizioni delle braccia nello stesso tick.
+  dell'impatto. Con un volo breve la risalita interrompe la discesa. Se l'inseguimento prevede il
+  pallone irraggiungibile (`intercept = unreachable`), le braccia non risalgono: restano in `rest`,
+  con la sola oscillazione della corsa, finché il pallone torna raggiungibile o viene perso. Un
+  contatto reale ha sempre la precedenza sulle transizioni delle braccia nello stesso tick.
 - **Pallone**: `rising` → `falling` all'apice; in `handling` la regione balistica non esiste e il
   registro riporta lo stato «held».
 - **Recupero**: pallone sotto la quota minima senza mani → `dropping` (caduta fisica, nessuna presa
