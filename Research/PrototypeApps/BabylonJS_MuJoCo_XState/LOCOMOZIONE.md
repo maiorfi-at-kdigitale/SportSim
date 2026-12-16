@@ -212,8 +212,11 @@ juggle
   tempo di percorrenza da fermi è prudente. Nel percorso predefinito (60 s) il piano non risulta mai
   `unreachable`; nello scenario forzato le braccia restano a riposo in tutte le perdite.
 - **Caduta fisica**: solo gravità e contatti (con corpo e pavimento). Nessuna presa né forza:
-  verificato a ogni tick (`lostBallForceViolations = 0`). Le braccia scendono a riposo con lo stesso
-  profilo continuo del dopo-rilascio (fase `recover`).
+  verificato a ogni tick (`lostBallForceViolations = 0`). Nella fase `recover` le braccia vanno a
+  riposo con profilo continuo: se erano alzate (perdita in `anticipate`/presa) passano prima dalla
+  ritrazione sotto la quota di presa come dopo un rilascio; se erano già basse (`rest`/`lowering`,
+  come con il pallone irraggiungibile) proseguono dalla posa corrente senza ritrazione, quindi non
+  risalgono verso il pallone che cade (palmi ≤ 0,86 m contro ~1,65 m della versione precedente).
 - **Nuova palla** (`respawnBall`): **lo stesso corpo fisico viene riciclato** al confine di respawn
   (unica scrittura diretta dello stato del solver fuori dal reset, documentata in
   `PhysicsEngine.respawnBall`). Il pallone viene posto fermo sopra il punto ideale corrente, a quota
@@ -252,9 +255,9 @@ juggle
 | Unità del modulo generico (`tests/planarMotion.test.ts`, 16 test) | avanti, indietro, laterali, diagonali, 37° e 253°; locale/mondo con yaw 1,1 rad; accelerazione, frenata, inversione continue; `goTo` senza sorpasso; rotazione breve tra 3,0 e −3,0 rad; `travel`, `point`, `rate`; due istanze indipendenti; un'integrazione per tick; pausa e reset deterministici; NaN e corpo bloccato |
 | Intercettazione, deriva, IK della gamba (`tests/intercept.test.ts`) | radice discendente; bersaglio ruotato con lo yaw; `unreachable` e `noPrediction` senza NaN; deriva riproducibile e troncata; FK della gamba = bersaglio; piede in appoggio che arretra a −1,2 m/s |
 | Solver reale (`tests/locomotion.test.ts`) | rotazione fisica a 0,8 rad (testa compresa), traslazione locale > 0,8 m nella direzione giusta con errore < 5 cm, entrambi i piedi a terra; punto ideale = posa ⊕ offset; 20 s di palleggio con deriva > 0,1 m/s, ricezione < 0,1 m dal punto ideale, presa solo dopo contatto, balistica entro 1e-6, nessuna assistenza in volo |
-| Recupero (`tests/recovery.test.ts`) | due perdite forzate consecutive: braccia sempre `lowering → rest → recover` (mai alzate in ricezione), caduta fino a z < r + 2 cm, nuova palla sopra il punto ideale (z > 5 m), ripresa con rilancio riuscito; nessuna presa o forza a palla persa, tempo continuo, atleta non riportato all'origine; pausa in caduta, a terra e subito dopo la comparsa con traiettoria identica a quella senza pause |
+| Recupero (`tests/recovery.test.ts`) | due perdite forzate consecutive: braccia sempre `lowering → rest → recover` (mai alzate in ricezione) e palmi sotto 1,0 m per tutta la fase `recover`, caduta fino a z < r + 2 cm, nuova palla sopra il punto ideale (z > 5 m), ripresa con rilancio riuscito; nessuna presa o forza a palla persa, tempo continuo, atleta non riportato all'origine; pausa in caduta, a terra e subito dopo la comparsa con traiettoria identica a quella senza pause |
 | Validazione 60 s (`npm run validate` → `results.json`) | 34 rilanci, 0 palle perse; ricezione 7–17 mm dal punto ideale; percorso del bacino 10,6 m, 0,06–0,45 m per volo; inseguimento del riferimento ≤ 1,1 cm; tutti i criteri superati (dettagli in VALIDATION) |
-| Locomozione e recupero (`npm run validate` → `locomotion.json`) | direzioni a regime entro 0,8° (yaw 0,6 rad); rotazione 0,60 → −2,60 rad lungo il percorso breve (+3,08 rad), errore finale 0,001 rad; palleggio automatico con yaw 2,0 e −2,8 rad: 23 rilanci ciascuno, 0 perdite, ricezione ≤ 17 mm; 4 rilanci irraggiungibili in 60 s → braccia mai alzate, 4 cadute (0,17–0,45 s), 4 nuove palle dopo 0,3 s, primo contatto 0,86 s dopo la comparsa, stato sempre `running` |
+| Locomozione e recupero (`npm run validate` → `locomotion.json`) | direzioni a regime entro 0,8° (yaw 0,6 rad); rotazione 0,60 → −2,60 rad lungo il percorso breve (+3,08 rad), errore finale 0,001 rad; palleggio automatico con yaw 2,0 e −2,8 rad: 23 rilanci ciascuno, 0 perdite, ricezione ≤ 17 mm; 4 rilanci irraggiungibili in 60 s → braccia mai alzate, palmi sempre bassi anche alla perdita, 4 cadute (0,18–0,42 s), 4 nuove palle dopo 0,3 s, primo contatto 0,86 s dopo la comparsa, stato sempre `running` |
 | Smoke in Chromium (`npm run smoke`) | modalità manuale dai controlli: direzione 37° nel mondo misurata a 37,3°, yaw 90,0°; scenario «palla irraggiungibile» dal pulsante: persa → nuova palla → ripresa; screenshot `screenshot-manuale.png`, `screenshot-recupero.png` |
 
 ## 10. Limiti biomeccanici e di modello (dichiarati)

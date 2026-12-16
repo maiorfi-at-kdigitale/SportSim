@@ -478,7 +478,13 @@ export class JuggleController {
         ? [{ ...this.lastPose[0] }, { ...this.lastPose[1] }]
         : [measured(inp.armLeft), measured(inp.armRight)];
       this.fromLean = this.lastLean;
-      if (lowering) {
+      // Braccia già basse (palla persa durante `rest` o `lowering`, es. pallone irraggiungibile): nessuna
+      // ritrazione alla quota di presa, che le farebbe risalire verso il pallone; si prosegue verso il
+      // riposo (oscillazione della corsa) dalla posa corrente.
+      const armsDown = this.prevPhase === 'rest' || this.prevPhase === 'lowering';
+      if (lowering && armsDown) {
+        this.retractPose = [{ ...this.fromPose[0] }, { ...this.fromPose[1] }];
+      } else if (lowering) {
         // Ritrazione subito dopo il rilascio: le mani scendono sotto la quota di presa (come un
         // bersaglio filtrato a 50 ms) per separarsi dal pallone, poi proseguono verso il riposo.
         const zero = { x: 0, y: 0, z: 0 };

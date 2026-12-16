@@ -33,6 +33,9 @@ describe('recupero del pallone perso (solver reale)', () => {
     let armsSinceRelease: string[] = [];
     const lostFlights: string[][] = [];
     let prevPhase = sim.phase;
+    // Quota massima dei palmi a palla persa: le mani non devono protendersi verso il pallone.
+    const palms = ['palmo_sx', 'palmo_dx'].map((n) => e.siteId(n));
+    let maxPalmZLost = -Infinity;
     const checks = () => {
       const ph = sim.phase;
       if (ph === 'lowering' && prevPhase !== 'lowering') armsSinceRelease = [];
@@ -46,6 +49,7 @@ describe('recupero del pallone perso (solver reale)', () => {
         const f = e.ballExternalForce();
         expect(e.gripActive).toBe(false);
         expect([f.x, f.y, f.z]).toEqual([0, 0, 0]);
+        for (const id of palms) maxPalmZLost = Math.max(maxPalmZLost, e.sitePosition(id).z);
       }
     };
     for (let k = 1; k <= 2; k++) {
@@ -86,6 +90,9 @@ describe('recupero del pallone perso (solver reale)', () => {
     for (const f of lostFlights) {
       expect(f).toEqual(['lowering', 'rest', 'recover']);
     }
+    // Anche alla perdita (`rest` → `recover`) le braccia restano basse, nell'oscillazione della corsa
+    // (~0,80–0,86 m): nessuna ritrazione alla quota di presa (~1,9 m) che le farebbe risalire.
+    expect(maxPalmZLost).toBeLessThan(1.0);
     const st = sim.status();
     expect(st.losses).toBe(2);
     expect(st.respawns).toBe(2);

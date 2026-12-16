@@ -887,7 +887,8 @@ Per ogni braccio:
   velocità delle spalle (il tronco si muove con la corsa);
 - `lowering`: parte dalla posa di rilascio, che decade verso `retractPose` con costante di tempo
   50 ms, e si sposta verso il riposo con smoothstep in 0,45 s. Le mani prima scendono sotto il
-  pallone, poi vanno lungo i fianchi;
+  pallone, poi vanno lungo i fianchi. In `recover` entrato da `rest`/`lowering` (braccia già basse)
+  `retractPose` è la posa d'ingresso: le braccia restano basse e tornano all'oscillazione della corsa;
 - `raising`: interpolazione in spazio giunti da `fromPose` alla posa di ricezione, velocità
   continua.
 
@@ -1851,7 +1852,9 @@ ciclo di vita e misure sono in [LOCOMOZIONE.md](LOCOMOZIONE.md).
     orizzontale `vxr/vyr`, che parte dalla velocità dei palmi prima dell'urto (`vxc/vyc`,
     costante 30 ms);
   - le mani hanno il feedforward della velocità orizzontale (`palmVxy`);
-  - la nuova fase `recover` usa il profilo continuo di `lowering`;
+  - la nuova fase `recover` usa il profilo continuo di `lowering`; se le braccia erano già basse
+    (`rest`/`lowering`) la `retractPose` coincide con la posa d'ingresso, quindi niente ritrazione
+    alla quota di presa e nessuna risalita verso il pallone perso;
   - `abandonBall()` pulisce il piano e la sincronizzazione del ciclo perso.
 - **`simMachine.ts`**: regione `juggle.recovery` (`dropping` → `grounded` → `respawn`), evento
   `BALL_RESPAWNED`, motivi di perdita `missed`/`floor`/`contactTimeout`, contatori `losses` e
