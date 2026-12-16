@@ -70,10 +70,6 @@ export interface SimContext {
   raiseLead: number;
   /** Permanenza della palla persa sul pavimento prima della comparsa della nuova [tick]. */
   groundTicks: number;
-  /** Caduta massima della palla persa senza toccare il pavimento (es. incastrata) prima del respawn [tick]. */
-  dropTimeoutTicks: number;
-  /** Tick della perdita del pallone (-1 se assente). */
-  lostTick: number;
   /** Tick d'arrivo a terra della palla persa (-1 se assente). */
   groundTick: number;
   /** Motivo dell'ultima perdita del pallone (null se nessuna). */
@@ -109,7 +105,6 @@ export interface SimMachineInput {
   raiseTicks: number;
   raiseLead: number;
   groundTicks: number;
-  dropTimeoutTicks: number;
 }
 
 type Tick = Extract<SimEvent, { type: 'TICK' }>;
@@ -186,8 +181,6 @@ export const simMachine = setup({
     // Recupero del pallone perso.
     groundDwellDone: ({ context, event }) =>
       isTick(event) && context.groundTick >= 0 && event.obs.tick - context.groundTick >= context.groundTicks,
-    dropTimedOut: ({ context, event }) =>
-      isTick(event) && context.lostTick >= 0 && event.obs.tick - context.lostTick >= context.dropTimeoutTicks,
     // Sottomacchina della corsa (fase del passo di riferimento).
     gaitPushOff: ({ event }) =>
       isTick(event) && event.obs.gait.stanceProgress !== null && event.obs.gait.stanceProgress >= 0.5,
@@ -203,7 +196,6 @@ export const simMachine = setup({
       lossReason: (_, params: { reason: LossReason }) => params.reason,
       losses: ({ context }) => context.losses + 1,
       groundTick: -1,
-      lostTick: ({ event }) => (isTick(event) ? event.obs.tick : -1),
     }),
     markGrounded: assign({ groundTick: ({ event }) => (isTick(event) ? event.obs.tick : -1) }),
     markRespawned: assign({ respawns: ({ context }) => context.respawns + 1, groundTick: -1 }),
@@ -222,7 +214,6 @@ export const simMachine = setup({
       contactStartTick: -1,
       armStartTick: 0,
       groundTick: -1,
-      lostTick: -1,
       lossReason: null,
       losses: 0,
       respawns: 0,
@@ -236,7 +227,6 @@ export const simMachine = setup({
     contactStartTick: -1,
     armStartTick: 0,
     groundTick: -1,
-    lostTick: -1,
     lossReason: null,
     losses: 0,
     respawns: 0,
@@ -366,15 +356,8 @@ export const simMachine = setup({
               initial: 'dropping',
               states: {
                 // Caduta fisica della palla persa (solo gravità e contatti: niente presa, niente forze).
-                dropping: {
-                  on: {
-                    TICK: [
-                      { guard: 'ballOnGround', target: 'grounded', actions: 'markGrounded' },
-                      // Palla persa che non arriva a terra (es. ferma sul corpo): nuova palla comunque.
-                      { guard: 'dropTimedOut', target: 'respawn' },
-                    ],
-                  },
-                },
+                // La nuova palla compare solo dopo il contatto reale col pavimento: nessun timeout.
+                dropping: { on: { TICK: { guard: 'ballOnGround', target: 'grounded', actions: 'markGrounded' } } },
                 grounded: { on: { TICK: { guard: 'groundDwellDone', target: 'respawn' } } },
                 // Il simulatore pone la nuova palla nel solver e lo conferma con BALL_RESPAWNED.
                 respawn: { on: { BALL_RESPAWNED: { target: TO_FREE_AFTER_RESPAWN, actions: ['markRespawned', 'markArmStart'] } } },

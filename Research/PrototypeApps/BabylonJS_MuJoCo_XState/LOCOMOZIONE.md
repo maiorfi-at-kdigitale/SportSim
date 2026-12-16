@@ -193,7 +193,7 @@ juggle
 ├─ handling             ──(contatto oltre il timeout: rilancio fallito)─▶ recovery.dropping
 │                       ──(contatto pallone-pavimento)─────────────────▶ recovery.grounded
 └─ recovery
-   ├─ dropping  ──(pavimento)──▶ grounded      ──(3 s senza pavimento)──▶ respawn
+   ├─ dropping  ──(contatto pallone-pavimento)──▶ grounded   (nessun timeout)
    ├─ grounded  ──(attesa groundDwell = 0,3 s)──▶ respawn
    └─ respawn   ──BALL_RESPAWNED──▶ free.ball.falling + free.arms.rest
 ```
@@ -265,7 +265,10 @@ juggle
 - Inseguimento e deriva sono artifici di controllo dichiarati: il riferimento orizzontale in presa
   viene inseguito dall'assistenza (≤ 40 N, solo con presa attiva), come prima del task.
 - Il respawn ricicla il corpo fisico del pallone: è una scrittura diretta dello stato, ammessa solo
-  quando la palla precedente è a terra (o ferma da 3 s senza toccare terra).
+  dopo che la palla precedente ha toccato il pavimento ed è rimasta a terra per `groundDwell`
+  (0,3 s). Non esiste un respawn per solo tempo: una palla persa che non raggiunge il pavimento
+  (es. ferma sul corpo) resta in `dropping` finché la fisica non la porta a terra, senza
+  teletrasporti né forze aggiuntive.
 - Il finecorsa dell'adduzione di spalla è ora rigido come quello dei polsi (`solreflimit 0,004 s`).
   Nelle frenate più asimmetriche, che la deriva rende più frequenti, il vincolo di presa stringe i
   palmi verso l'interno: con il valore predefinito (0,02 s) la spalla compenetrava il finecorsa fino

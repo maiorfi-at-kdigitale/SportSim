@@ -56,8 +56,6 @@ export interface SimulationConfig {
     respawnFallTime: number;
     /** Permanenza della palla persa sul pavimento prima che ne compaia una nuova [s]. */
     groundDwell: number;
-    /** Tempo massimo di caduta della palla persa senza toccare il pavimento prima del respawn [s]. */
-    dropTimeout: number;
   };
   /**
    * Locomozione dell'atleta (modulo generico `src/locomotion`). Le politiche dipendono dalla postura:
@@ -193,7 +191,6 @@ export const DEFAULT_CONFIG: SimulationConfig = {
     initialHeight: 3.6,
     respawnFallTime: 0.85,
     groundDwell: 0.3,
-    dropTimeout: 3,
   },
   locomotion: {
     policies: {

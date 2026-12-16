@@ -293,7 +293,7 @@ La vista è **non autorevole**: a ogni frame copia posizione e orientamento di o
 | punto ideale di ricezione | +0,03 m avanti (riferimento del corpo) | `contactForward` rispetto alla testa eretta; nel mondo segue posa e yaw del bacino |
 | deriva orizzontale per rilancio | σ 0,12 m/s per asse, modulo ≤ 0,30 m/s, seme 20261216 | `juggle.drift`; scenario forzato 2,0 m/s (`forcedSpeed`) |
 | locomozione | corsa 2,5 m/s, ricezione 1,2 m/s, manuale 2 m/s | `locomotion.policies` (`run`/`receive`/`hold`), `locomotion.manual`; limiti di accelerazione e yaw in LOCOMOZIONE.md |
-| nuova palla | quota 5,62 m (caduta di 0,85 s fino alla presa), attesa a terra 0,3 s | `ball.respawnFallTime`, `ball.groundDwell`, `ball.dropTimeout` (3 s) |
+| nuova palla | quota 5,62 m (caduta di 0,85 s fino alla presa), attesa a terra 0,3 s | `ball.respawnFallTime`, `ball.groundDwell` (nessun respawn senza contatto col pavimento) |
 | discesa / risalita braccia / margine | 0,45 s / 0,45 s / 0,25 s | `lowerDuration`, `raiseDuration`, `prepMargin` |
 | posa di riposo delle braccia | abd 0,22, flex 0,05, gomito 0,45 rad; oscillazione ±0,15 rad | `restArm`, `restArmSwing` (in controfase con le gambe) |
 | quota di presa / frenata / spinta | 2,08 m / 0,10 m / 0,16 m | centro pallone |

@@ -822,7 +822,6 @@ export function createSimActor(config: SimulationConfig): Actor<typeof simMachin
       raiseTicks: Math.round(j.raiseDuration / config.dt),
       raiseLead: j.raiseDuration + j.prepMargin,
       groundTicks: Math.round(config.ball.groundDwell / config.dt),
-      dropTimeoutTicks: Math.round(config.ball.dropTimeout / config.dt),
     },
   });
   actor.start();

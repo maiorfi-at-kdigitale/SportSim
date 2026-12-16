@@ -20,7 +20,6 @@ const INPUT = {
   raiseTicks: 450,
   raiseLead: 0.7,
   groundTicks: 300,
-  dropTimeoutTicks: 3000,
 };
 
 const obs = (o: Partial<TickObservation>): TickObservation => ({
@@ -226,14 +225,32 @@ describe('macchina XState', () => {
     expect(phase(a)).toBe('contact');
   });
 
-  it('palla persa che non arriva a terra: nuova palla dopo il tempo massimo di caduta', () => {
+  it('palla persa senza contatto col pavimento: nessun respawn per solo tempo, poi pavimento/attesa/respawn', () => {
     const a = running();
-    tick(a, { tick: 10, ballZ: 1.2, ballVz: -1 });
+    tick(a, { tick: 10, ballZ: 1.2, ballVz: -1 }); // persa (mancata)
     expect(recoveryPhase(a.getSnapshot().value)).toBe('dropping');
-    tick(a, { tick: 3009, ballZ: 1.0, ballVz: 0 });
+    // Ben oltre 3 s simulati (dt = 1 ms) senza ballFloor: la palla resta persa, nessuna nuova palla.
+    for (const t of [3010, 3011, 6000, 20_000]) {
+      tick(a, { tick: t, ballZ: 1.0, ballVz: 0 });
+      expect(recoveryPhase(a.getSnapshot().value)).toBe('dropping');
+    }
+    a.send({ type: 'BALL_RESPAWNED', generation: 2 }); // conferma spuria: ignorata fuori da respawn
     expect(recoveryPhase(a.getSnapshot().value)).toBe('dropping');
-    tick(a, { tick: 3010, ballZ: 1.0, ballVz: 0 });
+    expect(a.getSnapshot().context.respawns).toBe(0);
+    expect(a.getSnapshot().context.groundTick).toBe(-1);
+    // Contatto reale col pavimento: attesa groundDwell, poi respawn regolare.
+    tick(a, { tick: 20_100, ballZ: 0.1, ballFloor: true });
+    expect(recoveryPhase(a.getSnapshot().value)).toBe('grounded');
+    expect(a.getSnapshot().context.groundTick).toBe(20_100);
+    tick(a, { tick: 20_399, ballZ: 0.1, ballFloor: true });
+    expect(recoveryPhase(a.getSnapshot().value)).toBe('grounded');
+    tick(a, { tick: 20_400, ballZ: 0.1, ballFloor: true });
     expect(recoveryPhase(a.getSnapshot().value)).toBe('respawn');
+    a.send({ type: 'BALL_RESPAWNED', generation: 2 });
+    expect(jugglePhase(a.getSnapshot().value)).not.toBe('recover');
+    expect(regionStates(a.getSnapshot().value).ball).toBe('falling');
+    expect(a.getSnapshot().context.respawns).toBe(1);
+    expect(a.getSnapshot().context.losses).toBe(1);
   });
 
   it('pausa durante la caduta e il respawn: la history profonda conserva la fase del recupero', () => {
