@@ -12,9 +12,14 @@
               del corpo. Esclusi da MuJoCo i corpi padre-figlio; esclusi qui (<contact>) solo i
               segmenti che si sovrappongono per costruzione attorno a un'articolazione.
 
-  Stabilizzazione dichiarata: il bacino ha un solo grado di libertà rispetto al mondo
-  (slide verticale root_z, attuato). Traslazioni orizzontali e rotazioni del bacino sono
-  vincolate: NON è equilibrio libero né locomozione biomeccanicamente validata.
+  Stabilizzazione dichiarata (assistita): il bacino ha quattro gradi di libertà rispetto al mondo,
+  tutti attuati da motori di posizione PD: traslazioni orizzontali root_x/root_y, slide verticale
+  root_z e rotazione root_yaw attorno alla verticale (illimitata, giro completo). Beccheggio e
+  rollio del bacino restano vincolati. Gli attuatori del root rappresentano una spinta assistita
+  sul bacino (non forze muscolari né reazioni del suolo): la locomozione NON è equilibrio libero
+  né biomeccanicamente validata. I piedi però toccano davvero il suolo e il passo li riposiziona
+  in modo coerente con la velocità del bacino (vedi gait.ts), quindi geometrie e contatti nel
+  solver cambiano realmente con il moto.
 -->
 <mujoco model="atleta_palleggio">
   <compiler angle="radian" autolimits="true"/>
@@ -35,7 +40,11 @@
     <geom name="pavimento" type="plane" size="6 6 0.1" contype="1" conaffinity="22" rgba="0.75 0.78 0.8 1"/>
 
     <body name="bacino" pos="0 0 0.95">
+      <!-- Ordine: traslazioni nel mondo, poi yaw attorno alla verticale del bacino. -->
+      <joint name="root_x" type="slide" axis="1 0 0" range="-5.5 5.5" damping="40"/>
+      <joint name="root_y" type="slide" axis="0 1 0" range="-5.5 5.5" damping="40"/>
       <joint name="root_z" type="slide" axis="0 0 1" range="-0.25 0.10" damping="40"/>
+      <joint name="root_yaw" type="hinge" axis="0 0 1" limited="false" damping="5"/>
       <geom name="g_bacino" class="segmento" type="capsule" fromto="0 -0.10 0 0 0.10 0" size="0.09" mass="11"/>
 
       <body name="tronco" pos="0 0 0.05">
@@ -54,9 +63,12 @@
           </body>
         </body>
 
-        <!-- Braccio sinistro (+Y). Ordine giunti: abduzione (asse X), flessione (asse -Y), rotazione (asse Z). -->
+        <!-- Braccio sinistro (+Y). Ordine giunti: abduzione (asse X), flessione (asse -Y), rotazione (asse Z).
+             Finecorsa dell'adduzione rigido come quello dei polsi (solreflimit 0,004 s): nelle frenate più
+             energiche il vincolo di presa stringe i palmi verso l'interno e con il default (0,02 s) la
+             spalla compenetrava il finecorsa fino a ~0,09 rad. -->
         <body name="omero_sx" pos="0 0.19 0.45">
-          <joint name="spalla_abd_sx" axis="1 0 0" range="-0.50 1.60"/>
+          <joint name="spalla_abd_sx" axis="1 0 0" range="-0.50 1.60" solreflimit="0.004 1"/>
           <joint name="spalla_flex_sx" axis="0 -1 0" range="-0.80 3.10"/>
           <joint name="spalla_rot_sx" axis="0 0 1" range="-1.00 1.00"/>
           <geom name="g_omero_sx" class="segmento" type="capsule" fromto="0 0 0 0 0 -0.30" size="0.045" mass="2"/>
@@ -78,7 +90,7 @@
 
         <!-- Braccio destro (-Y), speculare: asse di abduzione -X. -->
         <body name="omero_dx" pos="0 -0.19 0.45">
-          <joint name="spalla_abd_dx" axis="-1 0 0" range="-0.50 1.60"/>
+          <joint name="spalla_abd_dx" axis="-1 0 0" range="-0.50 1.60" solreflimit="0.004 1"/>
           <joint name="spalla_flex_dx" axis="0 -1 0" range="-0.80 3.10"/>
           <joint name="spalla_rot_dx" axis="0 0 -1" range="-1.00 1.00"/>
           <geom name="g_omero_dx" class="segmento" type="capsule" fromto="0 0 0 0 0 -0.30" size="0.045" mass="2"/>
@@ -179,7 +191,11 @@
     feedforward di velocità spostando il riferimento: ctrl = q* + (kv/kp)*qdot*.
   -->
   <actuator>
+    <!-- Root assistito (stabilizzazione dichiarata): inseguimento del riferimento di locomozione. -->
+    <general name="a_root_x" joint="root_x" gainprm="30000" biasprm="0 -30000 -3000" forcerange="-2500 2500"/>
+    <general name="a_root_y" joint="root_y" gainprm="30000" biasprm="0 -30000 -3000" forcerange="-2500 2500"/>
     <general name="a_root_z" joint="root_z" gainprm="30000" biasprm="0 -30000 -1500" forcerange="-4000 4000"/>
+    <general name="a_root_yaw" joint="root_yaw" gainprm="3000" biasprm="0 -3000 -200" forcerange="-600 600"/>
     <general name="a_lombare_flex" joint="lombare_flex" gainprm="12000" biasprm="0 -12000 -400" forcerange="-1500 1500"/>
     <general name="a_lombare_lat" joint="lombare_lat" gainprm="12000" biasprm="0 -12000 -400" forcerange="-1500 1500"/>
     <general name="a_collo_flex" joint="collo_flex" gainprm="300" biasprm="0 -300 -15" forcerange="-80 80"/>

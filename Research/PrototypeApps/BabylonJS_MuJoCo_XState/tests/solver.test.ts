@@ -42,11 +42,15 @@ describe('modello MJCF compilato dal solver reale', () => {
     const type = Int32Array.from(m.jnt_type as Int32Array);
     const damping = m.dof_damping as Float64Array;
     const dofadr = m.jnt_dofadr as Int32Array;
+    const yaw = e.jointId('root_yaw');
     for (let j = 0; j < m.njnt; j++) {
       if (type[j] === 0) continue; // giunto libero del pallone
-      expect(limited[j]).toBe(1);
+      // Unica eccezione dichiarata: lo yaw del bacino gira liberamente (360°) attorno alla verticale.
+      expect(limited[j]).toBe(j === yaw ? 0 : 1);
       expect(damping[dofadr[j]]).toBeGreaterThan(0);
     }
+    // Root planare assistito: traslazioni X/Y e yaw attuati, con forza limitata.
+    for (const a of ['a_root_x', 'a_root_y', 'a_root_z', 'a_root_yaw']) expect(e.actuatorNames()).toContain(a);
     const flim = m.actuator_forcelimited as Uint8Array;
     const frange = m.actuator_forcerange as Float64Array;
     for (let a = 0; a < m.nu; a++) {
@@ -108,6 +112,7 @@ describe('simulazione completa con solver reale', () => {
     const range = Float64Array.from(m.jnt_range as Float64Array);
     const qadr = Int32Array.from(m.jnt_qposadr as Int32Array);
     const type = Int32Array.from(m.jnt_type as Int32Array);
+    const lim = Uint8Array.from(m.jnt_limited as Uint8Array);
     let worstLimit = 0;
     let flightAssist = 0;
     sim.start();
@@ -116,7 +121,7 @@ describe('simulazione completa con solver reale', () => {
       expect(sim.tick()).toBe(true);
       const q = e.qpos();
       for (let j = 0; j < m.njnt; j++) {
-        if (type[j] === 0) continue;
+        if (type[j] === 0 || !lim[j]) continue;
         const x = q[qadr[j]];
         worstLimit = Math.max(worstLimit, range[j * 2] - x, x - range[j * 2 + 1]);
       }
@@ -128,9 +133,14 @@ describe('simulazione completa con solver reale', () => {
     }
     const cycles = sim.telemetry.cycles.toArray();
     expect(cycles.length).toBeGreaterThanOrEqual(10);
+    // Configurazione predefinita: deriva casuale a ogni rilancio, inseguita dalla locomozione.
+    expect(sim.status().losses).toBe(0);
     for (const c of cycles) {
+      expect(c.lost).toBe(false);
       expect(Math.abs(c.apexError)).toBeLessThanOrEqual(0.25);
-      expect(c.horizontalError).toBeLessThanOrEqual(0.2);
+      // Pallone ricevuto vicino al punto ideale (che segue il corpo), non su un asse fisso.
+      expect(c.horizontalError).toBeLessThanOrEqual(0.1);
+      expect(Math.hypot(c.drift.x, c.drift.y)).toBeLessThanOrEqual(sim.config.juggle.drift.max + 1e-12);
       expect(c.contactDuration).toBeLessThanOrEqual(0.2);
       expect(c.flightAssistTicks).toBe(0);
     }
@@ -187,20 +197,25 @@ describe('simulazione completa con solver reale', () => {
     sim.dispose();
   });
 
-  it('anomalie leggibili senza reset occulto: pallone mancato, target irraggiungibile, timeout', () => {
-    // Pallone lasciato cadere lontano dalle mani -> pallone mancato o a terra, simulazione ferma.
+  it('pallone perso: recupero senza arresto né reset occulto; target irraggiungibile ferma; timeout = palla persa', () => {
+    // Pallone lasciato cadere troppo lontano per essere raggiunto in tempo -> perso, a terra, nuova palla.
     const miss = new Simulation(mj, MODEL_XML);
-    miss.engine.qpos()[miss.engine.ballQposAdr] = 0.8;
+    miss.engine.qpos()[miss.engine.ballQposAdr] = 1.6;
     mj.mj_forward(miss.engine.model, miss.engine.data);
     miss.start();
-    for (let i = 0; i < 5000 && miss.tick(); i++);
-    expect(miss.state).toBe('halted');
-    expect(['ballMissed', 'ballOnGround']).toContain(miss.status().fault);
-    const tHalt = miss.engine.time;
-    expect(miss.tick()).toBe(false);
-    expect(miss.engine.time).toBe(tHalt);
+    for (let i = 0; i < 6000; i++) expect(miss.tick()).toBe(true);
+    const st = miss.status();
+    expect(miss.state).toBe('running');
+    expect(st.fault).toBeNull();
+    expect(st.losses).toBe(1);
+    expect(st.respawns).toBe(1);
+    expect(st.ballGeneration).toBe(2);
+    expect(miss.engine.time).toBeCloseTo(6, 9); // tempo globale mai azzerato
+    expect(miss.telemetry.cycles.size).toBeGreaterThanOrEqual(1); // la nuova palla viene rilanciata
+    expect(miss.flightAssistViolations).toBe(0);
     miss.reset();
     expect(miss.state).toBe('ready');
+    expect(miss.status().ballGeneration).toBe(1);
     miss.dispose();
 
     const cfg = structuredClone(DEFAULT_CONFIG);
@@ -211,12 +226,15 @@ describe('simulazione completa con solver reale', () => {
     expect(far.status().fault).toBe('targetUnreachable');
     far.dispose();
 
+    // Contatto oltre il timeout: rilancio fallito, la presa viene rilasciata e la palla è persa.
     const cfg2 = structuredClone(DEFAULT_CONFIG);
     cfg2.juggle.contactTimeout = 0.01;
     const slow = new Simulation(mj, MODEL_XML, cfg2);
     slow.start();
-    for (let i = 0; i < 5000 && slow.tick(); i++);
-    expect(slow.status().fault).toBe('contactTimeout');
+    for (let i = 0; i < 5000; i++) expect(slow.tick()).toBe(true);
+    expect(slow.lossCounts.contactTimeout).toBeGreaterThanOrEqual(1);
+    expect(slow.status().fault).toBeNull();
+    expect(slow.lostBallForceViolations).toBe(0);
     slow.dispose();
   });
 

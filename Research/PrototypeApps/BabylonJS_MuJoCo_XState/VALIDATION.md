@@ -1,5 +1,94 @@
 # Validazione — esiti effettivi
 
+## Locomozione parametrica e recupero del pallone (KDP-65, 16 dicembre 2026)
+
+Ambiente: Linux 6.12 (Debian 13), AMD EPYC 9354P, Node.js 24.24.0. Seme dei target 20261214, seme
+della deriva 20261216, `dt = 0,001 s`. Prove grezze: `validation/results.json` (60 s),
+`validation/locomotion.json` (moto manuale, palleggio con yaw ≠ 0, recupero), `validation/smoke.json`
+e gli screenshot `screenshot-manuale.png` e `screenshot-recupero.png`. Descrizione di API, parametri e
+limiti: [`LOCOMOZIONE.md`](LOCOMOZIONE.md). Le sezioni successive di questo file descrivono la
+versione precedente (bacino con il solo `root_z`): restano valide per ciò che non è cambiato, i numeri
+aggiornati sono questi.
+
+| Comando | Esito |
+| --- | --- |
+| `npm run typecheck` | ok |
+| `npm test` | **102/102 test superati** (12 file; nuovi: `planarMotion`, `intercept`, `locomotion`, `recovery`; aggiornati `machine` e `solver`) |
+| `npm run validate` | **2/2 superati**: 60 s (27 criteri, tutti ✅) e locomozione/recupero |
+| `npm run build` | ok; bundle JS 1,67 MB (436 kB gzip) |
+| `npm run smoke` | **ok** (exit 0), 0 errori in console e di pagina; Chromium 160 headless, SwiftShader |
+
+### Validazione lunga (5 s di riscaldamento + 60 s misurati)
+
+| Criterio | Soglia | Misurato | Esito |
+| --- | --- | --- | --- |
+| Rilanci consecutivi | ≥ 10 | **34**, stato finale `running` | ✅ |
+| Apice vs target del ciclo | ±0,25 m | −0,155 … +0,148 m | ✅ |
+| Ricezione vicino al punto ideale (nuovo, sostituisce «errore orizzontale dall'asse fisso ≤ 0,20 m») | ≤ 0,10 m | 7 … 17 mm | ✅ |
+| Deriva orizzontale reale (nuovo) | max > 0,1 m/s | estratta 0,04–0,27 m/s | ✅ |
+| Deriva realizzata in presa (nuovo) | scarto ≤ 0,05 m/s | effettiva 0,04–0,25 m/s, scarto max 0,034 m/s | ✅ |
+| Il corpo si sposta davvero (nuovo) | > 0,2 m per volo e > 2 m in totale | 0,06–0,45 m per volo, percorso 10,6 m | ✅ |
+| Il corpo insegue il riferimento (nuovo) | < 5 cm, < 0,05 rad | 1,1 cm, 0,012 rad | ✅ |
+| Nessuna palla persa con la configurazione predefinita (nuovo) | 0 | 0 (inseguimento: 56 969 tick `tracking`, 0 `unreachable`) | ✅ |
+| Contatto | ≤ 120 ms / ≤ 200 ms | 71 … 87 ms | ✅ |
+| Forze o vincoli sul pallone fuori da contatto/spinta (anche a palla persa) | 0 | 0 tick su 57 240 di volo | ✅ |
+| Balisticità del volo | a = g | errore max 1,3·10⁻¹⁴ m/s² | ✅ |
+| Limiti articolari | < 0,05 rad | 0,014 rad (`spalla_abd_sx`); 2 619 tick con un giunto al finecorsa | ✅ |
+| Corsa: volo / doppio appoggio / alternanza | > 15 % / < 2 % / ≥ 120 | 28,4 % / 0 % / 162 | ✅ |
+| Target, braccia a riposo e pronte con margine, postura all'impatto, sguardo, contatti tra segmenti, stati visitati | invariati | tutti superati: margine 0,256–0,259 s; palmi 0,22–0,26 m davanti e 0,22–0,30 m sopra la fronte; schiena 10,6–11,1°; sguardo 2,4–5,1°; compenetrazione tra segmenti 14 mm | ✅ |
+
+Altre misure: picco di forza delle mani 211–411 N, con **1 rilascio anticipato per limite di forza**
+(400 N) su 34 cicli: il rilancio è comunque riuscito. Velocità del piede in appoggio: mediana
+0,06 m/s, p95 0,50 m/s. Tick: p50 0,175 ms, p95 0,269 ms.
+
+**Criteri cambiati e perché.** (1) L'errore orizzontale dall'asse fisso non ha più senso: la deriva
+sposta volutamente il pallone e l'asse segue il corpo. Lo sostituisce la distanza tra pallone e punto
+ideale al contatto, con soglia più stretta (0,10 m invece di 0,20 m). (2) «Nessuna caduta» resta
+come `noBallLossDefault` (0 palle perse con la configurazione predefinita): la perdita non ferma più
+la simulazione, ma nel percorso predefinito non deve accadere. (3) Il controllo dei limiti articolari
+esclude `root_yaw`, che per progetto è illimitato. Nessuna soglia su contatti, stabilità o forze è
+stata allentata.
+
+**Finecorsa di spalla.** Con la deriva le frenate asimmetriche sono più frequenti; il vincolo di
+presa stringe i palmi verso l'interno e porta la spalla al finecorsa di adduzione. Con
+`solreflimit` predefinito (0,02 s) la compenetrazione del finecorsa arrivava a 0,067–0,095 rad
+secondo il seme (versione precedente: 0,013–0,024 rad). Due correzioni del controllore riducono la
+causa: feedforward della velocità orizzontale dei palmi, e riferimento orizzontale in presa che
+parte dalla velocità dei palmi prima dell'urto. La compenetrazione residua dipendeva dalla
+cedevolezza del finecorsa, che ora è rigido come quello dei polsi (0,004 s): 0,014–0,018 rad su 5
+semi.
+
+### Locomozione e recupero (`validation/locomotion.json`)
+
+- **Direzioni manuali** (yaw 0,6 rad, 1 m/s, riferimento locale): direzione dello spostamento a
+  regime entro 0,8° per 0°, 45°, 90°, 135°, 180°, −135°, −90°, −37° e 253°. Errore medio della
+  direzione istantanea della velocità del bacino 0,3–5,1°, oscillazione dovuta al passo. Yaw invariato
+  durante le traslazioni (|Δyaw| ≤ 0,012 rad). Inseguimento del riferimento ≤ 1,7 cm.
+- **Rotazione**: da 0,60 a −2,60 rad lungo il percorso breve (+3,08 rad, attraverso ±π), errore
+  finale 0,001 rad, velocità angolare misurata massima 2,23 rad/s (limite del riferimento 2 rad/s;
+  l'eccesso è l'errore d'inseguimento dell'attuatore).
+- **Palleggio automatico con yaw ≠ 0** (40 s ciascuno, dopo una rotazione): yaw 2,0 rad → 23 rilanci,
+  0 perdite, ricezione 7–12 mm; yaw −2,8 rad → 23 rilanci, 0 perdite, ricezione 5–17 mm.
+- **Recupero**: 60 s con 4 rilanci resi irraggiungibili (deriva 2 m/s) → 4 perdite (`missed`),
+  caduta fino al pavimento in 0,155–0,163 s (z a terra 0,081–0,087 m = raggio), nuova palla dopo
+  0,300 s a 5,624 m sopra il punto ideale, primo contatto reale 0,858–0,859 s dopo la comparsa,
+  generazioni 2–5 tutte rilanciate con successo, stato sempre `running`, nessuna presa o forza a
+  palla persa, tempo globale continuo. Massima distanza del corpo dall'origine 2,84 m.
+
+### Smoke test (Chromium, SwiftShader, 1–2 fps)
+
+Tutti i controlli precedenti superati, più: l'atleta si sposta in automatico (spostamento massimo
+per volo 0,41 m, ricezione ≤ 10 mm); il pulsante «Forza palla irraggiungibile» produce perdita →
+caduta → nuova palla → ripresa (HUD «n. 1 · Persa · in caduta», poi «n. 2 · in gioco», «1 / 1»);
+i controlli manuali (direzione 37° nel mondo, 1 m/s, yaw fisso 90°) danno direzione misurata 37,3°,
+yaw 90,0° e HUD «90°»; il ritorno in automatico funziona. Lo smoke ha richiesto le librerie di
+sistema di Chromium e i font estratti senza root in una cartella temporanea (`LD_LIBRARY_PATH`,
+`FONTCONFIG_FILE`), come nella versione precedente.
+
+---
+
+# Validazione della versione precedente (14 dicembre 2026)
+
 Data: 14 dicembre 2026. Ambiente: Linux 6.12 (Debian 13), AMD EPYC 9354P, Node.js 24.24.0,
 npm 11.19.1. Prove grezze in [`validation/`](validation/): `results.json` (60 s simulati, ogni
 ciclo, tempi per stato), `smoke.json` (browser), screenshot.

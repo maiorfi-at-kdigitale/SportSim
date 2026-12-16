@@ -66,6 +66,8 @@ export class BodyIKArmSolver implements ArmIntentSolver {
    * Le mani ne subiscono la reazione: gli attuatori la compensano in feedforward.
    */
   gripLoad: Vec3 = { x: 0, y: 0, z: 0 };
+  /** Yaw corrente del corpo [rad]: la linea mediana verso cui puntano le mani ruota con il corpo. */
+  bodyYaw = 0;
 
   constructor(
     private readonly ik: BodyIK,
@@ -77,8 +79,9 @@ export class BodyIKArmSolver implements ArmIntentSolver {
     palms: [Vec3, Vec3],
     palmVz: number,
     palmAz: number,
+    palmVxy: { x: number; y: number } = { x: 0, y: 0 },
   ): [ArmReference, ArmReference] {
-    const velocity = { x: 0, y: 0, z: palmVz };
+    const velocity = { x: palmVxy.x, y: palmVxy.y, z: palmVz };
     const acceleration = { x: 0, y: 0, z: palmAz };
     // Reazione del pallone sulle mani: metà per palmo, verso opposto alla forza sul pallone.
     const half = { x: -this.gripLoad.x / 2, y: -this.gripLoad.y / 2, z: -this.gripLoad.z / 2 };
@@ -98,7 +101,7 @@ export class BodyIKArmSolver implements ArmIntentSolver {
           velocity,
           acceleration,
           // Asse polso→palmo della mano (riferimento locale) verso l'alto e la linea mediana nel mondo.
-          axis: handAxis(side),
+          axis: handAxis(side, this.bodyYaw),
         };
       }),
     });
@@ -108,7 +111,7 @@ export class BodyIKArmSolver implements ArmIntentSolver {
       tick,
       joints: SIDES.flatMap((side) => [`polso_flex_${side}`, `polso_dev_${side}`]),
       clearance: this.opts.clearance,
-      intents: SIDES.map((side) => ({ node: `mano_${side}`, id: `mano_${side}`, axis: handAxis(side, 1) })),
+      intents: SIDES.map((side) => ({ node: `mano_${side}`, id: `mano_${side}`, axis: handAxis(side, this.bodyYaw, 1) })),
     });
     for (const side of SIDES) for (const n of ['polso_flex', 'polso_dev']) sol.joints[`${n}_${side}`] = wrists.joints[`${n}_${side}`];
     this.last = sol;
@@ -116,12 +119,15 @@ export class BodyIKArmSolver implements ArmIntentSolver {
   }
 }
 
-/** Asse polso→palmo della mano (riferimento locale) verso l'alto e la linea mediana nel mondo. */
-function handAxis(side: 'sx' | 'dx', weight?: number) {
+/**
+ * Asse polso→palmo della mano (riferimento locale) verso l'alto e la linea mediana nel mondo; la linea
+ * mediana segue lo yaw del corpo (asse laterale = (-sin yaw, cos yaw)).
+ */
+function handAxis(side: 'sx' | 'dx', yaw: number, weight?: number) {
   const inward = side === 'sx' ? -1 : 1;
   return {
     local: { x: 0, y: inward * HAND_PALM_INWARD, z: -HAND_PALM },
-    toward: { x: 0, y: inward * HAND_PALM_INWARD, z: HAND_PALM },
+    toward: { x: -Math.sin(yaw) * inward * HAND_PALM_INWARD, y: Math.cos(yaw) * inward * HAND_PALM_INWARD, z: HAND_PALM },
     weight,
   };
 }

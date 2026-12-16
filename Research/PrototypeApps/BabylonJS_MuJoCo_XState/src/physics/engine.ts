@@ -162,6 +162,30 @@ export class PhysicsEngine {
   }
 
   /**
+   * Nuova palla (confine di respawn): il corpo fisico del pallone viene riciclato e posto fermo in
+   * `p`, con orientamento neutro. Presa e forze esterne disattivate, contatto mani-pallone
+   * ripristinato. Unica scrittura diretta dello stato del solver fuori dal reset, documentata:
+   * avviene solo quando la palla precedente è a terra e la macchina a stati è in `recovery.respawn`.
+   */
+  respawnBall(p: Vec3): void {
+    const q = this.dv.f64('qpos');
+    const v = this.dv.f64('qvel');
+    const a = this.ballQposAdr;
+    q[a] = p.x;
+    q[a + 1] = p.y;
+    q[a + 2] = p.z;
+    q[a + 3] = 1;
+    q[a + 4] = 0;
+    q[a + 5] = 0;
+    q[a + 6] = 0;
+    for (let k = 0; k < 6; k++) v[this.ballDofAdr + k] = 0;
+    this.setGrip(false);
+    this.setBallExternalForce({ x: 0, y: 0, z: 0 });
+    this.restoreHandContact();
+    this.mj.mj_forward(this.model, this.data);
+  }
+
+  /**
    * Posa iniziale esplicita (solo durante il reset, prima del primo passo): angoli per nome del giunto.
    * Serve a partire da una configurazione senza compenetrazioni tra i segmenti.
    */

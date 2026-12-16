@@ -50,3 +50,35 @@ export class TargetSampler {
     return this.nominal + this.maxDeviation;
   }
 }
+
+/**
+ * Deriva orizzontale per rilancio [m/s]: componenti x/y gaussiane indipendenti N(0, σ²), con modulo
+ * troncato a `max` (rifiuto). Generatore riproducibile, separato da quello delle quote target.
+ */
+export class DriftSampler {
+  private rand: () => number;
+
+  constructor(
+    readonly sigma: number,
+    readonly max: number,
+    private readonly seed: number,
+  ) {
+    this.rand = mulberry32(seed);
+  }
+
+  reset(): void {
+    this.rand = mulberry32(this.seed);
+  }
+
+  next(): { x: number; y: number } {
+    if (this.sigma <= 0 || this.max <= 0) return { x: 0, y: 0 };
+    for (;;) {
+      const u1 = Math.max(this.rand(), Number.EPSILON);
+      const u2 = this.rand();
+      const r = Math.sqrt(-2 * Math.log(u1)) * this.sigma;
+      const x = r * Math.cos(2 * Math.PI * u2);
+      const y = r * Math.sin(2 * Math.PI * u2);
+      if (Math.hypot(x, y) <= this.max) return { x, y };
+    }
+  }
+}

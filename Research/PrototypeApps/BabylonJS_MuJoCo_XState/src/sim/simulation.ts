@@ -1,7 +1,21 @@
 import type { MainModule } from '@mujoco/mujoco';
 import { createActor, type Actor } from 'xstate';
-import { JuggleController, type FeedforwardRatios } from '../controller/controller';
-import { gaitAt } from '../controller/gait';
+import { JuggleController, type ControllerInput, type FeedforwardRatios } from '../controller/controller';
+import { gaitAt, type GaitMotion } from '../controller/gait';
+import { planIntercept, type InterceptPlan, type InterceptStatus } from '../controller/intercept';
+import {
+  applyPolicy,
+  BodyMotionController,
+  bodyId,
+  worldToLocal,
+  type MotionIntent,
+  type MotionOutput,
+  type MotionPolicy,
+  type PlanarPose,
+  type PlanarVector,
+} from '../locomotion/planarMotion';
+import { MujocoPlanarRoot } from '../locomotion/mujocoRoot';
+import type { MotionPosture } from '../model/config';
 import { DEFAULT_CONFIG, releaseSpeed, type SimulationConfig } from '../model/config';
 import { PhysicsEngine, type ContactSample, type SimulationSnapshot, type Vec3 } from '../physics/engine';
 import {
@@ -10,21 +24,50 @@ import {
   isFreePhase,
   jugglePhase,
   locomotionPhase,
+  recoveryPhase,
   regionStates,
   simMachine,
   topState,
   type BallPhase,
   type JugglePhase,
   type LocomotionPhase,
+  type LossReason,
+  type RecoveryPhase,
   type Region,
   type TopState,
 } from '../machine/simMachine';
 import { BodyIK } from '../ik/bodyIK';
 import { BodyIKArmSolver, BodyIKGaze } from '../ik/bodyIntents';
-import { Telemetry, type CycleInProgress, type CycleMetrics, type TransitionRecord } from '../telemetry/telemetry';
+import { Telemetry, type BallEvent, type CycleInProgress, type CycleMetrics, type TransitionRecord } from '../telemetry/telemetry';
 
 export const STABILIZATION_MODE =
-  'Bacino vincolato: solo traslazione verticale attuata (root_z); rotazioni e traslazioni orizzontali bloccate';
+  'Bacino assistito: traslazioni X/Y, quota Z e yaw attuati (root_x/y/z/yaw); beccheggio e rollio del bacino bloccati';
+
+/** Identità dell'atleta nel modulo di moto (un controllore per corpo, nessun singleton). */
+export const ATHLETE_ID = bodyId('atleta');
+
+/** Modalità di locomozione: inseguimento automatico del pallone o comandi manuali dall'interfaccia. */
+export type LocomotionMode = 'auto' | 'manual';
+
+/** Postura (politica di moto) associata alla fase delle braccia/mani. */
+export function postureFor(phase: JugglePhase): MotionPosture {
+  // Braccia che scendono o a riposo (anche a palla persa, in attesa della nuova): corsa libera.
+  if (phase === 'lowering' || phase === 'rest' || phase === 'recover') return 'run';
+  if (phase === 'raising' || phase === 'anticipate') return 'receive';
+  return 'hold'; // contatto, spinta, rilascio: pallone nelle mani
+}
+
+export interface BodyStatus {
+  x: number;
+  y: number;
+  /** Yaw misurato [rad]. */
+  yaw: number;
+  /** Velocità di riferimento [m/s] e di rotazione [rad/s]. */
+  speed: number;
+  yawRate: number;
+  posture: MotionPosture;
+  mode: LocomotionMode;
+}
 
 export interface SimulationStatus {
   state: TopState;
@@ -60,6 +103,22 @@ export interface SimulationStatus {
   selfContacts: number;
   /** Compenetrazione massima dei contatti morbidi tra segmenti nell'ultimo passo [m]. */
   selfPenetration: number;
+  /** Corpo nel piano: posa misurata e moto di riferimento. */
+  body: BodyStatus;
+  /** Punto ideale di ricezione corrente (mondo). */
+  idealPoint: PlanarVector;
+  intercept: InterceptStatus | null;
+  catchPoint: PlanarVector | null;
+  bodyTarget: PlanarVector | null;
+  /** Fase del recupero della palla persa (null se in gioco), identità e conteggi del ciclo di vita. */
+  recovery: RecoveryPhase | null;
+  ballGeneration: number;
+  losses: number;
+  respawns: number;
+  /** Deriva orizzontale dell'ultimo rilancio [m/s]. */
+  lastDrift: PlanarVector | null;
+  /** Rilanci ancora da eseguire con deriva imposta (scenario «palla irraggiungibile»). */
+  forcedThrowsPending: number;
 }
 
 /** Il contatto è tra due segmenti del corpo (non pavimento, non pallone). */
@@ -106,7 +165,22 @@ export class Simulation {
   flightAssistViolations = 0;
   /** Rilasci forzati per superamento del limite di forza di presa. */
   gripForceLimitHits = 0;
+  /** Tick con presa o forza esterna sul pallone mentre la palla è persa (deve restare 0). */
+  lostBallForceViolations = 0;
   private suspendedTicks = 0;
+  /** Adattatore MuJoCo del root planare (posa misurata, comandi degli attuatori del root). */
+  readonly root: MujocoPlanarRoot;
+  /** Moto dell'atleta (modulo generico): integra il riferimento una volta per tick. */
+  readonly motion: BodyMotionController;
+  /** Offset ideale di ricezione nel riferimento del corpo (bacino → verticale davanti alla fronte). */
+  readonly idealOffset: PlanarVector;
+  private mode: LocomotionMode = 'auto';
+  private manualIntent: MotionIntent = { kind: 'stop', heading: { mode: 'hold' } };
+  private interceptPlan: InterceptPlan | null = null;
+  private posture: MotionPosture = 'receive';
+  /** Generazione (identità) della palla attiva: cresce a ogni nuova palla. */
+  private generation = 1;
+  private lastDrift: PlanarVector | null = null;
 
   constructor(
     mj: MainModule,
@@ -120,6 +194,15 @@ export class Simulation {
     }
     this.headReference = this.engine.headTop();
     this.headReferenceZ = this.headReference.z;
+    this.root = new MujocoPlanarRoot(this.engine);
+    // Offset ideale nel riferimento del corpo: verticale della testa eretta più `contactForward` in avanti.
+    const pose0 = this.root.measuredPose();
+    this.idealOffset = worldToLocal(
+      { x: this.headReference.x - pose0.x, y: this.headReference.y - pose0.y },
+      pose0.yaw,
+    );
+    this.idealOffset.x += config.juggle.contactForward;
+    this.motion = new BodyMotionController(ATHLETE_ID, pose0, { positionLeash: config.locomotion.positionLeash });
     this.ik = new BodyIK(this.engine);
     this.armSolver =
       config.ik.armSolver === 'generic'
@@ -130,6 +213,7 @@ export class Simulation {
       config,
       feedforwardRatios(this.engine),
       this.headReference,
+      this.idealOffset,
       this.armSolver ?? undefined,
       this.gaze ?? undefined,
     );
@@ -187,9 +271,38 @@ export class Simulation {
     return this.controller.zTarget;
   }
 
-  /** Asse di palleggio (verticale davanti alla fronte). */
+  /** Asse di palleggio: verticale del punto ideale di ricezione corrente (segue posa e yaw del corpo). */
   get axis(): { x: number; y: number } {
     return this.controller.axis;
+  }
+
+  get locomotionMode(): LocomotionMode {
+    return this.mode;
+  }
+
+  /** Modalità di locomozione: `auto` insegue il pallone, `manual` esegue l'intenzione impostata. */
+  setLocomotionMode(mode: LocomotionMode): void {
+    this.mode = mode;
+    if (mode === 'manual') this.manualIntent = { kind: 'stop', heading: { mode: 'hold' } };
+  }
+
+  /** Intenzione di moto manuale (direzione continua, riferimento locale/mondo, orientamento). */
+  setManualIntent(intent: MotionIntent): void {
+    this.manualIntent = intent;
+  }
+
+  /** Scenario verificabile: i prossimi `n` rilanci ricevono una deriva che rende la palla irraggiungibile. */
+  forceUnreachable(n = 1): void {
+    this.controller.forceUnreachable(n);
+  }
+
+  /** Ultimo piano d'inseguimento (null fuori dal volo libero o in modalità manuale). */
+  get intercept(): InterceptPlan | null {
+    return this.interceptPlan;
+  }
+
+  get ballGeneration(): number {
+    return this.generation;
   }
 
   get state(): TopState {
@@ -225,8 +338,8 @@ export class Simulation {
   }
 
   private resetPhysics(): void {
-    // Il pallone parte fermo sull'asse di palleggio.
-    this.engine.reset(this.config.ball.initialHeight, this.controller.axis.x, this.controller.axis.y);
+    // Il pallone parte fermo sopra il punto ideale di ricezione della posa iniziale.
+    this.engine.reset(this.config.ball.initialHeight, this.idealOffset.x, this.idealOffset.y);
     // Braccia nella posa di riposo: nella posa zero del modello le mani compenetrerebbero le cosce.
     this.engine.setInitialPose(restArmJoints(this.config));
     this.controller.reset();
@@ -238,9 +351,78 @@ export class Simulation {
     this.graspDisturbance = { x: 0, y: 0, z: 0 };
     this.cycle = null;
     this.lastCycle = null;
+    this.regionsGroundedLogged = 0;
     this.flightAssistViolations = 0;
     this.gripForceLimitHits = 0;
+    this.lostBallForceViolations = 0;
     this.suspendedTicks = 0;
+    for (const k of Object.keys(this.lossCounts) as LossReason[]) this.lossCounts[k] = 0;
+    this.motion.reset(this.root.measuredPose());
+    this.interceptPlan = null;
+    this.posture = 'receive';
+    this.generation = 1;
+    this.lastDrift = null;
+    // Il reset esplicito riporta anche la modalità automatica (comportamento predefinito deterministico).
+    this.mode = 'auto';
+    this.manualIntent = { kind: 'stop', heading: { mode: 'hold' } };
+  }
+
+  /** Moto di riferimento del bacino nel suo riferimento, per il posizionamento dei piedi. */
+  private gaitMotion(): GaitMotion {
+    const o = this.motion.output;
+    if (!o) return { vx: 0, vy: 0, wz: 0 };
+    const v = worldToLocal({ x: o.twist.vx, y: o.twist.vy }, o.pose.yaw);
+    return { vx: v.x, vy: v.y, wz: o.twist.wz };
+  }
+
+  private recordBallEvent(event: BallEvent['event'], reason?: string): void {
+    this.telemetry.ballEvents.push({
+      tick: this.engine.tick,
+      time: this.engine.time,
+      generation: this.generation,
+      event,
+      reason,
+      position: this.engine.ballPosition(),
+    });
+  }
+
+  /** Palla persa: presa e forze disattivate, piano di presa e ciclo in corso abbandonati. */
+  private onBallLost(): void {
+    const e = this.engine;
+    e.setGrip(false);
+    e.setBallExternalForce({ x: 0, y: 0, z: 0 });
+    this.controller.abandonBall();
+    if (this.armSolver) this.armSolver.gripLoad = { x: 0, y: 0, z: 0 };
+    this.graspDisturbance = { x: 0, y: 0, z: 0 };
+    const c = this.cycle;
+    if (c) {
+      if (c.inFlight) this.closeCycle(e.tick, true);
+      this.cycle = null;
+    }
+    const reason = this.actor.getSnapshot().context.lossReason ?? 'missed';
+    this.lossCounts[reason]++;
+    this.recordBallEvent('lost', reason);
+  }
+
+  /** Palle perse per motivo dall'ultimo reset. */
+  readonly lossCounts: Record<LossReason, number> = { missed: 0, floor: 0, contactTimeout: 0 };
+
+  /**
+   * Confine di respawn: la palla persa (a terra) è sostituita da una nuova palla — stesso corpo fisico
+   * riciclato, nuova generazione — ferma sopra il punto ideale corrente, a una quota da cui la caduta
+   * fino alla quota di presa dura `respawnFallTime`. Atleta, tempo globale e storico non cambiano.
+   */
+  private respawnBall(): void {
+    const j = this.config.juggle;
+    const t = this.config.ball.respawnFallTime;
+    const z = j.catchHeight + 0.5 * this.config.gravity * t * t;
+    this.engine.respawnBall({ x: this.controller.axis.x, y: this.controller.axis.y, z });
+    this.controller.abandonBall();
+    this.cycle = null;
+    this.suspendedTicks = 0;
+    this.generation++;
+    this.recordBallEvent('respawned');
+    this.send({ type: 'BALL_RESPAWNED', generation: this.generation });
   }
 
   /** Centro della sfera della testa (0,10 m lungo l'asse locale z del corpo `testa`). */
@@ -264,27 +446,27 @@ export class Simulation {
     if (this.state !== 'running') return false;
     const t0 = now();
     const e = this.engine;
+    const cfg = this.config;
     const contacts = e.observeContacts(true);
     this.lastContacts.length = 0;
     this.lastContacts.push(...contacts.samples);
-    const p = e.ballPosition();
-    const v = e.ballVelocity();
+    let p = e.ballPosition();
+    let v = e.ballVelocity();
     const head = e.headTop();
-    const axis = this.controller.axis;
+    const pose = this.root.measuredPose();
     const phaseBefore = this.phase ?? 'raising';
     const on = (f: string) => contacts.samples.some((c) => (c.bodyA === f && c.bodyB === 'world') || (c.bodyB === f && c.bodyA === 'world'));
     const fl = on(this.footBodies.sx);
     const fr = on(this.footBodies.dx);
     this.feet = fl && fr ? 'both' : fl ? 'sx' : fr ? 'dx' : 'none';
-    this.timeToCatch = ballisticTimeTo(p.z, v.z, this.config.juggle.catchHeight, this.config.gravity);
-    const gait = gaitAt(e.time, this.config.athlete);
-    const armPhaseStart = () => this.actor.getSnapshot().context.armStartTick * this.config.dt;
-
-    // Prima l'osservazione al controllore per la decisione di rilascio, poi la macchina.
-    const pre = this.controller.compute({
+    this.timeToCatch = ballisticTimeTo(p.z, v.z, cfg.juggle.catchHeight, cfg.gravity);
+    const gait = gaitAt(e.time, cfg.athlete);
+    // Moto del bacino per il passo: riferimento del tick precedente (integrato una volta per tick).
+    const gaitMotion = this.gaitMotion();
+    const input = (phase: JugglePhase): ControllerInput => ({
       tick: e.tick,
       time: e.time,
-      phase: phaseBefore,
+      phase,
       ballPosition: p,
       ballVelocity: v,
       contacts,
@@ -292,12 +474,18 @@ export class Simulation {
       shoulderRight: e.bodyPosition(this.shoulderR),
       headTop: head,
       headCenter: this.headCenter(),
-      armPhaseStart: armPhaseStart(),
+      armPhaseStart: this.actor.getSnapshot().context.armStartTick * cfg.dt,
       torsoRotation: e.bodyRotation(this.torso),
       graspDisturbance: this.graspDisturbance,
       armLeft: this.armMeasure(0),
       armRight: this.armMeasure(1),
+      bodyPose: pose,
+      gaitMotion,
     });
+
+    if (this.armSolver) this.armSolver.bodyYaw = pose.yaw;
+    // Prima l'osservazione al controllore per la decisione di rilascio, poi la macchina.
+    const pre = this.controller.compute(input(phaseBefore));
     this.send({
       type: 'TICK',
       obs: {
@@ -319,30 +507,46 @@ export class Simulation {
       this.finishTickTiming(t0);
       return false;
     }
+    // Ciclo di vita della palla: perdita (presa e forze off) e, a terra dopo l'attesa, nuova palla.
+    if (this.phase === 'recover' && phaseBefore !== 'recover') this.onBallLost();
+    const recovery = recoveryPhase(this.actor.getSnapshot().value);
+    if (recovery === 'grounded' && this.regionsGroundedLogged !== this.generation) {
+      this.regionsGroundedLogged = this.generation;
+      this.recordBallEvent('grounded');
+    }
+    if (recovery === 'respawn') {
+      this.respawnBall();
+      p = e.ballPosition();
+      v = e.ballVelocity();
+      this.timeToCatch = ballisticTimeTo(p.z, v.z, cfg.juggle.catchHeight, cfg.gravity);
+    }
     const phase = this.phase ?? 'raising';
-    const out =
-      phase === phaseBefore
-        ? pre
-        : this.controller.compute(
-            {
-              tick: e.tick,
-              time: e.time,
-              phase,
-              ballPosition: p,
-              ballVelocity: v,
-              contacts,
-              shoulderLeft: e.bodyPosition(this.shoulderL),
-              shoulderRight: e.bodyPosition(this.shoulderR),
-              headTop: head,
-              headCenter: this.headCenter(),
-              armPhaseStart: armPhaseStart(),
-              torsoRotation: e.bodyRotation(this.torso),
-              graspDisturbance: this.graspDisturbance,
-              armLeft: this.armMeasure(0),
-              armRight: this.armMeasure(1),
-            },
-            true,
-          );
+    const axis = { ...this.controller.axis };
+    const out = phase === phaseBefore ? pre : this.controller.compute(input(phase), true);
+
+    // --- Locomozione: politica dalla postura, intenzione (inseguimento o manuale), un passo per tick.
+    this.posture = postureFor(phase);
+    const base = cfg.locomotion.policies[this.posture];
+    const free = isFreePhase(phase) && !contacts.handBall;
+    this.interceptPlan =
+      this.mode === 'auto' && free
+        ? planIntercept({
+            ballPosition: p,
+            ballVelocity: v,
+            catchHeight: cfg.juggle.catchHeight,
+            gravity: cfg.gravity,
+            pose: this.motion.reference,
+            idealOffset: this.idealOffset,
+            limits: base.limits,
+            arriveRadius: cfg.locomotion.arriveRadius,
+          })
+        : null;
+    const policy: MotionPolicy = this.mode === 'manual' ? { ...base, limits: cfg.locomotion.manual } : base;
+    const intent: MotionIntent =
+      this.mode === 'manual' ? this.manualIntent : (this.interceptPlan?.intent ?? { kind: 'stop', heading: { mode: 'hold' } });
+    const motion: MotionOutput = this.motion.update(e.tick, pose, applyPolicy(intent, policy), policy.limits, cfg.dt);
+    Object.assign(out.command.jointTargets, this.root.commands(motion));
+
     e.applyActuation(out.command);
     // La presa si attiva solo su contatto reale rilevato dal solver e resta solo in contact/push.
     e.setGrip(out.grip && (e.gripActive || contacts.handBall));
@@ -350,10 +554,11 @@ export class Simulation {
     const assist = e.gripActive && (phase === 'contact' || phase === 'push') ? out.horizontalAssist : { x: 0, y: 0, z: 0 };
     e.setBallExternalForce(assist);
     const assistMag = Math.hypot(assist.x, assist.y);
-    if (this.cycle && !this.cycle.inFlight) this.cycle.assistImpulse += assistMag * this.config.dt;
+    if (this.cycle && !this.cycle.inFlight) this.cycle.assistImpulse += assistMag * cfg.dt;
     const external = e.ballExternalForce();
     if ((e.gripActive || external.x || external.y || external.z) && !(phase === 'contact' || phase === 'push')) {
       this.flightAssistViolations++;
+      if (phase === 'recover') this.lostBallForceViolations++;
     }
     // Dopo il rilascio il contatto mani-pallone torna attivo appena le superfici sono separate
     // (o al più dopo 20 ms), così la compenetrazione residua non aggiunge spinta.
@@ -379,13 +584,13 @@ export class Simulation {
       this.armSolver.gripLoad =
         gripThisTick || contacts.handBall ? { x: fBall.x - assist.x, y: fBall.y - assist.y, z: fBall.z } : { x: 0, y: 0, z: 0 };
     }
-    if (gripThisTick && fMag > this.config.juggle.gripForceLimit) {
+    if (gripThisTick && fMag > cfg.juggle.gripForceLimit) {
       e.setGrip(false);
       e.setBallExternalForce({ x: 0, y: 0, z: 0 });
       this.gripForceLimitHits++;
       if (typeof process !== 'undefined' && process.env?.DEBUG_GRIP) console.log('gripLimit', e.tick, phase, fMag.toFixed(0));
     }
-    this.trackCycle(phase, contacts.handBall, gripThisTick, fMag, p, v, axis);
+    this.trackCycle(phase, contacts.handBall, gripThisTick, fMag, p, v, axis, pose);
     this.telemetry.countStates(this.paths);
 
     const warn = e.instabilityWarnings();
@@ -400,7 +605,7 @@ export class Simulation {
     }
     const c = this.cycle;
     const contactDuration =
-      c && c.firstContactTick >= 0 && !c.inFlight ? (c.lastContactTick - c.firstContactTick + 1) * this.config.dt : 0;
+      c && c.firstContactTick >= 0 && !c.inFlight ? (c.lastContactTick - c.firstContactTick + 1) * cfg.dt : 0;
     this.telemetry.record({
       tick: e.tick,
       time: e.time,
@@ -418,10 +623,20 @@ export class Simulation {
       grip: gripThisTick,
       assistForce: assistMag,
       handForce: gripThisTick || contacts.handBall ? fMag : 0,
+      bodyX: pose.x,
+      bodyY: pose.y,
+      bodyYaw: pose.yaw,
+      bodySpeed: Math.hypot(motion.twist.vx, motion.twist.vy),
+      posture: this.posture,
+      intercept: this.interceptPlan?.status ?? null,
+      ballGeneration: this.generation,
     });
     this.finishTickTiming(t0);
     return this.state === 'running';
   }
+
+  /** Generazione per cui è già stato registrato l'arrivo a terra (un evento per palla persa). */
+  private regionsGroundedLogged = 0;
 
   private finishTickTiming(t0: number): void {
     this.telemetry.tickDurationsMs.push(now() - t0);
@@ -435,11 +650,13 @@ export class Simulation {
     p: Vec3,
     v: Vec3,
     axis: { x: number; y: number },
+    pose: PlanarPose,
   ): void {
     const tick = this.engine.tick;
+    if (phase === 'recover') return; // palla persa: ciclo già chiuso, nessuna metrica fino alla nuova palla
     if (handBall && (!this.cycle || this.cycle.inFlight)) {
-      // Nuovo contatto: chiude il volo precedente (con apice) e apre un nuovo ciclo.
-      if (this.cycle?.inFlight) this.closeCycle(tick);
+      // Nuovo contatto: chiude il volo precedente (con apice e precisione dell'inseguimento) e apre un nuovo ciclo.
+      if (this.cycle?.inFlight) this.closeCycle(tick, false, Math.hypot(p.x - axis.x, p.y - axis.y), pose);
       this.cycle = {
         firstContactTick: tick,
         lastContactTick: tick,
@@ -449,13 +666,18 @@ export class Simulation {
         releaseSpeed: 0,
         releaseHeight: 0,
         apex: -Infinity,
-        maxHorizontal: 0,
         flightAssistTicks: 0,
         inFlight: false,
         target: this.controller.zTarget,
         restReached: false,
         minPalmZ: Infinity,
         readyAt: NaN,
+        drift: { x: 0, y: 0 },
+        forcedDrift: false,
+        recenter: { x: 0, y: 0 },
+        releaseVelocityXY: { x: 0, y: 0 },
+        bodyAtRelease: { x: pose.x, y: pose.y },
+        generation: this.generation,
       };
     }
     const c = this.cycle;
@@ -466,14 +688,22 @@ export class Simulation {
         c.peakHandForce = Math.max(c.peakHandForce, handForce);
       }
       if (grip) c.gripTicks++;
+      const plan = this.controller.currentPlan;
+      if (plan) {
+        c.drift = { ...plan.drift };
+        c.forcedDrift = plan.forced;
+        c.recenter = { x: plan.vxr - plan.drift.x, y: plan.vyr - plan.drift.y };
+      }
       if (isFreePhase(phase)) {
         c.inFlight = true;
         c.releaseSpeed = v.z;
         c.releaseHeight = p.z;
+        c.releaseVelocityXY = { x: v.x, y: v.y };
+        c.bodyAtRelease = { x: pose.x, y: pose.y };
+        this.lastDrift = { ...c.drift };
       }
     } else {
       c.apex = Math.max(c.apex, p.z);
-      c.maxHorizontal = Math.max(c.maxHorizontal, Math.hypot(p.x - axis.x, p.y - axis.y));
       if (grip) c.flightAssistTicks++;
       if (phase === 'rest') c.restReached = true;
       if (phase === 'anticipate' && Number.isNaN(c.readyAt)) c.readyAt = this.engine.time;
@@ -481,10 +711,14 @@ export class Simulation {
     }
   }
 
-  private closeCycle(endTick: number): void {
+  private closeCycle(endTick: number, lost: boolean, horizontalError?: number, pose?: PlanarPose): void {
     const c = this.cycle;
     if (!c || !Number.isFinite(c.apex)) return;
     const dt = this.config.dt;
+    const e = this.engine;
+    const body = pose ?? this.root.measuredPose();
+    const ball = e.ballPosition();
+    const axis = this.controller.axis;
     this.lastCycle = this.telemetry.closeCycle({
       target: c.target,
       apex: c.apex,
@@ -493,7 +727,7 @@ export class Simulation {
       gripDuration: c.gripTicks * dt,
       assistImpulse: c.assistImpulse,
       peakHandForce: c.peakHandForce,
-      horizontalError: c.maxHorizontal,
+      horizontalError: horizontalError ?? Math.hypot(ball.x - axis.x, ball.y - axis.y),
       assisted: c.gripTicks > 0,
       releaseSpeed: c.releaseSpeed,
       releaseHeight: c.releaseHeight,
@@ -502,6 +736,13 @@ export class Simulation {
       minPalmZ: c.minPalmZ,
       // Il contatto successivo avviene in questo tick: anticipo della posa di ricezione.
       readyLead: Number.isNaN(c.readyAt) ? 0 : this.engine.time - c.readyAt,
+      drift: c.drift,
+      forcedDrift: c.forcedDrift,
+      releaseVelocityXY: c.releaseVelocityXY,
+      effectiveDrift: { x: c.releaseVelocityXY.x - c.recenter.x, y: c.releaseVelocityXY.y - c.recenter.y },
+      bodyTravel: Math.hypot(body.x - c.bodyAtRelease.x, body.y - c.bodyAtRelease.y),
+      lost,
+      generation: c.generation,
       startTick: c.firstContactTick,
       endTick,
     });
@@ -539,6 +780,23 @@ export class Simulation {
       gaze: this.controller.gazeFeasible === null ? 'off' : this.controller.gazeFeasible ? 'ok' : 'limit',
       selfContacts: self.length,
       selfPenetration: self.reduce((w, c) => Math.max(w, -(c.distance ?? 0)), 0),
+      body: {
+        ...this.root.measuredPose(),
+        speed: Math.hypot(this.motion.velocity.vx, this.motion.velocity.vy),
+        yawRate: this.motion.velocity.wz,
+        posture: this.posture,
+        mode: this.mode,
+      },
+      idealPoint: { ...this.controller.axis },
+      intercept: this.interceptPlan?.status ?? null,
+      catchPoint: this.interceptPlan?.catchPoint ?? null,
+      bodyTarget: this.interceptPlan?.bodyTarget ?? null,
+      recovery: recoveryPhase(value),
+      ballGeneration: this.generation,
+      losses: snap.context.losses,
+      respawns: snap.context.respawns,
+      lastDrift: this.lastDrift,
+      forcedThrowsPending: this.controller.pendingForcedThrows,
     };
   }
 
@@ -563,6 +821,8 @@ export function createSimActor(config: SimulationConfig): Actor<typeof simMachin
       lowerTicks: Math.round(j.lowerDuration / config.dt),
       raiseTicks: Math.round(j.raiseDuration / config.dt),
       raiseLead: j.raiseDuration + j.prepMargin,
+      groundTicks: Math.round(config.ball.groundDwell / config.dt),
+      dropTimeoutTicks: Math.round(config.ball.dropTimeout / config.dt),
     },
   });
   actor.start();

@@ -1,0 +1,122 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { MainModule } from '@mujoco/mujoco';
+import { loadSolver, MODEL_XML } from './helpers';
+import { Simulation } from '../src/sim/simulation';
+import { recoveryPhase } from '../src/machine/simMachine';
+
+let mj: MainModule;
+beforeAll(async () => {
+  mj = await loadSolver();
+});
+
+const recovery = (sim: Simulation) => recoveryPhase(sim.actor.getSnapshot().value);
+
+/** Avanza finché `until` è vera (o fino a `maxSeconds`), verificando che la simulazione resti in esecuzione. */
+function runUntil(sim: Simulation, until: () => boolean, maxSeconds: number, each?: () => void): void {
+  const n = Math.round(maxSeconds / sim.config.dt);
+  for (let i = 0; i < n; i++) {
+    expect(sim.tick()).toBe(true);
+    each?.();
+    if (until()) return;
+  }
+  throw new Error(`condizione non raggiunta entro ${maxSeconds} s`);
+}
+
+describe('recupero del pallone perso (solver reale)', () => {
+  it('scenario irraggiungibile ripetuto: caduta fino al pavimento, nuova palla dall\'alto, il palleggio riprende', () => {
+    const sim = new Simulation(mj, MODEL_XML);
+    const e = sim.engine;
+    const r = sim.config.ball.radius;
+    sim.start();
+    let lastTime = -1;
+    const checks = () => {
+      // Tempo globale continuo (mai azzerato) e, a palla persa, nessuna presa né forza esterna.
+      expect(e.time).toBeGreaterThan(lastTime);
+      lastTime = e.time;
+      if (sim.phase === 'recover') {
+        const f = e.ballExternalForce();
+        expect(e.gripActive).toBe(false);
+        expect([f.x, f.y, f.z]).toEqual([0, 0, 0]);
+      }
+    };
+    for (let k = 1; k <= 2; k++) {
+      sim.forceUnreachable(1);
+      const cyclesBefore = sim.telemetry.cycles.size;
+      // 1) La palla viene persa e cade fisicamente fino al pavimento.
+      runUntil(sim, () => recovery(sim) === 'grounded', 8, checks);
+      expect(sim.status().intercept).toBeNull();
+      const grounded = sim.telemetry.ballEvents.last()!;
+      expect(grounded.event).toBe('grounded');
+      expect(grounded.position.z).toBeLessThan(r + 0.02);
+      // Il corpo non è stato riportato all'origine: l'atleta ha inseguito la palla.
+      const pose = sim.root.measuredPose();
+      expect(Math.hypot(pose.x, pose.y)).toBeGreaterThan(0.5);
+      // Il ciclo perso è registrato (deriva imposta), lo storico precedente è conservato.
+      const lost = sim.telemetry.cycles.last()!;
+      expect(lost.lost).toBe(true);
+      expect(lost.forcedDrift).toBe(true);
+      expect(sim.telemetry.cycles.size).toBeGreaterThan(cyclesBefore);
+      // 2) Dopo l'attesa compare una nuova palla (nuova generazione) sopra il punto ideale corrente.
+      runUntil(sim, () => sim.ballGeneration === k + 1, 2, checks);
+      const spawned = e.ballPosition();
+      expect(spawned.x).toBeCloseTo(sim.axis.x, 3);
+      expect(spawned.y).toBeCloseTo(sim.axis.y, 3);
+      expect(spawned.z).toBeGreaterThan(5);
+      expect(sim.telemetry.ballEvents.last()!.event).toBe('respawned');
+      expect(sim.phase).toBe('rest');
+      // 3) La nuova palla viene ricevuta e rilanciata (presa solo dopo il contatto reale).
+      runUntil(sim, () => (sim.telemetry.cycles.last()?.generation ?? 0) === k + 1, 6, checks);
+      const resumed = sim.telemetry.cycles.last()!;
+      expect(resumed.lost).toBe(false);
+      expect(resumed.assisted).toBe(true);
+      expect(Math.abs(resumed.apexError)).toBeLessThan(0.25);
+    }
+    const st = sim.status();
+    expect(st.losses).toBe(2);
+    expect(st.respawns).toBe(2);
+    expect(st.fault).toBeNull();
+    expect(sim.lostBallForceViolations).toBe(0);
+    expect(sim.flightAssistViolations).toBe(0);
+    expect(sim.telemetry.ballEvents.toArray().map((b) => b.event)).toEqual([
+      'lost', 'grounded', 'respawned', 'lost', 'grounded', 'respawned',
+    ]);
+    sim.dispose();
+  });
+
+  it('pausa durante caduta, a terra e subito dopo la comparsa: deterministica, nessun avanzamento in pausa', () => {
+    // `respawn` è atomico: la nuova palla è posta nello stesso tick in cui la macchina vi entra
+    // (BALL_RESPAWNED), quindi la pausa si prova a palla persa in caduta, a terra e appena comparsa.
+    const trace = (pauseInRecovery: boolean) => {
+      const sim = new Simulation(mj, MODEL_XML);
+      sim.start();
+      sim.forceUnreachable(1);
+      const pausedIn = new Set<string>();
+      for (let i = 0; i < 9000; i++) {
+        const rp = recovery(sim) ?? (sim.ballGeneration === 2 ? 'spawned' : null);
+        if (pauseInRecovery && rp && !pausedIn.has(rp)) {
+          pausedIn.add(rp);
+          sim.pause();
+          const t = sim.engine.time;
+          const gen = sim.ballGeneration;
+          const ball = sim.engine.ballPosition();
+          expect(sim.tick()).toBe(false);
+          expect(sim.engine.time).toBe(t);
+          expect(sim.ballGeneration).toBe(gen);
+          expect(sim.engine.ballPosition()).toEqual(ball);
+          sim.start();
+          // History profonda: stessa fase del recupero (o del pallone libero appena comparso).
+          expect(recovery(sim) ?? 'spawned').toBe(rp);
+        }
+        expect(sim.tick()).toBe(true);
+      }
+      const out = { q: Array.from(sim.engine.qpos()), gen: sim.ballGeneration, paused: [...pausedIn] };
+      sim.dispose();
+      return out;
+    };
+    const a = trace(false);
+    const b = trace(true);
+    expect(b.paused).toEqual(['dropping', 'grounded', 'spawned']);
+    expect(b.gen).toBe(2);
+    expect(b.q).toEqual(a.q);
+  });
+});

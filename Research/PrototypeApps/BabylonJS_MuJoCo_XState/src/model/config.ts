@@ -1,3 +1,8 @@
+import type { MotionLimits, MotionPolicy } from '../locomotion/planarMotion';
+
+/** Postura che seleziona la politica di moto (vedi `locomotion.policies`). */
+export type MotionPosture = 'run' | 'receive' | 'hold';
+
 /**
  * Configurazione tipizzata del prototipo. Unità SI, MuJoCo Z-up.
  * I valori geometrici e di massa devono coincidere con `athlete.xml`:
@@ -44,6 +49,28 @@ export interface SimulationConfig {
     mass: number;
     /** Quota iniziale del centro del pallone (lasciato cadere da fermo) [m]. */
     initialHeight: number;
+    /**
+     * Tempo di caduta libera dalla comparsa di una nuova palla alla quota di presa [s]: fissa la quota
+     * di comparsa (catchHeight + g·t²/2) in modo che le braccia abbiano tempo di salire in ricezione.
+     */
+    respawnFallTime: number;
+    /** Permanenza della palla persa sul pavimento prima che ne compaia una nuova [s]. */
+    groundDwell: number;
+    /** Tempo massimo di caduta della palla persa senza toccare il pavimento prima del respawn [s]. */
+    dropTimeout: number;
+  };
+  /**
+   * Locomozione dell'atleta (modulo generico `src/locomotion`). Le politiche dipendono dalla postura:
+   * `run` braccia a riposo, `receive` braccia in ricezione, `hold` pallone in mano o perso (arresto).
+   */
+  locomotion: {
+    policies: Record<MotionPosture, MotionPolicy>;
+    /** Limiti per la modalità manuale (comandi dall'interfaccia). */
+    manual: MotionLimits;
+    /** Raggio entro cui il bersaglio di inseguimento è considerato raggiunto [m]. */
+    arriveRadius: number;
+    /** Tolleranza riferimento-posa misurata oltre la quale il riferimento viene riavvicinato [m]. */
+    positionLeash: number;
   };
   juggle: {
     /** Moltiplicatore di H per il target nominale sopra la sommità della testa (target = zTesta + k*H). */
@@ -55,8 +82,9 @@ export interface SimulationConfig {
     /** Seme del generatore pseudo-casuale dei target (riproducibile; ri-inizializzato al reset). */
     targetSeed: number;
     /**
-     * Distanza orizzontale in avanti (+X) dell'asse di palleggio rispetto alla verticale della testa
-     * in posa eretta [m]: con la schiena inclinata all'indietro le mani lavorano davanti alla fronte.
+     * Distanza orizzontale in avanti (asse +x del corpo) del punto ideale di ricezione rispetto alla
+     * verticale della testa in posa eretta [m]: con la schiena inclinata all'indietro le mani lavorano
+     * davanti alla fronte. L'offset è nel riferimento del corpo e segue posizione e yaw correnti.
      */
     contactForward: number;
     /** Durata della discesa delle braccia a riposo dopo il rilascio [s]. */
@@ -75,6 +103,20 @@ export interface SimulationConfig {
     cushionDepth: number;
     /** Corsa verticale della spinta dal punto più basso al rilascio [m]. */
     pushStroke: number;
+    /**
+     * Componente casuale orizzontale della spinta: velocità orizzontale aggiunta al rilascio, estratta
+     * una volta per rilancio (gaussiana isotropa per asse, troncata in modulo) con seme riproducibile.
+     * Realizzata dall'assistenza orizzontale durante contatto/spinta, mai in volo.
+     */
+    drift: {
+      /** Deviazione standard per asse [m/s]. */
+      sigma: number;
+      /** Modulo massimo [m/s]. */
+      max: number;
+      seed: number;
+      /** Modulo della deriva imposta nello scenario «palla irraggiungibile» [m/s]. */
+      forcedSpeed: number;
+    };
     /** Rigidezza [N/m] e smorzamento [N/(m/s)] dell'assistenza orizzontale in presa. */
     assistKp: number;
     assistKd: number;
@@ -92,7 +134,7 @@ export interface SimulationConfig {
     releaseHeight: number;
     /** Obiettivo progettuale di contatto [s]. */
     contactGoal: number;
-    /** Timeout massimo di contatto: oltre si segnala mancato rilancio [s]. */
+    /** Timeout massimo di contatto: oltre il rilancio è fallito, la presa si rilascia e la palla è persa [s]. */
     contactTimeout: number;
     /** Massima velocità di rilascio ammessa: oltre il target è irraggiungibile [m/s]. */
     maxReleaseSpeed: number;
@@ -149,6 +191,31 @@ export const DEFAULT_CONFIG: SimulationConfig = {
     radius: 0.105,
     mass: 0.27,
     initialHeight: 3.6,
+    respawnFallTime: 0.85,
+    groundDwell: 0.3,
+    dropTimeout: 3,
+  },
+  locomotion: {
+    policies: {
+      run: {
+        translate: true,
+        rotate: true,
+        limits: { maxSpeed: 2.5, maxAcceleration: 4, maxDeceleration: 5, maxYawRate: 2.5, maxYawAcceleration: 10 },
+      },
+      receive: {
+        translate: true,
+        rotate: true,
+        limits: { maxSpeed: 1.2, maxAcceleration: 3, maxDeceleration: 5, maxYawRate: 1.5, maxYawAcceleration: 8 },
+      },
+      hold: {
+        translate: false,
+        rotate: false,
+        limits: { maxSpeed: 0, maxAcceleration: 3, maxDeceleration: 6, maxYawRate: 1, maxYawAcceleration: 8 },
+      },
+    },
+    manual: { maxSpeed: 2, maxAcceleration: 3, maxDeceleration: 4, maxYawRate: 2, maxYawAcceleration: 8 },
+    arriveRadius: 0.01,
+    positionLeash: 0.25,
   },
   juggle: {
     targetHeadMultiple: 2,
@@ -164,6 +231,7 @@ export const DEFAULT_CONFIG: SimulationConfig = {
     catchHeight: 2.08,
     cushionDepth: 0.1,
     pushStroke: 0.16,
+    drift: { sigma: 0.12, max: 0.3, seed: 20261216, forcedSpeed: 2.0 },
     assistKp: 2000,
     assistKd: 60,
     assistMaxHorizontal: 40,

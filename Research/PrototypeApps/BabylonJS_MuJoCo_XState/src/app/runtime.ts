@@ -3,7 +3,8 @@ import type { Actor } from 'xstate';
 import { DEFAULT_CONFIG, type SimulationConfig } from '../model/config';
 import type { simMachine } from '../machine/simMachine';
 import { FixedStepAccumulator } from '../sim/fixedStep';
-import { createSimActor, Simulation, STABILIZATION_MODE, type SimulationStatus } from '../sim/simulation';
+import { createSimActor, Simulation, STABILIZATION_MODE, type LocomotionMode, type SimulationStatus } from '../sim/simulation';
+import type { MotionIntent } from '../locomotion/planarMotion';
 import { percentiles } from '../telemetry/telemetry';
 import { SceneView, WebGLUnavailableError } from '../view/sceneView';
 
@@ -16,6 +17,7 @@ export interface RuntimeStatus extends Partial<SimulationStatus> {
   tickP95Ms: number;
   speed: number;
   skeleton: boolean;
+  followCamera: boolean;
   stabilization: string;
   droppedTime: number;
 }
@@ -135,6 +137,17 @@ export class AppRuntime {
     this.lastFrame = t;
     if (sim.state === 'running') this.acc.advance(delta, () => sim.tick());
     this.view?.setTarget(sim.targetZ);
+    if (this.view) {
+      const pose = sim.root.measuredPose();
+      const ic = sim.intercept;
+      this.view.setMotion({
+        idealPoint: sim.axis,
+        body: pose,
+        catchPoint: ic?.catchPoint ?? null,
+        bodyTarget: ic?.bodyTarget ?? null,
+        unreachable: ic?.status === 'unreachable',
+      });
+    }
     this.view?.render();
     this.fpsFrames++;
     if (t - this.fpsT0 >= 1000) {
@@ -163,6 +176,30 @@ export class AppRuntime {
     this.acc.reset();
     this.tickStatsAt = -Infinity; // la telemetria riparte: percentili ricalcolati subito
     this.sim?.reset();
+    this.view?.resetFollow();
+  }
+
+  /** Modalità di locomozione: inseguimento automatico (predefinito) o comandi manuali. */
+  setLocomotionMode(mode: LocomotionMode): void {
+    this.sim?.setLocomotionMode(mode);
+    this.requestPublish();
+  }
+
+  /** Intenzione di moto manuale (direzione continua, riferimento locale/mondo, orientamento). */
+  setManualIntent(intent: MotionIntent): void {
+    this.sim?.setManualIntent(intent);
+    this.requestPublish();
+  }
+
+  /** Scenario verificabile: il prossimo rilancio riceve una deriva che rende la palla irraggiungibile. */
+  forceUnreachable(): void {
+    this.sim?.forceUnreachable(1);
+    this.requestPublish();
+  }
+
+  setFollowCamera(on: boolean): void {
+    if (this.view) this.view.followAthlete = on;
+    this.requestPublish();
   }
 
   setSpeed(speed: number): void {
@@ -182,8 +219,11 @@ export class AppRuntime {
       config: s.config,
       targetZ: s.targetZ,
       nominalTargetZ: s.nominalTargetZ,
-      axis: s.axis,
+      idealPoint: s.axis,
+      idealOffsetBodyFrame: s.idealOffset,
       headReferenceZ: s.headReferenceZ,
+      locomotionMode: s.locomotionMode,
+      lossCounts: s.lossCounts,
       stabilization: STABILIZATION_MODE,
       status: s.status(),
       fps: this.fps,
@@ -212,6 +252,7 @@ export class AppRuntime {
       tickP95Ms: this.tickStats.p95,
       speed: this.acc.speed,
       skeleton: this.view?.isSkeletonVisible ?? false,
+      followCamera: this.view?.followAthlete ?? false,
       stabilization: STABILIZATION_MODE,
       droppedTime: this.acc.droppedTime,
     });

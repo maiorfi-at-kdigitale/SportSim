@@ -50,7 +50,7 @@ export interface TelemetrySample {
   time: number;
   ballZ: number;
   ballVz: number;
-  /** Distanza orizzontale del centro pallone dalla verticale della sommità della testa [m]. */
+  /** Distanza orizzontale del centro pallone dal punto ideale di ricezione corrente [m]. */
   horizontalError: number;
   handBallContacts: number;
   /** Durata del contatto in corso [s] (0 se assente). */
@@ -71,6 +71,27 @@ export interface TelemetrySample {
   assistForce: number;
   /** Modulo della forza non gravitazionale sul pallone durante contatto/presa [N]. */
   handForce: number;
+  /** Posa misurata del bacino nel piano [m, m, rad] e velocità di riferimento [m/s]. */
+  bodyX: number;
+  bodyY: number;
+  bodyYaw: number;
+  bodySpeed: number;
+  /** Postura che seleziona la politica di moto (`run`, `receive`, `hold`). */
+  posture: string;
+  /** Esito dell'inseguimento del pallone (null se non richiesto). */
+  intercept: string | null;
+  /** Generazione (identità) della palla attiva. */
+  ballGeneration: number;
+}
+
+/** Evento del ciclo di vita della palla. */
+export interface BallEvent {
+  tick: number;
+  time: number;
+  generation: number;
+  event: 'lost' | 'grounded' | 'respawned';
+  reason?: string;
+  position: { x: number; y: number; z: number };
 }
 
 export interface CycleMetrics {
@@ -88,8 +109,24 @@ export interface CycleMetrics {
   peakHandForce: number;
   /** Impulso dell'assistenza orizzontale nel contatto [N·s]. */
   assistImpulse: number;
-  /** Errore orizzontale massimo durante il volo [m]. */
+  /**
+   * Distanza orizzontale tra pallone e punto ideale di ricezione al contatto che chiude il volo [m]
+   * (precisione dell'inseguimento); per un ciclo perso, alla perdita.
+   */
   horizontalError: number;
+  /** Deriva orizzontale estratta per il rilancio [m/s] e se imposta dallo scenario forzato. */
+  drift: { x: number; y: number };
+  forcedDrift: boolean;
+  /** Velocità orizzontale misurata del pallone al rilascio [m/s]. */
+  releaseVelocityXY: { x: number; y: number };
+  /** Perturbazione effettiva: velocità di rilascio meno la componente di ricentraggio [m/s]. */
+  effectiveDrift: { x: number; y: number };
+  /** Spostamento del corpo durante il volo [m]. */
+  bodyTravel: number;
+  /** Il volo si è concluso con la perdita del pallone (nessuna ricezione). */
+  lost: boolean;
+  /** Generazione della palla del ciclo. */
+  generation: number;
   /** Il ciclo ha usato la presa temporanea. */
   assisted: boolean;
   releaseSpeed: number;
@@ -115,8 +152,13 @@ export interface CycleInProgress {
   releaseSpeed: number;
   releaseHeight: number;
   apex: number;
-  maxHorizontal: number;
   flightAssistTicks: number;
+  drift: { x: number; y: number };
+  forcedDrift: boolean;
+  recenter: { x: number; y: number };
+  releaseVelocityXY: { x: number; y: number };
+  bodyAtRelease: { x: number; y: number };
+  generation: number;
   inFlight: boolean;
   target: number;
   restReached: boolean;
@@ -139,6 +181,7 @@ export class Telemetry {
   readonly samples: RingBuffer<TelemetrySample>;
   readonly cycles: RingBuffer<CycleMetrics>;
   readonly transitions: RingBuffer<TransitionRecord>;
+  readonly ballEvents: RingBuffer<BallEvent>;
   /** Tick trascorsi in ciascuno stato foglia attivo (percorso completo) e numero di ingressi. */
   readonly stateTicks = new Map<string, number>();
   readonly stateEntries = new Map<string, number>();
@@ -149,6 +192,7 @@ export class Telemetry {
     this.samples = new RingBuffer(capacity);
     this.cycles = new RingBuffer(cycleCapacity);
     this.transitions = new RingBuffer(transitionCapacity);
+    this.ballEvents = new RingBuffer(1024);
     this.tickDurationsMs = new RingBuffer(4096);
   }
 
@@ -176,6 +220,7 @@ export class Telemetry {
     this.samples.clear();
     this.cycles.clear();
     this.transitions.clear();
+    this.ballEvents.clear();
     this.stateTicks.clear();
     this.stateEntries.clear();
     this.tickDurationsMs.clear();
@@ -192,6 +237,7 @@ export class Telemetry {
         stateTicks: Object.fromEntries(this.stateTicks),
         stateEntries: Object.fromEntries(this.stateEntries),
         transitions: this.transitions.toArray(),
+        ballEvents: this.ballEvents.toArray(),
         samples: this.samples.toArray(),
       },
       null,

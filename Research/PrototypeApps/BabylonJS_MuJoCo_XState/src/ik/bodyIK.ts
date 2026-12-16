@@ -22,7 +22,8 @@ import { BufferView, FieldViews } from '../physics/views';
 
 /** Gruppi di giunti utilizzabili in `IKRequest.joints` (oltre ai nomi dei singoli giunti). */
 export const JOINT_GROUPS: Record<string, readonly string[]> = {
-  bacino: ['root_z'],
+  /** Root del bacino (stabilizzazione assistita): esclusi dai giunti liberi di default dell'IK. */
+  bacino: ['root_x', 'root_y', 'root_z', 'root_yaw'],
   schiena: ['lombare_flex', 'lombare_lat'],
   collo: ['collo_flex'],
   braccio_sx: ['spalla_abd_sx', 'spalla_flex_sx', 'spalla_rot_sx', 'gomito_sx', 'polso_flex_sx', 'polso_dev_sx'],
@@ -69,7 +70,7 @@ export interface IKRequest {
   intents: MotionIntent[];
   /**
    * Giunti che il solutore può muovere (nomi o gruppi di `JOINT_GROUPS`). Default: tutti i giunti
-   * attuati sulle catene cinematiche dei nodi richiesti, escluso il bacino vincolato (`root_z`).
+   * attuati sulle catene cinematiche dei nodi richiesti, escluso il root assistito del bacino (`bacino`).
    * Gli altri giunti restano al valore misurato e non ricevono comandi.
    */
   joints?: readonly string[];

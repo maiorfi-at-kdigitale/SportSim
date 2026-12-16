@@ -1,9 +1,10 @@
 import { releaseSpeed, type SimulationConfig } from '../model/config';
 import type { JugglePhase } from '../machine/simMachine';
 import type { ActuationCommand, ContactObservation, Vec3 } from '../physics/engine';
-import { gaitAt } from './gait';
+import { bodyPointToWorld, type PlanarPose, type PlanarVector } from '../locomotion/planarMotion';
+import { gaitAt, type GaitMotion } from './gait';
 import { armIKSwivel, clamp, feasibleSwivel, HAND_PALM, HAND_PALM_INWARD, toBodyFrame, wristForVerticalHand } from './kinematics';
-import { TargetSampler } from './targets';
+import { DriftSampler, TargetSampler } from './targets';
 
 export type { JugglePhase };
 
@@ -21,6 +22,8 @@ const mapPose = (f: (k: (typeof ARM_KEYS)[number]) => number): ArmPose =>
   Object.fromEntries(ARM_KEYS.map((k) => [k, f(k)])) as unknown as ArmPose;
 
 const IDENTITY = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+/** Costante di tempo della transizione della velocità orizzontale del riferimento in presa [s]. */
+const HORIZONTAL_BLEND = 0.03;
 
 const smoothstep = (x: number) => {
   const u = Math.min(1, Math.max(0, x));
@@ -55,6 +58,13 @@ export interface ControllerInput {
   /** Angoli/velocità misurati di spalla e gomito (per tenere la mano verticale). */
   armLeft: ArmMeasure;
   armRight: ArmMeasure;
+  /**
+   * Posa misurata del corpo nel piano (bacino: posizione e yaw). Il punto ideale di ricezione e
+   * l'orientamento delle mani derivano da qui: nessuna assunzione su posizione o yaw iniziali.
+   */
+  bodyPose?: PlanarPose;
+  /** Moto del bacino nel suo riferimento, per il posizionamento dei piedi (default: fermo). */
+  gaitMotion?: GaitMotion;
 }
 
 export interface ArmMeasure {
@@ -101,6 +111,8 @@ export interface ArmIntentSolver {
     palms: [Vec3, Vec3],
     palmVz: number,
     palmAz: number,
+    /** Velocità orizzontale dei palmi nel mondo [m/s] (feedforward; default ferma). */
+    palmVxy?: PlanarVector,
   ): [ArmReference, ArmReference];
 }
 
@@ -140,13 +152,23 @@ export interface ContactPlan {
   aBrake: number;
   aPush: number;
   /**
-   * Riferimento orizzontale: si muove a velocità costante (vxr, vyr) scelta perché il pallone,
-   * dopo un volo completo, ricada sull'asse della testa.
+   * Riferimento orizzontale: si muove a velocità costante (vxr, vyr) = ricentraggio verso il punto
+   * ideale di ricezione corrente (dopo un volo completo) + deriva casuale del rilancio.
    */
   xr: number;
   yr: number;
   vxr: number;
   vyr: number;
+  /**
+   * Velocità orizzontale corrente del riferimento [m/s]: parte dalla velocità del pallone in arrivo e
+   * converge su (vxr, vyr) con costante HORIZONTAL_BLEND, così le mani non invertono di colpo il moto.
+   */
+  vxc: number;
+  vyc: number;
+  /** Deriva orizzontale estratta per questo rilancio [m/s] (inclusa in vxr, vyr). */
+  drift: PlanarVector;
+  /** Deriva imposta dallo scenario «palla irraggiungibile». */
+  forced: boolean;
 }
 
 /** Accelerazione costante di frenata: da v0<0 a v=0 sulla corsa `depth`. */
@@ -185,8 +207,21 @@ export class JuggleController {
   zTarget: number;
   readonly nominalTarget: number;
   readonly sampler: TargetSampler;
-  /** Asse di palleggio: verticale davanti alla fronte (fissa nel mondo). */
+  /**
+   * Asse di palleggio: verticale del punto ideale di ricezione (davanti alla fronte), nel mondo.
+   * Ricalcolato a ogni tick dalla posa corrente del corpo e dall'offset ideale nel suo riferimento.
+   */
   readonly axis: { x: number; y: number };
+  /** Asse laterale del corpo (sinistra) nel mondo: le mani si dispongono lungo questo asse. */
+  private lateral: PlanarVector = { x: 0, y: 1 };
+  /** Velocità orizzontale dei palmi richiesta al tick precedente (prima dell'urto) [m/s]. */
+  private palmVxy: PlanarVector = { x: 0, y: 0 };
+  /** `palmVxy` all'inizio del tick corrente (il calcolo preliminare del tick lo sovrascrive). */
+  private palmVxyPrev: PlanarVector = { x: 0, y: 0 };
+  /** Generatore della deriva orizzontale per rilancio (seme riproducibile). */
+  readonly drift: DriftSampler;
+  /** Rilanci ancora da eseguire con deriva imposta (scenario «palla irraggiungibile»). */
+  private forcedDrifts = 0;
   private prevPhase: JugglePhase | null = null;
   private lastPose: [ArmPose, ArmPose] | null = null;
   private fromPose: [ArmPose, ArmPose] | null = null;
@@ -201,6 +236,8 @@ export class JuggleController {
     private readonly cfg: SimulationConfig,
     private readonly ff: FeedforwardRatios,
     headReference: Vec3,
+    /** Offset ideale di ricezione nel riferimento del corpo (bacino → verticale del pallone) [m]. */
+    readonly idealOffset: PlanarVector,
     /** Se presente sostituisce l'IK analitica del braccio (`kinematics.ts`). */
     private readonly arms?: ArmIntentSolver,
     /** Se presente, in ricezione e rilancio lo sguardo segue il pallone (altrimenti estensione fissa). */
@@ -210,7 +247,41 @@ export class JuggleController {
     this.nominalTarget = headReference.z + j.targetHeadMultiple * cfg.athlete.nominalHeight;
     this.sampler = new TargetSampler(this.nominalTarget, j.targetSigma, j.targetMaxDeviation, j.targetSeed);
     this.zTarget = this.nominalTarget;
-    this.axis = { x: headReference.x + j.contactForward, y: headReference.y };
+    this.drift = new DriftSampler(j.drift.sigma, j.drift.max, j.drift.seed);
+    this.axis = { ...idealOffset };
+  }
+
+  /** Aggiorna punto ideale e asse laterale dalla posa del corpo. */
+  private updateBodyFrame(pose: PlanarPose | undefined): void {
+    if (!pose || ![pose.x, pose.y, pose.yaw].every(Number.isFinite)) return;
+    const a = bodyPointToWorld(pose, this.idealOffset);
+    this.axis.x = a.x;
+    this.axis.y = a.y;
+    this.lateral = { x: -Math.sin(pose.yaw), y: Math.cos(pose.yaw) };
+  }
+
+  /** I prossimi `n` rilanci avranno una deriva orizzontale imposta che rende la palla irraggiungibile. */
+  forceUnreachable(n = 1): void {
+    this.forcedDrifts += n;
+  }
+
+  get pendingForcedThrows(): number {
+    return this.forcedDrifts;
+  }
+
+  /**
+   * Palla persa: abbandona piano di presa, sincronizzazione e riferimenti del ciclo in corso.
+   * Non tocca il generatore dei target né quello della deriva (lo storico prosegue).
+   */
+  abandonBall(): void {
+    this.plan = null;
+    this.releasePalmZ = null;
+    this.antZ = null;
+    this.antV = 0;
+    this.syncStarted = false;
+    this.prevVz = 0;
+    this.prevTick = -1;
+    this.lastAcc = 0;
   }
 
   reset(): void {
@@ -225,6 +296,8 @@ export class JuggleController {
     this.antZ = null;
     this.antV = 0;
     this.syncStarted = false;
+    this.palmVxy = { x: 0, y: 0 };
+    this.palmVxyPrev = { x: 0, y: 0 };
     this.prevPhase = null;
     this.lastPose = null;
     this.fromPose = null;
@@ -233,14 +306,19 @@ export class JuggleController {
     this.lastLean = 0;
     this.gazeFeasible = null;
     this.sampler.reset();
+    this.drift.reset();
+    this.forcedDrifts = 0;
     this.zTarget = this.nominalTarget;
+    this.axis.x = this.idealOffset.x;
+    this.axis.y = this.idealOffset.y;
+    this.lateral = { x: 0, y: 1 };
   }
 
   get currentPlan(): ContactPlan | null {
     return this.plan;
   }
 
-  private makePlan(z0: number, v0: number, x0: number, y0: number, axisX: number, axisY: number): ContactPlan {
+  private makePlan(z0: number, v0: number, x0: number, y0: number, axisX: number, axisY: number, vIn: PlanarVector): ContactPlan {
     const j = this.cfg.juggle;
     const g = this.cfg.gravity;
     // Nuovo ciclo: quota target del prossimo rilancio estratta dalla gaussiana troncata.
@@ -254,6 +332,17 @@ export class JuggleController {
     const tUp = releaseSpeed(g, this.zTarget, zRel) / g;
     const tDown = Math.sqrt((2 * Math.max(this.zTarget - j.catchHeight, 0.1)) / g);
     const tNext = tUp + tDown;
+    // Deriva del rilancio: estratta una volta per ciclo; nello scenario forzato è diretta verso
+    // l'origine del mondo (o +X vicino all'origine) con modulo tale da non poter essere raggiunta.
+    let drift = this.drift.next();
+    const forced = this.forcedDrifts > 0;
+    if (forced) {
+      this.forcedDrifts--;
+      const d = Math.hypot(axisX, axisY);
+      const ux = d > 0.5 ? -axisX / d : 1;
+      const uy = d > 0.5 ? -axisY / d : 0;
+      drift = { x: j.drift.forcedSpeed * ux, y: j.drift.forcedSpeed * uy };
+    }
     return {
       zLow,
       zRel,
@@ -266,8 +355,12 @@ export class JuggleController {
       aPush: 0,
       xr: x0,
       yr: y0,
-      vxr: (axisX - x0) / tNext,
-      vyr: (axisY - y0) / tNext,
+      vxr: (axisX - x0) / tNext + drift.x,
+      vyr: (axisY - y0) / tNext + drift.y,
+      vxc: Number.isFinite(vIn.x) ? vIn.x : 0,
+      vyc: Number.isFinite(vIn.y) ? vIn.y : 0,
+      drift,
+      forced,
     };
   }
 
@@ -299,11 +392,13 @@ export class JuggleController {
     inp: ControllerInput,
     sv: [Vec3, Vec3],
     R: ArrayLike<number>,
+    palmVxy: PlanarVector = { x: 0, y: 0 },
   ): [ArmReference, ArmReference] {
-    if (this.arms) return this.arms.solve(tick, [palmL, palmR], palmVz, palmAz);
+    if (this.arms) return this.arms.solve(tick, [palmL, palmR], palmVz, palmAz, palmVxy);
+    const pv = { x: palmVxy.x, y: palmVxy.y, z: palmVz };
     return [
-      this.armTowards(1, palmL, palmVz, inp.shoulderLeft, sv[0], inp.armLeft, R),
-      this.armTowards(-1, palmR, palmVz, inp.shoulderRight, sv[1], inp.armRight, R),
+      this.armTowards(1, palmL, pv, inp.shoulderLeft, sv[0], inp.armLeft, R),
+      this.armTowards(-1, palmR, pv, inp.shoulderRight, sv[1], inp.armRight, R),
     ];
   }
 
@@ -311,24 +406,32 @@ export class JuggleController {
   private armTowards(
     sgn: 1 | -1,
     palm: Vec3,
-    palmVz: number,
+    /** Velocità del palmo nel mondo [m/s] (feedforward). */
+    palmV: Vec3,
     shoulder: Vec3,
     sv: Vec3,
     arm: ArmMeasure,
     R: ArrayLike<number>,
   ): { q: ArmPose; qd: ArmPose } {
     // Polso desiderato rispetto alla spalla: il palmo sta sopra il polso (verticale nel mondo) e verso
-    // la linea mediana. Vettori portati nel riferimento del tronco (inclinazione solo attorno a Y,
-    // flessione laterale nulla: lo stesso riferimento vale per entrambe le braccia speculari).
-    const w = toBodyFrame(R, [palm.x - shoulder.x, palm.y + sgn * HAND_PALM_INWARD - shoulder.y, palm.z - HAND_PALM - shoulder.z]);
-    const wv = toBodyFrame(R, [-sv.x, -sv.y, palmVz - sv.z]);
+    // la linea mediana (asse laterale del corpo, che segue lo yaw). Vettori portati nel riferimento del
+    // tronco (yaw e inclinazione attorno a Y, flessione laterale nulla: lo stesso riferimento vale per
+    // entrambe le braccia speculari).
+    const lat = this.lateral;
+    const inward = sgn * HAND_PALM_INWARD;
+    const w = toBodyFrame(R, [
+      palm.x + inward * lat.x - shoulder.x,
+      palm.y + inward * lat.y - shoulder.y,
+      palm.z - HAND_PALM - shoulder.z,
+    ]);
+    const wv = toBodyFrame(R, [palmV.x - sv.x, palmV.y - sv.y, palmV.z - sv.z]);
     const hh = 0.005;
     // Gomiti aperti verso l'esterno (swivel attorno alla retta spalla-polso); il polso resta sul bersaglio.
     const sw = feasibleSwivel(w[0], w[1], w[2], sgn, this.cfg.athlete.elbowSwivel);
     const a0 = armIKSwivel(w[0], w[1], w[2], sgn, sw);
     const a1 = armIKSwivel(w[0] + wv[0] * hh, w[1] + wv[1] * hh, w[2] + wv[2] * hh, sgn, sw);
     // Mano verticale (nel mondo) rispetto alla posa MISURATA del braccio (compensa il ritardo di spalla e gomito).
-    const want = toBodyFrame(R, [0, -HAND_PALM_INWARD, HAND_PALM]);
+    const want = toBodyFrame(R, [-HAND_PALM_INWARD * lat.x, -HAND_PALM_INWARD * lat.y, HAND_PALM]);
     const w0 = wristForVerticalHand(arm, want);
     const w1 = wristForVerticalHand(
       {
@@ -361,16 +464,21 @@ export class JuggleController {
     const targets: Record<string, number> = {};
     const phase = inp.phase;
     const R = inp.torsoRotation ?? IDENTITY;
+    this.updateBodyFrame(inp.bodyPose);
+    const lat = this.lateral;
+    if (!recompute) this.palmVxyPrev = this.palmVxy;
+    // Palla persa: le braccia scendono a riposo come dopo un rilascio (stesso profilo continuo).
+    const lowering = phase === 'lowering' || phase === 'recover';
 
     // Ingresso in una fase di transizione delle braccia: la posa di partenza è l'ultimo riferimento.
     const phaseChanged = phase !== this.prevPhase;
-    if (phaseChanged && (phase === 'lowering' || phase === 'raising')) {
+    if (phaseChanged && (lowering || phase === 'raising')) {
       const measured = (m: ArmMeasure): ArmPose => ({ ...m, wristFlex: 0, wristDev: 0 });
       this.fromPose = this.lastPose
         ? [{ ...this.lastPose[0] }, { ...this.lastPose[1] }]
         : [measured(inp.armLeft), measured(inp.armRight)];
       this.fromLean = this.lastLean;
-      if (phase === 'lowering') {
+      if (lowering) {
         // Ritrazione subito dopo il rilascio: le mani scendono sotto la quota di presa (come un
         // bersaglio filtrato a 50 ms) per separarsi dal pallone, poi proseguono verso il riposo.
         const zero = { x: 0, y: 0, z: 0 };
@@ -378,8 +486,8 @@ export class JuggleController {
         const sp = cfg.juggle.palmHalfSpacing;
         const [l, r] = this.armsTowards(
           inp.tick,
-          { x: this.axis.x, y: this.axis.y + sp, z },
-          { x: this.axis.x, y: this.axis.y - sp, z },
+          { x: this.axis.x + sp * lat.x, y: this.axis.y + sp * lat.y, z },
+          { x: this.axis.x - sp * lat.x, y: this.axis.y - sp * lat.y, z },
           0,
           0,
           inp,
@@ -391,14 +499,14 @@ export class JuggleController {
     }
     this.prevPhase = phase;
     const elapsed = Math.max(0, inp.time - inp.armPhaseStart);
-    const dur = phase === 'lowering' ? j.lowerDuration : j.raiseDuration;
+    const dur = lowering ? j.lowerDuration : j.raiseDuration;
     const sArm = smoothstep(elapsed / dur);
     const sArmRate = smoothstepRate(elapsed / dur) / dur;
 
     // --- Corsa sul posto (gambe + bacino) --------------------------------------------
     const h = 0.004;
-    const g0 = gaitAt(inp.time, ath);
-    const g1 = gaitAt(inp.time + h, ath);
+    const g0 = gaitAt(inp.time, ath, inp.gaitMotion);
+    const g1 = gaitAt(inp.time + h, ath, inp.gaitMotion);
     this.ref(targets, 'a_root_z', g0.rootZ, g0.rootZVel);
     for (const [side, l0, l1] of [
       ['sx', g0.left, g1.left],
@@ -407,15 +515,15 @@ export class JuggleController {
       this.ref(targets, `a_anca_flex_${side}`, l0.hip, (l1.hip - l0.hip) / h);
       this.ref(targets, `a_ginocchio_${side}`, l0.knee, (l1.knee - l0.knee) / h);
       this.ref(targets, `a_caviglia_flex_${side}`, l0.ankle, (l1.ankle - l0.ankle) / h);
-      targets[`a_anca_abd_${side}`] = 0;
-      targets[`a_anca_rot_${side}`] = 0;
-      targets[`a_caviglia_inv_${side}`] = 0;
+      this.ref(targets, `a_anca_abd_${side}`, l0.abd, (l1.abd - l0.abd) / h);
+      this.ref(targets, `a_anca_rot_${side}`, l0.rot, (l1.rot - l0.rot) / h);
+      this.ref(targets, `a_caviglia_inv_${side}`, l0.inv, (l1.inv - l0.inv) / h);
     }
     // --- Schiena e sguardo: inclinazione all'indietro in ricezione/rilancio -------------
     // Peso 0 con le braccia a riposo, 1 in ricezione; la transizione segue quella delle braccia.
     let lean: number;
     let leanRate = 0;
-    if (phase === 'lowering' || phase === 'raising') {
+    if (lowering || phase === 'raising') {
       const goal = phase === 'raising' ? 1 : 0;
       lean = this.fromLean + (goal - this.fromLean) * sArm;
       leanRate = (goal - this.fromLean) * sArmRate;
@@ -455,7 +563,9 @@ export class JuggleController {
       this.prevShoulder = [{ ...inp.shoulderLeft }, { ...inp.shoulderRight }];
     }
     const inContactPhase = phase === 'contact' || phase === 'push';
-    if (inContactPhase && this.plan === null) this.plan = this.makePlan(p.z, v.z, p.x, p.y, this.axis.x, this.axis.y);
+    // Il riferimento orizzontale parte dalla velocità dei palmi prima dell'urto (non da quella del pallone,
+    // già deviata dal primo impatto): le mani proseguono senza strappi verso la velocità del rilancio.
+    if (inContactPhase && this.plan === null) this.plan = this.makePlan(p.z, v.z, p.x, p.y, this.axis.x, this.axis.y, this.palmVxyPrev);
     if (!inContactPhase && phase !== 'release') this.plan = null;
     const requiredSpeed = releaseSpeed(cfg.gravity, this.zTarget, p.z);
     const pl = this.plan;
@@ -475,8 +585,11 @@ export class JuggleController {
         : Math.max(0, Math.min(pl.aPush, (pl.vRel - pl.vr) / j.pushTaper));
       pl.vr += pl.ar * dt;
       pl.zr += pl.vr * dt;
-      pl.xr += pl.vxr * dt;
-      pl.yr += pl.vyr * dt;
+      const k = Math.min(1, dt / HORIZONTAL_BLEND);
+      pl.vxc += (pl.vxr - pl.vxc) * k;
+      pl.vyc += (pl.vyr - pl.vyc) * k;
+      pl.xr += pl.vxc * dt;
+      pl.yr += pl.vyc * dt;
     }
     const planAcc = pl && inContactPhase ? pl.ar : 0;
 
@@ -487,8 +600,13 @@ export class JuggleController {
     let palmVz = 0;
     let cx = clamp(p.x, axis.x - 0.35, axis.x + 0.35);
     let cy = clamp(p.y, axis.y - 0.35, axis.y + 0.35);
+    // Le mani seguono la verticale del pallone: velocità orizzontale del pallone in feedforward
+    // (nulla dove il bersaglio è saturato), così all'impatto non c'è velocità relativa orizzontale.
+    let palmVx = cx === p.x ? v.x : 0;
+    let palmVy = cy === p.y ? v.y : 0;
     switch (phase) {
       case 'lowering':
+      case 'recover':
       case 'rest':
       case 'raising':
         // Posa di ricezione (davanti alla fronte), raggiunta alla fine della risalita.
@@ -526,6 +644,8 @@ export class JuggleController {
         palmVz = pl ? pl.vr : v.z;
         cx = pl ? pl.xr : axis.x;
         cy = pl ? pl.yr : axis.y;
+        palmVx = pl ? pl.vxc : 0;
+        palmVy = pl ? pl.vyc : 0;
         break;
       }
       case 'release':
@@ -534,6 +654,8 @@ export class JuggleController {
         palmZ = this.releasePalmZ;
         cx = axis.x;
         cy = axis.y;
+        palmVx = 0;
+        palmVy = 0;
         break;
     }
     if (phase !== 'release') this.releasePalmZ = null;
@@ -542,15 +664,20 @@ export class JuggleController {
       this.antV = 0;
       this.syncStarted = false;
     }
+    // Palmi ai lati del pallone lungo l'asse laterale del corpo (segue lo yaw).
     const spacing = j.palmHalfSpacing;
-    this.palmL = { x: cx, y: cy + spacing, z: palmZ };
-    this.palmR = { x: cx, y: cy - spacing, z: palmZ };
+    this.palmL = { x: cx + spacing * lat.x, y: cy + spacing * lat.y, z: palmZ };
+    this.palmR = { x: cx - spacing * lat.x, y: cy - spacing * lat.y, z: palmZ };
 
     const poses: ArmPose[] = [];
     const reach =
-      phase === 'rest' || phase === 'lowering'
+      phase === 'rest' || lowering
         ? null
-        : this.armsTowards(inp.tick, this.palmL, this.palmR, palmVz, inContactPhase ? planAcc : 0, inp, this.shoulderVel, R);
+        : this.armsTowards(inp.tick, this.palmL, this.palmR, palmVz, inContactPhase ? planAcc : 0, inp, this.shoulderVel, R, {
+            x: palmVx,
+            y: palmVy,
+          });
+    if (!recompute || inContactPhase) this.palmVxy = reach ? { x: palmVx, y: palmVy } : { x: 0, y: 0 };
     for (const [i, side, sgn] of [
       [0, 'sx', 1],
       [1, 'dx', -1],
@@ -560,7 +687,7 @@ export class JuggleController {
       let bias: ArmPose | undefined;
       if (reach) ({ q, qd, bias } = reach[i]);
       else ({ q, qd } = this.restPose(g0.stridePhase, sgn));
-      if (phase === 'lowering' && this.fromPose && this.retractPose) {
+      if (lowering && this.fromPose && this.retractPose) {
         // Dalla ritrazione al riposo (smoothstep); lo scarto iniziale dalla posa di rilascio decade
         // con costante di tempo 50 ms, senza feedforward (come il vecchio bersaglio filtrato).
         const from = this.fromPose[i];
@@ -602,8 +729,8 @@ export class JuggleController {
       // PD sul pallone verso il riferimento orizzontale (x è libera nella presa a due palmi), più la
       // compensazione della spinta orizzontale del vincolo di presa misurata al passo precedente.
       const d = inp.graspDisturbance ?? { x: 0, y: 0, z: 0 };
-      let fx = -j.assistKp * (p.x - pl.xr) - j.assistKd * (v.x - pl.vxr) - d.x;
-      let fy = -j.assistKp * (p.y - pl.yr) - j.assistKd * (v.y - pl.vyr) - d.y;
+      let fx = -j.assistKp * (p.x - pl.xr) - j.assistKd * (v.x - pl.vxc) - d.x;
+      let fy = -j.assistKp * (p.y - pl.yr) - j.assistKd * (v.y - pl.vyc) - d.y;
       const f = Math.hypot(fx, fy);
       if (f > j.assistMaxHorizontal) {
         fx *= j.assistMaxHorizontal / f;

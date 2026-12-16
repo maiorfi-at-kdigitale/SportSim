@@ -15,6 +15,13 @@ scritta per uno sviluppatore senior che legge e recensisce bene TypeScript ma no
 Per avvio, parametri e risultati misurati vedi [README.md](README.md) e
 [VALIDATION.md](VALIDATION.md). La specifica originale è in [SPEC.md](SPEC.md).
 
+> **Aggiornamento KDP-65 (locomozione e recupero).** Da questa versione l'atleta si sposta nel piano
+> e insegue il pallone, e un pallone perso viene recuperato. I capitoli 1–22 descrivono il nucleo
+> del palleggio, che resta valido, ma dove parlano di «bacino con il solo `root_z`», di «asse di
+> palleggio fisso» o di «anomalia» per pallone mancato o timeout vanno letti insieme al
+> [capitolo 23](#23-locomozione-inseguimento-e-recupero-kdp-65), che riassume cosa è cambiato file
+> per file. Dettagli e misure: [LOCOMOZIONE.md](LOCOMOZIONE.md).
+
 ## Indice
 
 1. [Cosa fa il prototipo, in una pagina](#1-cosa-fa-il-prototipo-in-una-pagina)
@@ -39,6 +46,7 @@ Per avvio, parametri e risultati misurati vedi [README.md](README.md) e
 20. [Test e validazione](#20-test-e-validazione)
 21. [Indicazioni per la review](#21-indicazioni-per-la-review)
 22. [Glossario](#22-glossario)
+23. [Locomozione, inseguimento e recupero (KDP-65)](#23-locomozione-inseguimento-e-recupero-kdp-65)
 
 ---
 
@@ -1792,5 +1800,90 @@ ripristino del contatto (5 mm / 10 tick) in controller e simulation; il margine 
 | **Guard** | Condizione booleana che abilita una transizione. |
 | **History profonda** | Pseudo-stato che ripristina l'ultima configurazione completa di foglie. |
 | **Presa temporanea** | Vincolo di lunghezza del tendine palmo-pallone-palmo, attivo solo nel contatto. |
-| **Asse di palleggio** | Verticale fissa davanti alla fronte su cui il pallone deve salire e scendere. |
+| **Asse di palleggio** | Verticale del punto ideale di ricezione, davanti alla fronte: dal KDP-65 segue posizione e yaw del corpo. |
+| **Punto ideale di ricezione** | Offset fisso nel riferimento del corpo (0,03 m avanti alla testa eretta) portato nel mondo con la posa corrente. |
+| **Yaw** | Rotazione del corpo attorno alla verticale Z [rad], da +X verso +Y. |
+| **Deriva** | Velocità orizzontale casuale aggiunta a ogni rilancio durante la presa. |
+| **Respawn** | Comparsa di una nuova palla dopo la perdita (stesso corpo fisico riciclato, generazione nuova). |
 | **Apice** | Quota massima raggiunta dal centro del pallone in un volo. |
+
+---
+
+## 23. Locomozione, inseguimento e recupero (KDP-65)
+
+Questo capitolo riassume, file per file, cosa cambia rispetto ai capitoli precedenti. API, parametri,
+ciclo di vita e misure sono in [LOCOMOZIONE.md](LOCOMOZIONE.md).
+
+### 23.1 Nuovi moduli
+
+- **`locomotion/planarMotion.ts`** (TypeScript puro, nessuna dipendenza): contratti `BodyId`,
+  `PlanarPose`, `PlanarTwist`, `PlanarAccel`, `MotionLimits`, `Heading`, `MotionIntent`,
+  `MotionPolicy`. `BodyMotionController` è lo stato e l'integratore di **un** corpo: `update(tick,
+  posaMisurata, intenzione, limiti, dt)` integra il riferimento una sola volta per tick (stesso
+  tick = risultato in cache), con velocità e accelerazioni limitate e rotazione lungo il percorso
+  breve. `BodyMotionSystem` raccoglie più corpi per identità (nessun singleton). `applyPolicy`
+  applica i permessi della postura (traslare, ruotare).
+- **`locomotion/mujocoRoot.ts`**: `MujocoPlanarRoot` legge la posa del root (`qpos` di
+  `root_x/y/yaw`) e scrive `a_root_x/y/yaw` con feedforward di velocità (kv/kp) e d'inerzia
+  (diagonale della matrice d'inerzia CSR `M` del solver diviso kp).
+- **`controller/intercept.ts`**: `descendingRootTime` (radice futura discendente della quota di
+  ricezione) e `planIntercept`, funzione pura che restituisce stato (`tracking`, `unreachable`,
+  `noPrediction`), punto previsto, bersaglio del bacino e intenzione `goTo`.
+
+### 23.2 Moduli modificati
+
+- **`athlete.xml`**: giunti `root_x`, `root_y` (slide ±5,5 m) e `root_yaw` (hinge illimitato) con i
+  rispettivi attuatori PD; finecorsa dell'adduzione di spalla rigido (`solreflimit 0,004`). 32
+  giunti, 37 DOF, 31 attuatori.
+- **`gait.ts`**: `gaitAt(t, cfg, motion?)` accetta il moto del bacino nel suo riferimento. I piedi
+  in appoggio arretrano alla velocità del corpo e ruotano con lo yaw (rotazione d'anca); le gambe
+  sono risolte da `legIK` (IK 3D: flessione, abduzione, ginocchio). Senza moto il passo è identico
+  a prima. `LegTargets` ha in più `abd`, `rot` e `inv`, che il controllore comanda con feedforward.
+- **`targets.ts`**: `DriftSampler`, deriva orizzontale per rilancio (gaussiana per asse, modulo
+  troncato, seme proprio).
+- **`controller.ts`**:
+  - l'asse (`axis`) è ricalcolato a ogni tick da `ControllerInput.bodyPose` e `idealOffset`;
+  - palmi, ritrazione e verticale della mano usano l'asse laterale del corpo (`lateral`);
+  - `makePlan` estrae la deriva (o quella forzata dallo scenario) e la somma al riferimento
+    orizzontale `vxr/vyr`, che parte dalla velocità dei palmi prima dell'urto (`vxc/vyc`,
+    costante 30 ms);
+  - le mani hanno il feedforward della velocità orizzontale (`palmVxy`);
+  - la nuova fase `recover` usa il profilo continuo di `lowering`;
+  - `abandonBall()` pulisce il piano e la sincronizzazione del ciclo perso.
+- **`simMachine.ts`**: regione `juggle.recovery` (`dropping` → `grounded` → `respawn`), evento
+  `BALL_RESPAWNED`, motivi di perdita `missed`/`floor`/`contactTimeout`, contatori `losses` e
+  `respawns`. `halted` resta solo per `targetUnreachable`; la divergenza porta sempre a `error`.
+- **`simulation.ts`**, ordine del tick:
+  1. osservazione, con la posa misurata del root;
+  2. calcolo preliminare del controllore, con il moto del tick precedente per il passo;
+  3. `TICK` alla macchina;
+  4. ciclo di vita: alla perdita `onBallLost`, al passaggio in `respawn` `respawnBall` e
+     `BALL_RESPAWNED`;
+  5. eventuale ricalcolo del controllore;
+  6. **locomozione**: postura → politica, intenzione (`planIntercept` in automatico, comando in
+     manuale), `motion.update` una volta per tick, comandi del root uniti all'attuazione;
+  7. presa, assistenza, passo del solver, metriche.
+
+  Nuove metriche di ciclo: `drift`, `effectiveDrift`, `releaseVelocityXY`, `bodyTravel`, `lost` e
+  `generation`; `horizontalError` è ora la distanza dal punto ideale al contatto. Nuovi campioni:
+  posa del corpo, postura, esito dell'inseguimento, generazione. Eventi `telemetry.ballEvents`.
+- **`physics/engine.ts`**: `respawnBall(p)`, l'unica scrittura diretta dello stato fuori dal reset,
+  documentata.
+- **`ik/bodyIK.ts`, `ik/bodyIntents.ts`**: il gruppo `bacino` comprende tutto il root (escluso dai
+  giunti liberi di default); gli assi «mano verticale» dell'IK generica ruotano con lo yaw.
+- **`view/sceneView.ts`**: guide sul nodo `guide_ricezione`, che segue il punto ideale; marcatori
+  del punto previsto e del bersaglio; freccia dell'orientamento; camera che segue l'atleta
+  (`setMotion`).
+- **`app/runtime.ts`, `ui/App.vue`, `i18n/it.ts`**: modalità automatica/manuale, intenzione
+  manuale, scenario «palla irraggiungibile», HUD di locomozione e ciclo di vita, testi italiani.
+
+### 23.3 Dove guardare in review
+
+- Separazione framework/caso di studio: `planarMotion.ts` non importa nulla del progetto;
+  `intercept.ts` usa solo i suoi contratti.
+- Un solo `motion.update` per tick: lo garantisce la cache su `tick` nel controllore del moto, ed è
+  verificato nei test.
+- Nessuna forza in volo né a palla persa: `flightAssistViolations` e `lostBallForceViolations`
+  sono verificati a ogni tick nella validazione.
+- Respawn: `Simulation.respawnBall` e `PhysicsEngine.respawnBall`, chiamati solo nello stato
+  `recovery.respawn`.

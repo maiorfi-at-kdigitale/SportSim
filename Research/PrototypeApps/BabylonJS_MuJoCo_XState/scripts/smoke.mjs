@@ -126,7 +126,9 @@ try {
       await page.evaluate(() => {
         const v = window.__runtime.view;
         v.userData = v.cameraView();
-        v.setCameraView({ x: 0.3, y: -3.0, z: 1.75 }, { x: 0.0, y: 0, z: 1.55 });
+        // Vista laterale relativa all'atleta (che si sposta per inseguire il pallone).
+        const b = window.__runtime.sim.root.measuredPose();
+        v.setCameraView({ x: b.x + 0.3, y: b.y - 3.0, z: 1.75 }, { x: b.x, y: b.y, z: 1.55 });
       });
       await sleep(600);
       await page.screenshot({ path: new URL('screenshot-contatto.png', OUT).pathname });
@@ -164,6 +166,84 @@ try {
   result.checks.transitionsLogged = result.stateTree.transitionsShown >= 5;
   // Target diversi tra i rilanci registrati.
   result.cycleTargets = await page.evaluate(() => window.__runtime.sim.telemetry.cycles.toArray().map((c) => +c.target.toFixed(3)));
+
+  // Locomozione automatica: l'atleta si è spostato per inseguire il pallone (HUD e solver concordi).
+  result.locomotion = await page.evaluate(() => {
+    const sim = window.__runtime.sim;
+    const c = sim.telemetry.cycles.toArray();
+    return {
+      hudPos: document.querySelector('[data-testid=hud-body-pos]').textContent.trim(),
+      hudMode: document.querySelector('[data-testid=hud-loco-mode]').textContent.trim(),
+      maxBodyTravel: Math.max(0, ...c.map((x) => x.bodyTravel)),
+      maxCatchOffset: Math.max(0, ...c.map((x) => x.horizontalError)),
+      losses: sim.status().losses,
+    };
+  });
+  result.checks.autoLocomotionMovesBody = result.locomotion.maxBodyTravel > 0.05 && /automatica/.test(result.locomotion.hudMode);
+
+  // Scenario verificabile dal pannello: palla resa irraggiungibile -> persa, a terra, nuova palla, ripresa.
+  {
+    const gen0 = await page.evaluate(() => window.__runtime.sim.ballGeneration);
+    await page.getByTestId('btn-force-unreachable').click();
+    await page.getByTestId('hud-ball-life').filter({ hasText: 'Persa' }).waitFor({ timeout: 90000 });
+    result.recoveryHudLost = await hud('hud-ball-life');
+    await page.screenshot({ path: new URL('screenshot-recupero.png', OUT).pathname });
+    await page.waitForFunction((g) => window.__runtime.sim.ballGeneration > g, gen0, { timeout: 60000 });
+    result.recoveryHudNewBall = await hud('hud-ball-life');
+    // La nuova palla viene ricevuta: un ciclo chiuso della nuova generazione.
+    await page.waitForFunction(
+      (g) => window.__runtime.sim.telemetry.cycles.toArray().some((c) => c.generation > g && !c.lost),
+      gen0,
+      { timeout: 90000 },
+    );
+    result.recoveryHudLosses = await hud('hud-losses');
+    result.recovery = await page.evaluate(() => {
+      const sim = window.__runtime.sim;
+      return { state: sim.state, events: sim.telemetry.ballEvents.toArray().map((b) => b.event), violations: sim.lostBallForceViolations };
+    });
+    result.checks.recoveryViaUi =
+      result.recovery.state === 'running' &&
+      result.recovery.violations === 0 &&
+      ['lost', 'grounded', 'respawned'].every((ev) => result.recovery.events.includes(ev));
+  }
+
+  // Modalità manuale dai controlli: direzione continua 37° nel mondo, velocità 1 m/s, yaw fisso 90°.
+  {
+    await page.getByTestId('loco-manual').check();
+    await page.getByTestId('loco-manual-controls').waitFor();
+    const p0 = await page.evaluate(() => window.__runtime.sim.root.measuredPose());
+    await page.getByTestId('loco-direction').fill('37');
+    await page.getByTestId('loco-frame-world').check();
+    await page.getByTestId('loco-heading-yaw').check();
+    await page.getByTestId('loco-yaw').fill('90');
+    await page.getByTestId('loco-speed').fill('1');
+    // Avanza di ~1,5 s simulati (indipendente dai fps del browser).
+    const tStart = await page.evaluate(() => window.__runtime.sim.engine.time);
+    await page.waitForFunction((t) => window.__runtime.sim.engine.time > t + 1.5, tStart, { timeout: 90000 });
+    result.manual = await page.evaluate((p) => {
+      const sim = window.__runtime.sim;
+      const q = sim.root.measuredPose();
+      return {
+        dx: q.x - p.x,
+        dy: q.y - p.y,
+        dirDeg: (Math.atan2(q.y - p.y, q.x - p.x) * 180) / Math.PI,
+        yawDeg: (q.yaw * 180) / Math.PI,
+        hudYaw: document.querySelector('[data-testid=hud-body-yaw]').textContent.trim(),
+        hudDirection: document.querySelector('[data-testid=loco-direction-value]').textContent.trim(),
+      };
+    }, p0);
+    await page.screenshot({ path: new URL('screenshot-manuale.png', OUT).pathname });
+    await page.getByTestId('loco-stop').click();
+    result.checks.manualDirectionAndYaw =
+      Math.hypot(result.manual.dx, result.manual.dy) > 0.3 &&
+      Math.abs(result.manual.dirDeg - 37) < 15 &&
+      Math.abs(result.manual.yawDeg - 90) < 10 &&
+      result.manual.hudDirection === '37°';
+    await page.getByTestId('loco-auto').check();
+    // L'HUD si aggiorna al frame successivo (pochi fps con SwiftShader): attesa esplicita.
+    await page.getByTestId('hud-loco-mode').filter({ hasText: 'automatica' }).waitFor({ timeout: 30000 });
+    result.checks.backToAuto = true;
+  }
 
   // Pausa/ripresa: il tempo simulato non avanza in pausa.
   await page.getByTestId('btn-run').click();

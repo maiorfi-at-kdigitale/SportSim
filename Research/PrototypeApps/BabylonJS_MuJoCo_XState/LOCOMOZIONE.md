@@ -1,0 +1,274 @@
+# Locomozione parametrica, inseguimento della palla e recupero
+
+Estensione del prototipo Babylon.js (task KDP-65, specifica in KDP-64). La variante Three.js non è
+stata modificata. L'atleta ora si sposta nel piano del suolo: insegue il punto in cui il pallone
+arriverà alla quota di ricezione, perché ogni rilancio riceve una piccola deriva orizzontale casuale.
+Se il pallone viene perso, cade fino al pavimento, ne compare uno nuovo dall'alto e il palleggio
+riprende, senza fermare la simulazione e senza azzerare atleta, tempo o storico.
+
+Il documento descrive i contratti riutilizzabili, i parametri con le unità, il ciclo di vita del
+pallone, la verifica eseguita e i limiti. Gli esiti completi sono in [`VALIDATION.md`](VALIDATION.md)
+(sezione «Locomozione e recupero») e nei file `validation/results.json`, `validation/locomotion.json`
+e `validation/smoke.json`.
+
+## 1. Strati e responsabilità
+
+| Strato | File | Dipende da | Responsabilità |
+| --- | --- | --- | --- |
+| Moto generico del corpo | `src/locomotion/planarMotion.ts` | niente (TypeScript puro) | contratti tipizzati, integratore del riferimento con limiti, politiche, conversioni di riferimento |
+| Adattatore MuJoCo | `src/locomotion/mujocoRoot.ts` | `physics/engine.ts` | posa misurata del root, comandi degli attuatori del root |
+| Passo con il corpo in moto | `src/controller/gait.ts` (`gaitAt(t, cfg, motion)`, `legIK`) | config | piedi in appoggio fermi nel mondo, rotazione d'anca con lo yaw |
+| Inseguimento (caso di studio) | `src/controller/intercept.ts` | modulo generico | previsione del punto di ricezione, bersaglio del bacino, intenzione `goTo` |
+| Deriva del rilancio | `src/controller/targets.ts` (`DriftSampler`), `controller.ts` (`makePlan`) | — | deriva orizzontale per rilancio, realizzata in presa |
+| Ciclo di vita del pallone | `src/machine/simMachine.ts` (`juggle.recovery`), `src/sim/simulation.ts`, `PhysicsEngine.respawnBall` | — | perdita, caduta, pavimento, nuova palla, ripresa |
+| Coordinamento | `src/sim/simulation.ts` | tutti | politica dalla postura, un aggiornamento del moto per tick, telemetria |
+| Interfaccia | `src/ui/App.vue`, `src/view/sceneView.ts`, `src/app/runtime.ts` | — | controlli manuali, scenario «palla irraggiungibile», HUD, marcatori |
+
+Il modulo generico non conosce Babylon, MuJoCo né il palleggio: si può usare per qualsiasi corpo
+(un altro atleta, un avversario, un arbitro) con un proprio adattatore.
+
+## 2. Convenzioni
+
+- Coordinate del solver: piano **XY**, verticale **Z**, unità SI.
+- **Yaw** [rad] attorno a +Z, da +X verso +Y. A yaw 0 il corpo guarda verso +X e la sua sinistra è +Y.
+  Lo yaw è continuo (non riportato in (−π, π]): il giunto `root_yaw` è illimitato.
+- **Direzione di traslazione**: angolo continuo [rad] in un riferimento esplicito.
+  - `world`: assi del mondo.
+  - `local`: assi del corpo (0 = avanti, π/2 = sinistra, π = indietro, −π/2 = destra). La direzione
+    segue lo yaw del corpo istante per istante.
+- **Traslazione e orientamento sono separati**: l'intenzione chiede una velocità di traslazione e,
+  a parte, una politica d'orientamento (`Heading`). Avanti, indietro e passi laterali non obbligano
+  a voltarsi. Le rotazioni seguono sempre il percorso angolare breve.
+
+## 3. API del modulo generico (`src/locomotion/planarMotion.ts`)
+
+### 3.1 Contratti
+
+```ts
+type BodyId = string & { readonly __brand: 'BodyId' };   // bodyId('atleta')
+interface PlanarPose  { x: number; y: number; yaw: number }   // m, m, rad
+interface PlanarTwist { vx: number; vy: number; wz: number }  // m/s, m/s, rad/s (mondo)
+interface PlanarAccel { ax: number; ay: number; alpha: number } // m/s², m/s², rad/s²
+interface MotionLimits {
+  maxSpeed: number;            // m/s
+  maxAcceleration: number;     // m/s², quando la velocità cresce o cambia direzione
+  maxDeceleration: number;     // m/s², quando la velocità diminuisce (frenata)
+  maxYawRate: number;          // rad/s
+  maxYawAcceleration: number;  // rad/s²
+}
+type Heading =
+  | { mode: 'hold' }                          // mantieni lo yaw (frena la rotazione)
+  | { mode: 'yaw'; yaw: number }              // yaw assoluto nel mondo, percorso breve
+  | { mode: 'travel' }                        // guarda nella direzione di marcia
+  | { mode: 'point'; point: PlanarVector }    // guarda verso un punto
+  | { mode: 'rate'; rate: number };           // ruota a velocità costante
+type MotionIntent =
+  | { kind: 'stop'; heading?: Heading }
+  | { kind: 'move'; direction: number; frame: 'local' | 'world'; speed: number; heading?: Heading }
+  | { kind: 'goTo'; target: PlanarVector; arriveRadius?: number; heading?: Heading };
+interface MotionPolicy { limits: MotionLimits; translate: boolean; rotate: boolean }
+```
+
+### 3.2 Uso
+
+```ts
+import { BodyMotionSystem, bodyId, applyPolicy } from './locomotion/planarMotion';
+
+const bodies = new BodyMotionSystem();                       // nessun singleton
+const atleta = bodies.add(bodyId('atleta'), { x: 0, y: 0, yaw: 0 }, { positionLeash: 0.25 });
+
+// a ogni tick fisso (una sola volta: chiamate ripetute con lo stesso tick restituiscono il risultato già calcolato)
+const out = atleta.update(tick, posaMisurata, applyPolicy(intent, politica), politica.limits, dt);
+// out.pose / out.twist / out.accel: riferimento da far inseguire agli attuatori
+```
+
+- `update` integra il riferimento a passo fisso: velocità desiderata (limitata a `maxSpeed`),
+  variazione di velocità limitata da `maxAcceleration` o `maxDeceleration`, poi posizione
+  (integrazione semi-implicita). Arresti e cambi di direzione sono quindi continui in velocità.
+- `goTo` chiede la velocità `min(maxSpeed, √(2·maxDeceleration·(d − r)))` verso il punto: rallenta
+  avvicinandosi e si ferma senza sorpasso (verificato nei test).
+- Orientamento: velocità angolare desiderata `sign(e)·min(maxYawRate, √(2·maxYawAcceleration·|e|), |e|/dt)`
+  con `e = wrap(yaw* − yaw)`, poi variazione limitata da `maxYawAcceleration`.
+- **Pausa**: se `update` non viene chiamato lo stato non cambia. **Reset**: `reset(pose)` riporta il
+  corpo fermo nella posa data.
+- **Posa misurata e contenimento**: il riferimento è indipendente dalla misura, salvo quando se ne
+  allontana oltre `positionLeash` (m) o `yawLeash` (rad), ad esempio se il corpo reale è bloccato:
+  allora viene riavvicinato e `out.leashed` lo segnala.
+- **Ingressi non validi** (NaN, infiniti): nessuna propagazione. Il corpo resta fermo nella posa
+  corrente.
+- Funzioni di supporto: `wrapAngle`, `worldToLocal`, `localToWorld`, `bodyPointToWorld`,
+  `minTravelTime(distanza, limiti)` (tempo minimo da fermo a fermo, profilo trapezoidale).
+
+### 3.3 Politica dalla postura
+
+La politica attiva dipende dallo stato della simulazione (`postureFor` in `simulation.ts`):
+
+| Fase delle braccia/mani | Postura | `translate` / `rotate` | Limiti predefiniti (v, a, dec, ω, α) |
+| --- | --- | --- | --- |
+| `lowering`, `rest`, `recover` | `run` | sì / sì | 2,5 m/s · 4 · 5 m/s² · 2,5 rad/s · 10 rad/s² |
+| `raising`, `anticipate` | `receive` | sì / sì | 1,2 m/s · 3 · 5 m/s² · 1,5 rad/s · 8 rad/s² |
+| `contact`, `push`, `release` | `hold` | no / no | arresto con decelerazione ≤ 6 m/s² |
+
+In modalità manuale valgono gli stessi permessi (`translate`/`rotate`), con i limiti
+`locomotion.manual` (2 m/s · 3 · 4 m/s² · 2 rad/s · 8 rad/s²). Nessun offset solo grafico: il moto è
+quello del corpo nel solver.
+
+## 4. Adattatore MuJoCo (`src/locomotion/mujocoRoot.ts`)
+
+Il bacino ha ora quattro gradi di libertà rispetto al mondo, tutti attuati (stabilizzazione
+assistita dichiarata in `athlete.xml`):
+
+| Giunto | Tipo | Intervallo | Attuatore PD | Forza massima |
+| --- | --- | --- | --- | --- |
+| `root_x`, `root_y` | slide | ±5,5 m | kp 30 000 N/m, kv 3 000 N·s/m | ±2 500 N |
+| `root_z` | slide | −0,25…0,10 m | kp 30 000, kv 1 500 (invariato) | ±4 000 N |
+| `root_yaw` | hinge | illimitato | kp 3 000 N·m/rad, kv 200 N·m·s/rad | ±600 N·m |
+
+Beccheggio e rollio del bacino restano vincolati. `MujocoPlanarRoot`:
+
+- `measuredPose()`: posizione del bacino (`qpos` di `root_x/y` più l'offset del corpo) e yaw
+  continuo (`qpos` di `root_yaw`);
+- `measuredTwist()`: velocità del root dal solver;
+- `commands(out)`: `ctrl = q* + (kv/kp)·q̇* + (M_ii/kp)·q̈*`, dove `M_ii` è il termine diagonale
+  della matrice d'inerzia del solver (CSR `M`): ≈ 75,4 kg per le traslazioni, 0,9–4 kg·m² per lo
+  yaw a seconda della postura delle braccia.
+
+Il moto è dinamico: MuJoCo integra forze, contatti dei piedi e limiti degli attuatori. L'atleta non
+viene mai riposizionato direttamente (nessun teletrasporto). Nelle prove il bacino ha seguito il
+riferimento entro 1,1 cm in automatico (60 s) e 1,7 cm in manuale a 1 m/s.
+
+**Passo coerente con il moto** (`gaitAt(t, cfg, motion)`). In appoggio il piede deve restare fermo
+nel mondo: nel riferimento del bacino arretra quindi alla velocità del corpo, da `+v·tS/2` a
+`−v·tS/2`, e ruota in senso opposto allo yaw tramite la rotazione d'anca. In oscillazione torna
+avanti per l'appoggio successivo. La gamba è risolta con un'IK 3D (flessione, abduzione, ginocchio,
+con la rotazione d'anca data), verificata con la cinematica diretta. Escursioni limitate:
+±0,30 m avanti/indietro, ±0,07 m di lato (i piedi non si incrociano), rotazione d'anca ±0,5 rad.
+Misurato in appoggio: velocità mediana del piede 0,06 m/s in automatico (60 s) e 0,20 m/s correndo
+a 1,5 m/s in manuale. Senza riposizionamento il piede striscerebbe alla velocità del corpo.
+
+## 5. Punto ideale di ricezione e inseguimento
+
+- **Offset ideale nel riferimento del corpo** (`Simulation.idealOffset`): verticale della testa in
+  posa eretta, rispetto al bacino, più `contactForward` (0,03 m) in avanti. Risulta (0,03; 0) m.
+- **Nel mondo** (`JuggleController.axis`): `bodyPointToWorld(posaMisurata, idealOffset)`, ricalcolato
+  a ogni tick. Da qui derivano asse di palleggio, bersagli dei palmi e guide della scena. I palmi si
+  dispongono lungo l'asse laterale del corpo `(−sin yaw, cos yaw)`, e gli assi «mano verticale verso
+  la linea mediana» dell'IK analitica e di quella generica ruotano con lo yaw. Non resta alcuna
+  assunzione su posizione o yaw iniziali. La postura relativa delle mani (davanti e sopra la
+  fronte) è invariata: all'impatto i palmi sono 0,22–0,26 m davanti e 0,22–0,30 m sopra la visiera.
+- **Previsione** (`planIntercept`): radice futura discendente `t*` della quota di ricezione
+  (2,08 m), punto `p + v_xy·t*`, bersaglio del bacino = punto meno l'offset ideale ruotato con lo yaw
+  del riferimento. Intenzione `goTo` con orientamento mantenuto.
+  - `tracking`: raggiungibile in tempo (`minTravelTime ≤ t*`);
+  - `unreachable`: non raggiungibile; l'atleta insegue comunque al meglio, senza prese a distanza
+    (la presa si attiva solo su contatto reale rilevato dal solver);
+  - `noPrediction`: nessuna radice valida o dati non finiti; l'atleta si ferma.
+- L'inseguimento è attivo solo con il pallone libero (`free`) e senza contatto; in presa vale la
+  politica `hold`.
+- **Feedforward orizzontale dei palmi**: le mani seguono la verticale del pallone anche in velocità
+  (prima solo in posizione), così all'impatto non c'è velocità relativa orizzontale. In presa il
+  riferimento orizzontale parte dalla velocità dei palmi prima dell'urto e converge su quella del
+  rilancio con costante 30 ms.
+
+## 6. Deriva orizzontale del rilancio
+
+- `juggle.drift`: componenti x/y gaussiane indipendenti con σ = 0,12 m/s, modulo troncato a
+  0,30 m/s, seme 20261216. Generatore separato da quello delle quote target: entrambi vengono
+  re-inizializzati al reset.
+- Campionata **una volta per rilancio** al primo contatto (`makePlan`) e sommata alla velocità
+  orizzontale del riferimento in presa: `v_xr = (punto ideale − x0)/t_volo + deriva`. L'assistenza
+  orizzontale già dichiarata (≤ 40 N, solo con presa attiva in `contact`/`push`) insegue questo
+  riferimento: non annulla più la deriva. In volo nessuna forza.
+- Registrata per ciclo: deriva estratta (`drift`), velocità orizzontale misurata al rilascio
+  (`releaseVelocityXY`) e perturbazione effettiva (`effectiveDrift` = rilascio − ricentraggio). Nei
+  60 s: estratta 0,04–0,27 m/s, effettiva 0,04–0,25 m/s, scarto massimo 0,034 m/s.
+- La variabilità verticale (quota target gaussiana) è invariata.
+
+## 7. Ciclo di vita del pallone
+
+```
+juggle
+├─ free ∥ (ball, arms)  ──(pallone sotto la quota minima senza mani)──▶ recovery.dropping
+│                       ──(contatto pallone-pavimento)─────────────────▶ recovery.grounded
+├─ handling             ──(contatto oltre il timeout: rilancio fallito)─▶ recovery.dropping
+│                       ──(contatto pallone-pavimento)─────────────────▶ recovery.grounded
+└─ recovery
+   ├─ dropping  ──(pavimento)──▶ grounded      ──(3 s senza pavimento)──▶ respawn
+   ├─ grounded  ──(attesa groundDwell = 0,3 s)──▶ respawn
+   └─ respawn   ──BALL_RESPAWNED──▶ free.ball.falling + free.arms.rest
+```
+
+- **Perdita** (`onBallLost`): presa disattivata, forza esterna nulla, piano di presa, timer e
+  sincronizzazione abbandonati; il ciclo in volo viene chiuso come `lost`. Motivo registrato:
+  `missed`, `floor` o `contactTimeout`. Il timeout del contatto non ferma più la simulazione: un
+  rilancio fallito è una palla persa (la presa si rilascia e il pallone cade). Restano arresti
+  espliciti solo il target irraggiungibile (configurazione, `halted`) e l'instabilità numerica
+  (`error`).
+- **Caduta fisica**: solo gravità e contatti (con corpo e pavimento). Nessuna presa né forza:
+  verificato a ogni tick (`lostBallForceViolations = 0`). Le braccia scendono a riposo con lo stesso
+  profilo continuo del dopo-rilascio (fase `recover`).
+- **Nuova palla** (`respawnBall`): **lo stesso corpo fisico viene riciclato** al confine di respawn
+  (unica scrittura diretta dello stato del solver fuori dal reset, documentata in
+  `PhysicsEngine.respawnBall`). Il pallone viene posto fermo sopra il punto ideale corrente, a quota
+  `catchHeight + g·t²/2` con `t = respawnFallTime = 0,85 s`, cioè 5,62 m: le braccia hanno il
+  tempo di salire in ricezione con il margine configurato. La generazione cresce (`ballGeneration`)
+  e c'è sempre un solo pallone attivo. Lo stato `respawn` è atomico: la macchina vi entra e il
+  simulatore pone la nuova palla nello stesso tick (`BALL_RESPAWNED`).
+- **Cosa non viene azzerato**: atleta (posa e moto), tempo globale, telemetria, cicli e registro
+  delle transizioni, generatori di target e deriva. Pausa e reset esplicito restano deterministici:
+  la history profonda conserva la fase del recupero e il reset riporta generazione 1 e conteggi a 0.
+- **Eventi** (`telemetry.ballEvents`, export JSON): `{tick, time, generation, event: 'lost' |
+  'grounded' | 'respawned', reason?, position}`.
+
+## 8. Interfaccia (italiano)
+
+- Pannello **Locomozione**: modalità *Automatica: insegue il pallone* (predefinita) o *Manuale*.
+  In manuale: direzione di traslazione 0–359° (continua), riferimento *Locale (corpo)* / *Mondo*,
+  velocità 0–2 m/s, orientamento *Mantieni* / *Verso la direzione di marcia* / *Yaw fisso nel
+  mondo* (−180…180°), pulsante *Ferma*. In manuale l'atleta non insegue il pallone: se si allontana,
+  la palla cade e ne compare una nuova.
+- Pulsante **Forza palla irraggiungibile**: il prossimo rilancio riceve una deriva di 2 m/s verso
+  l'origine del mondo (o verso +X vicino all'origine), così la palla resta sul pavimento visibile.
+- **La camera segue l'atleta** (attivabile): trasla il punto osservato, senza cambiare angoli e
+  distanza.
+- HUD **Locomozione e pallone**: modalità, posizione del bacino, yaw, velocità, politica di moto,
+  esito dell'inseguimento, punto previsto di ricezione, pallone attivo (generazione e stato), palle
+  perse / nuove palle, deriva dell'ultimo rilancio.
+- Scena: l'asse tratteggiato e gli anelli seguono il punto ideale. Anello a terra = punto previsto
+  di ricezione, croce = bersaglio del bacino (verde raggiungibile, arancio no), freccia =
+  orientamento del corpo. Anche la macchina a stati mostra la regione `recovery`.
+
+## 9. Verifica (riassunto, seme target 20261214, seme deriva 20261216)
+
+| Prova | Esito |
+| --- | --- |
+| Unità del modulo generico (`tests/planarMotion.test.ts`, 16 test) | avanti, indietro, laterali, diagonali, 37° e 253°; locale/mondo con yaw 1,1 rad; accelerazione, frenata, inversione continue; `goTo` senza sorpasso; rotazione breve tra 3,0 e −3,0 rad; `travel`, `point`, `rate`; due istanze indipendenti; un'integrazione per tick; pausa e reset deterministici; NaN e corpo bloccato |
+| Intercettazione, deriva, IK della gamba (`tests/intercept.test.ts`) | radice discendente; bersaglio ruotato con lo yaw; `unreachable` e `noPrediction` senza NaN; deriva riproducibile e troncata; FK della gamba = bersaglio; piede in appoggio che arretra a −1,2 m/s |
+| Solver reale (`tests/locomotion.test.ts`) | rotazione fisica a 0,8 rad (testa compresa), traslazione locale > 0,8 m nella direzione giusta con errore < 5 cm, entrambi i piedi a terra; punto ideale = posa ⊕ offset; 20 s di palleggio con deriva > 0,1 m/s, ricezione < 0,1 m dal punto ideale, presa solo dopo contatto, balistica entro 1e-6, nessuna assistenza in volo |
+| Recupero (`tests/recovery.test.ts`) | due perdite forzate consecutive: caduta fino a z < r + 2 cm, nuova palla sopra il punto ideale (z > 5 m), ripresa con rilancio riuscito; nessuna presa o forza a palla persa, tempo continuo, atleta non riportato all'origine; pausa in caduta, a terra e subito dopo la comparsa con traiettoria identica a quella senza pause |
+| Validazione 60 s (`npm run validate` → `results.json`) | 34 rilanci, 0 palle perse; ricezione 7–17 mm dal punto ideale; percorso del bacino 10,6 m, 0,06–0,45 m per volo; inseguimento del riferimento ≤ 1,1 cm; tutti i criteri superati (dettagli in VALIDATION) |
+| Locomozione e recupero (`npm run validate` → `locomotion.json`) | direzioni a regime entro 0,8° (yaw 0,6 rad); rotazione 0,60 → −2,60 rad lungo il percorso breve (+3,08 rad), errore finale 0,001 rad; palleggio automatico con yaw 2,0 e −2,8 rad: 23 rilanci ciascuno, 0 perdite, ricezione ≤ 17 mm; 4 rilanci irraggiungibili in 60 s → 4 cadute (0,16 s), 4 nuove palle dopo 0,3 s, primo contatto 0,86 s dopo la comparsa, stato sempre `running` |
+| Smoke in Chromium (`npm run smoke`) | modalità manuale dai controlli: direzione 37° nel mondo misurata a 37,3°, yaw 90,0°; scenario «palla irraggiungibile» dal pulsante: persa → nuova palla → ripresa; screenshot `screenshot-manuale.png`, `screenshot-recupero.png` |
+
+## 10. Limiti biomeccanici e di modello (dichiarati)
+
+- La traslazione e la rotazione del bacino sono prodotte da **attuatori assistiti sul root**, non
+  dalle reazioni del suolo: il corpo non si regge né si spinge da solo, e la locomozione non è
+  equilibrio libero. Il passo riposiziona i piedi in modo coerente (contatti reali, poco
+  strisciamento), ma le forze di propulsione non passano dai piedi.
+- Accelerazioni e velocità (fino a 2,5 m/s, 4–5 m/s²) sono limiti cinematici scelti, non capacità
+  misurate. Il passo resta la corsa saltellata sul posto a 2,7 passi/s, con i piedi spostati: non è
+  un'andatura di corsa vera (lunghezza e frequenza del passo non dipendono dalla velocità). Lo
+  spostamento laterale dei piedi è limitato a ±7 cm: a velocità laterali elevate i piedi strisciano.
+- Rotazioni del corpo oltre ±0,5 rad per appoggio superano l'escursione della rotazione d'anca:
+  il piede ruota sul suolo per attrito.
+- Inseguimento e deriva sono artifici di controllo dichiarati: il riferimento orizzontale in presa
+  viene inseguito dall'assistenza (≤ 40 N, solo con presa attiva), come prima del task.
+- Il respawn ricicla il corpo fisico del pallone: è una scrittura diretta dello stato, ammessa solo
+  quando la palla precedente è a terra (o ferma da 3 s senza toccare terra).
+- Il finecorsa dell'adduzione di spalla è ora rigido come quello dei polsi (`solreflimit 0,004 s`).
+  Nelle frenate più asimmetriche, che la deriva rende più frequenti, il vincolo di presa stringe i
+  palmi verso l'interno: con il valore predefinito (0,02 s) la spalla compenetrava il finecorsa fino
+  a ~0,09 rad, ora al massimo 0,014 rad. Il controllo `jointLimits < 0,05 rad` è invariato. In 60 s
+  la presa ha superato una volta il limite di forza (411 N contro 400 N): è stata rilasciata in
+  anticipo e il rilancio è comunque riuscito.

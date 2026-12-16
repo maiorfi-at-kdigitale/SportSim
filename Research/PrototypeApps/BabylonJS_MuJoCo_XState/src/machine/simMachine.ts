@@ -4,8 +4,13 @@ import { assign, setup, type AnyStateMachine } from 'xstate';
 export type ArmPhase = 'lowering' | 'rest' | 'raising' | 'anticipate';
 /** Fasi con il pallone nelle mani (sottomacchina `juggle.handling`). */
 export type HandlingPhase = 'contact' | 'push' | 'release';
-/** Fase che guida il controllore delle braccia. */
-export type JugglePhase = ArmPhase | HandlingPhase;
+/** Recupero della palla persa (sottomacchina `juggle.recovery`). */
+export type RecoveryPhase = 'dropping' | 'grounded' | 'respawn';
+/**
+ * Fase che guida il controllore delle braccia. `recover` = palla persa: braccia verso il riposo,
+ * nessuna presa e nessuna forza sul pallone, finché non compare una nuova palla.
+ */
+export type JugglePhase = ArmPhase | HandlingPhase | 'recover';
 /** Stato balistico del pallone libero (sottomacchina `juggle.free.ball`). */
 export type BallPhase = 'rising' | 'falling';
 /** Stato della corsa sul posto (sottomacchina `locomotion`): appoggio sx/dx con sottofasi, voli. */
@@ -43,7 +48,17 @@ export interface TickObservation {
   gait: GaitObservation;
 }
 
-export type FaultReason = 'ballOnGround' | 'ballMissed' | 'contactTimeout' | 'targetUnreachable';
+/**
+ * Anomalie che fermano la simulazione (configurazione non realizzabile). La perdita del pallone NON è
+ * un'anomalia: avvia il recupero. L'instabilità numerica porta allo stato `error`.
+ */
+export type FaultReason = 'targetUnreachable';
+/**
+ * Motivo della perdita del pallone: sceso sotto la quota minima senza mani (`missed`), a contatto col
+ * pavimento (`floor`), o rilancio fallito perché il contatto ha superato il timeout (`contactTimeout`:
+ * la presa viene rilasciata e il pallone cade).
+ */
+export type LossReason = 'missed' | 'floor' | 'contactTimeout';
 
 export interface SimContext {
   /** Parametri dei guard, espressi in tick, secondi e metri. */
@@ -53,6 +68,19 @@ export interface SimContext {
   raiseTicks: number;
   /** La risalita delle braccia parte quando l'impatto previsto è entro questo tempo [s]. */
   raiseLead: number;
+  /** Permanenza della palla persa sul pavimento prima della comparsa della nuova [tick]. */
+  groundTicks: number;
+  /** Caduta massima della palla persa senza toccare il pavimento (es. incastrata) prima del respawn [tick]. */
+  dropTimeoutTicks: number;
+  /** Tick della perdita del pallone (-1 se assente). */
+  lostTick: number;
+  /** Tick d'arrivo a terra della palla persa (-1 se assente). */
+  groundTick: number;
+  /** Motivo dell'ultima perdita del pallone (null se nessuna). */
+  lossReason: LossReason | null;
+  /** Palle perse e palle nuove comparse dall'ultimo reset. */
+  losses: number;
+  respawns: number;
   /** Tick del primo contatto del ciclo corrente (-1 se assente). */
   contactStartTick: number;
   /** Tick d'ingresso nella fase corrente delle braccia (discesa o risalita). */
@@ -70,7 +98,9 @@ export type SimEvent =
   | { type: 'RESET' }
   | { type: 'TICK'; obs: TickObservation }
   | { type: 'FAULT'; reason: FaultReason }
-  | { type: 'DIVERGED'; message: string };
+  | { type: 'DIVERGED'; message: string }
+  /** Il simulatore ha posto nel solver una nuova palla (identità/generazione nuova). */
+  | { type: 'BALL_RESPAWNED'; generation: number };
 
 export interface SimMachineInput {
   timeoutTicks: number;
@@ -78,6 +108,8 @@ export interface SimMachineInput {
   lowerTicks: number;
   raiseTicks: number;
   raiseLead: number;
+  groundTicks: number;
+  dropTimeoutTicks: number;
 }
 
 type Tick = Extract<SimEvent, { type: 'TICK' }>;
@@ -89,8 +121,28 @@ const calm = (ctx: SimContext, e: Tick) => !e.obs.handBall && !(e.obs.ballZ < ct
 const armElapsed = (ctx: SimContext, e: Tick) => e.obs.tick - ctx.armStartTick;
 
 const FREE = '#sim.running.juggle.free';
+const RECOVERY = '#sim.running.juggle.recovery';
 /** Rilascio o rimbalzo: il pallone sale e le braccia scendono a riposo. */
 const TO_FREE_AFTER_THROW = [`${FREE}.ball.rising`, `${FREE}.arms.lowering`];
+/** Nuova palla in caduta dall'alto: le braccia (a riposo) risalgono quando l'impatto è vicino. */
+const TO_FREE_AFTER_RESPAWN = [`${FREE}.ball.falling`, `${FREE}.arms.rest`];
+/** Perdita del pallone: a terra (contatto col pavimento) o mancato dalle mani (ancora in caduta). */
+const LOSE_ON_FLOOR = {
+  guard: 'ballOnGround',
+  target: `${RECOVERY}.grounded`,
+  actions: [{ type: 'markLost', params: { reason: 'floor' } }, 'markGrounded', 'clearContact', 'markArmStart'],
+} as const;
+const LOSE_MISSED = {
+  guard: 'missed',
+  target: `${RECOVERY}.dropping`,
+  actions: [{ type: 'markLost', params: { reason: 'missed' } }, 'clearContact', 'markArmStart'],
+} as const;
+/** Rilancio fallito: contatto oltre il timeout. La presa si rilascia e il pallone cade (recupero). */
+const LOSE_TIMEOUT = {
+  guard: 'contactTimedOut',
+  target: `${RECOVERY}.dropping`,
+  actions: [{ type: 'markLost', params: { reason: 'contactTimeout' } }, 'clearContact', 'markArmStart'],
+} as const;
 
 /**
  * Statechart dell'applicazione: loading/ready/running/paused/halted/error.
@@ -101,8 +153,13 @@ const TO_FREE_AFTER_THROW = [`${FREE}.ball.rising`, `${FREE}.arms.lowering`];
  *     - `free` (pallone libero, regioni parallele): `ball` rising→falling (balistica) e
  *       `arms` lowering → rest → raising → anticipate (braccia a riposo durante il volo e
  *       risalita anticipata in base al tempo d'impatto previsto, con margine);
- *     - `handling` (pallone nelle mani): contact (frenata) → push (spinta) → release.
+ *     - `handling` (pallone nelle mani): contact (frenata) → push (spinta) → release;
+ *     - `recovery` (pallone perso): dropping (caduta fisica) → grounded (sul pavimento, attesa
+ *       `groundTicks`) → respawn (il simulatore pone una nuova palla e invia BALL_RESPAWNED) → free.
+ *       La perdita del pallone non ferma la simulazione e non azzera atleta, tempo o storico.
  * `paused` torna a `running` tramite history profonda (ripristina entrambe le sottomacchine).
+ * Restano arresti espliciti: `halted` per target irraggiungibile (configurazione), `error` per divergenza
+ * numerica. Un contatto oltre il timeout è un rilancio fallito: la palla è persa e recuperata.
  */
 export const simMachine = setup({
   types: {
@@ -126,6 +183,11 @@ export const simMachine = setup({
     catchSoon: ({ context, event }) => isTick(event) && calm(context, event) && event.obs.timeToCatch <= context.raiseLead,
     loweringDone: ({ context, event }) => isTick(event) && calm(context, event) && armElapsed(context, event) >= context.lowerTicks,
     raisingDone: ({ context, event }) => isTick(event) && calm(context, event) && armElapsed(context, event) >= context.raiseTicks,
+    // Recupero del pallone perso.
+    groundDwellDone: ({ context, event }) =>
+      isTick(event) && context.groundTick >= 0 && event.obs.tick - context.groundTick >= context.groundTicks,
+    dropTimedOut: ({ context, event }) =>
+      isTick(event) && context.lostTick >= 0 && event.obs.tick - context.lostTick >= context.dropTimeoutTicks,
     // Sottomacchina della corsa (fase del passo di riferimento).
     gaitPushOff: ({ event }) =>
       isTick(event) && event.obs.gait.stanceProgress !== null && event.obs.gait.stanceProgress >= 0.5,
@@ -137,6 +199,14 @@ export const simMachine = setup({
     markContactStart: assign({ contactStartTick: ({ event }) => (isTick(event) ? event.obs.tick : -1) }),
     markArmStart: assign({ armStartTick: ({ event }) => (isTick(event) ? event.obs.tick : 0) }),
     clearContact: assign({ contactStartTick: -1 }),
+    markLost: assign({
+      lossReason: (_, params: { reason: LossReason }) => params.reason,
+      losses: ({ context }) => context.losses + 1,
+      groundTick: -1,
+      lostTick: ({ event }) => (isTick(event) ? event.obs.tick : -1),
+    }),
+    markGrounded: assign({ groundTick: ({ event }) => (isTick(event) ? event.obs.tick : -1) }),
+    markRespawned: assign({ respawns: ({ context }) => context.respawns + 1, groundTick: -1 }),
     setFault: assign({
       fault: ({ event }, params: { reason: FaultReason }) => (event.type === 'FAULT' ? event.reason : params.reason),
     }),
@@ -146,7 +216,17 @@ export const simMachine = setup({
       fatal: ({ event }) => event.type === 'LOAD_FAILED',
     }),
     // Dopo un reset il solver riparte dal tick 0: la prima risalita delle braccia parte da lì.
-    clearAll: assign({ fault: null, errorMessage: null, contactStartTick: -1, armStartTick: 0 }),
+    clearAll: assign({
+      fault: null,
+      errorMessage: null,
+      contactStartTick: -1,
+      armStartTick: 0,
+      groundTick: -1,
+      lostTick: -1,
+      lossReason: null,
+      losses: 0,
+      respawns: 0,
+    }),
   },
 }).createMachine({
   id: 'sim',
@@ -155,6 +235,11 @@ export const simMachine = setup({
     ...input,
     contactStartTick: -1,
     armStartTick: 0,
+    groundTick: -1,
+    lostTick: -1,
+    lossReason: null,
+    losses: 0,
+    respawns: 0,
     fault: null,
     errorMessage: null,
     fatal: false,
@@ -207,23 +292,11 @@ export const simMachine = setup({
         },
         juggle: {
           initial: 'free',
-          on: {
-            TICK: [
-              {
-                guard: 'ballOnGround',
-                target: '#sim.halted',
-                actions: { type: 'setFault', params: { reason: 'ballOnGround' } },
-              },
-            ],
-          },
           states: {
             free: {
               type: 'parallel',
               on: {
-                TICK: [
-                  { guard: 'handBall', target: 'handling', actions: 'markContactStart' },
-                  { guard: 'missed', target: '#sim.halted', actions: { type: 'setFault', params: { reason: 'ballMissed' } } },
-                ],
+                TICK: [LOSE_ON_FLOOR, { guard: 'handBall', target: 'handling', actions: 'markContactStart' }, LOSE_MISSED],
               },
               states: {
                 ball: {
@@ -256,16 +329,14 @@ export const simMachine = setup({
             },
             handling: {
               initial: 'contact',
+              // Pallone a terra durante la gestione (es. scivolato dalle mani): recupero.
+              on: { TICK: LOSE_ON_FLOOR },
               states: {
                 contact: {
                   on: {
                     TICK: [
-                      {
-                        guard: 'contactTimedOut',
-                        target: '#sim.halted',
-                        actions: { type: 'setFault', params: { reason: 'contactTimeout' } },
-                      },
-                      { guard: 'missed', target: '#sim.halted', actions: { type: 'setFault', params: { reason: 'ballMissed' } } },
+                      LOSE_TIMEOUT,
+                      LOSE_MISSED,
                       // Rimbalzo verso l'alto senza spinta: il ciclo prosegue come volo (apice registrato).
                       { guard: 'ballRisingNoContact', target: TO_FREE_AFTER_THROW, actions: ['clearContact', 'markArmStart'] },
                       { guard: 'ballRising', target: 'push' },
@@ -275,11 +346,7 @@ export const simMachine = setup({
                 push: {
                   on: {
                     TICK: [
-                      {
-                        guard: 'contactTimedOut',
-                        target: '#sim.halted',
-                        actions: { type: 'setFault', params: { reason: 'contactTimeout' } },
-                      },
+                      LOSE_TIMEOUT,
                       { guard: 'releaseReady', target: 'release' },
                       { guard: 'noHandBall', target: TO_FREE_AFTER_THROW, actions: ['clearContact', 'markArmStart'] },
                     ],
@@ -288,15 +355,29 @@ export const simMachine = setup({
                 release: {
                   on: {
                     TICK: [
-                      {
-                        guard: 'contactTimedOut',
-                        target: '#sim.halted',
-                        actions: { type: 'setFault', params: { reason: 'contactTimeout' } },
-                      },
+                      LOSE_TIMEOUT,
                       { guard: 'noHandBall', target: TO_FREE_AFTER_THROW, actions: ['clearContact', 'markArmStart'] },
                     ],
                   },
                 },
+              },
+            },
+            recovery: {
+              initial: 'dropping',
+              states: {
+                // Caduta fisica della palla persa (solo gravità e contatti: niente presa, niente forze).
+                dropping: {
+                  on: {
+                    TICK: [
+                      { guard: 'ballOnGround', target: 'grounded', actions: 'markGrounded' },
+                      // Palla persa che non arriva a terra (es. ferma sul corpo): nuova palla comunque.
+                      { guard: 'dropTimedOut', target: 'respawn' },
+                    ],
+                  },
+                },
+                grounded: { on: { TICK: { guard: 'groundDwellDone', target: 'respawn' } } },
+                // Il simulatore pone la nuova palla nel solver e lo conferma con BALL_RESPAWNED.
+                respawn: { on: { BALL_RESPAWNED: { target: TO_FREE_AFTER_RESPAWN, actions: ['markRespawned', 'markArmStart'] } } },
               },
             },
           },
@@ -344,10 +425,16 @@ const leafAfter = (paths: string[], prefix: string): string | null => {
   return p ? p.slice(prefix.length + 1) : null;
 };
 
-/** Fase che guida le braccia: fase di `arms` con pallone libero, oppure di `handling`. */
+/** Fase che guida le braccia: fase di `arms` con pallone libero, di `handling`, o `recover`. */
 export function jugglePhase(value: unknown): JugglePhase | null {
   const paths = activePaths(value);
+  if (leafAfter(paths, 'running.juggle.recovery')) return 'recover';
   return (leafAfter(paths, 'running.juggle.free.arms') ?? leafAfter(paths, 'running.juggle.handling')) as JugglePhase | null;
+}
+
+/** Fase del recupero della palla persa (null se il pallone è in gioco). */
+export function recoveryPhase(value: unknown): RecoveryPhase | null {
+  return leafAfter(activePaths(value), 'running.juggle.recovery') as RecoveryPhase | null;
 }
 
 export function ballPhase(value: unknown): BallPhase | null {
@@ -365,12 +452,16 @@ export type Region = 'app' | 'locomotion' | 'ball' | 'arms';
 export function regionStates(value: unknown): Record<Region, string | null> {
   const paths = activePaths(value);
   const handling = leafAfter(paths, 'running.juggle.handling');
+  const recovery = leafAfter(paths, 'running.juggle.recovery');
   return {
     app: topState(value),
     locomotion: leafAfter(paths, 'running.locomotion'),
-    // Con il pallone nelle mani la regione balistica non esiste: lo stato è «in mano».
-    ball: leafAfter(paths, 'running.juggle.free.ball') ?? (handling ? 'held' : null),
-    arms: leafAfter(paths, 'running.juggle.free.arms') ?? (handling ? `handling.${handling}` : null),
+    // Con il pallone nelle mani la regione balistica non esiste: lo stato è «in mano»;
+    // con il pallone perso è la fase del recupero (`lost.dropping`, `lost.grounded`, `lost.respawn`).
+    ball:
+      leafAfter(paths, 'running.juggle.free.ball') ??
+      (handling ? 'held' : recovery ? `lost.${recovery}` : null),
+    arms: leafAfter(paths, 'running.juggle.free.arms') ?? (handling ? `handling.${handling}` : recovery ? 'recover' : null),
   };
 }
 

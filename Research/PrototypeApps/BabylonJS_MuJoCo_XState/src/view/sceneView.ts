@@ -62,8 +62,21 @@ export interface SceneReferences {
   nominalTargetZ: number;
   targetMaxDeviation: number;
   headReferenceZ: number;
-  /** Asse di palleggio (verticale davanti alla fronte). */
+  /** Asse di palleggio iniziale (verticale del punto ideale di ricezione); poi segue il corpo. */
   axis: { x: number; y: number };
+}
+
+/** Stato del moto mostrato nella scena a ogni frame (coordinate MuJoCo). */
+export interface MotionOverlay {
+  /** Punto ideale di ricezione corrente: asse di palleggio, anelli di quota. */
+  idealPoint: { x: number; y: number };
+  /** Posa del bacino nel piano (freccia dell'orientamento). */
+  body: { x: number; y: number; yaw: number };
+  /** Punto previsto di arrivo del pallone alla quota di presa e bersaglio del bacino (null se assenti). */
+  catchPoint: { x: number; y: number } | null;
+  bodyTarget: { x: number; y: number } | null;
+  /** Inseguimento non realizzabile in tempo: marcatori in colore d'avviso. */
+  unreachable: boolean;
 }
 
 /** Punto in coordinate MuJoCo (Z-up). */
@@ -159,6 +172,16 @@ export class SceneView {
    * call): si spostano insieme a ogni rilancio.
    */
   private targetRings!: Mesh;
+  /** Guide che seguono il punto ideale di ricezione (asse tratteggiato e anelli fissi). */
+  private guides!: TransformNode;
+  /** Marcatori a terra: punto previsto di ricezione, bersaglio del bacino, orientamento del corpo. */
+  private catchMarker!: Mesh;
+  private targetMarker!: Mesh;
+  private headingArrow!: Mesh;
+  private markerMats!: { ok: StandardMaterial; warn: StandardMaterial };
+  /** La camera segue l'atleta nel piano (spostando il punto osservato, senza cambiare l'inquadratura). */
+  followAthlete = true;
+  private cameraAnchor: { x: number; y: number } = { x: 0, y: 0 };
   /** Texture già cotte, condivise tra parti identiche (es. braccio sinistro e destro). */
   private readonly textureCache = new Map<string, { albedo: RawTexture; normal: RawTexture }>();
 
@@ -406,7 +429,13 @@ export class SceneView {
   }
 
   private addReferences(refs: SceneReferences): void {
-    const { x, y } = refs.axis;
+    // Le guide sono costruite attorno all'origine del nodo `guides`, che a ogni frame si porta sul punto
+    // ideale di ricezione corrente (segue posizione e yaw del corpo): nessuna posizione assunta fissa.
+    this.guides = new TransformNode('guide_ricezione', this.scene);
+    this.guides.parent = this.root;
+    this.guides.position.set(refs.axis.x, refs.axis.y, 0);
+    const x = 0;
+    const y = 0;
     const top = refs.nominalTargetZ + refs.targetMaxDeviation + 0.6;
     const axis = CreateDashedLines(
       'asse_palleggio',
@@ -414,8 +443,7 @@ export class SceneView {
       this.scene,
     );
     axis.color = new Color3(0.29, 0.31, 0.34);
-    axis.parent = this.root;
-    axis.freezeWorldMatrix();
+    axis.parent = this.guides;
     // Gli anelli sono uniti in due mesh (fissi e mobili) con colore e trasparenza per vertice:
     // stesso aspetto di un anello per mesh, 2 draw call invece di 7.
     const ring = (z: number, r: number, color: number, alpha = 0.9) => {
@@ -437,7 +465,7 @@ export class SceneView {
       mesh.name = name;
       mesh.material = ringMat;
       mesh.hasVertexAlpha = true;
-      mesh.parent = this.root;
+      mesh.parent = this.guides;
       mesh.isPickable = false;
       return mesh;
     };
@@ -446,10 +474,85 @@ export class SceneView {
       ring(refs.nominalTargetZ - refs.targetMaxDeviation, 0.2, 0xadb5bd, 0.6), // estremi della gaussiana (±3σ)
       ring(refs.nominalTargetZ + refs.targetMaxDeviation, 0.2, 0xadb5bd, 0.6),
       ring(refs.headReferenceZ, 0.18, 0x5f3dc4), // riferimento testa
-    ]).freezeWorldMatrix();
+    ]);
     // Target del rilancio corrente e tolleranza ±0,25 m, in coordinate relative alla quota target.
     this.targetRings = ringMesh('anelli_target', [ring(0, 0.3, 0xc92a2a), ring(-0.25, 0.22, 0xffa8a8), ring(0.25, 0.22, 0xffa8a8)]);
     this.targetRings.position.z = refs.nominalTargetZ;
+
+    // Marcatori del moto (piatti, sul pavimento): verde = raggiungibile, arancio = irraggiungibile.
+    this.markerMats = {
+      ok: this.flatMaterial('marcatore_ok', new Color3(0.18, 0.55, 0.25)),
+      warn: this.flatMaterial('marcatore_avviso', new Color3(0.85, 0.42, 0.05)),
+    };
+    // Punto previsto di arrivo del pallone alla quota di presa (proiettato a terra): anello.
+    this.catchMarker = axisYtoZ(CreateTorus('punto_previsto', { diameter: 0.32, thickness: 0.035, tessellation: 32 }, this.scene));
+    this.catchMarker.scaling.z = 0.05;
+    this.catchMarker.parent = this.root;
+    this.catchMarker.isPickable = false;
+    // Bersaglio del bacino: croce piatta.
+    const bar = (rot: number) => {
+      const b = CreateBox('croce', { width: 0.26, height: 0.035, depth: 0.004 }, this.scene);
+      b.rotation.z = rot;
+      b.bakeCurrentTransformIntoVertices();
+      return b;
+    };
+    this.targetMarker = Mesh.MergeMeshes([bar(Math.PI / 4), bar(-Math.PI / 4)], true, true)!;
+    this.targetMarker.name = 'bersaglio_bacino';
+    this.targetMarker.parent = this.root;
+    this.targetMarker.isPickable = false;
+    // Orientamento del corpo (yaw): freccia piatta davanti al bacino, lungo l'asse +x del corpo.
+    const shaft = CreateBox('freccia_asta', { width: 0.34, height: 0.04, depth: 0.004 }, this.scene);
+    shaft.position.x = 0.17;
+    shaft.bakeCurrentTransformIntoVertices();
+    const head = CreateCylinder('freccia_punta', { diameterTop: 0, diameterBottom: 0.13, height: 0.12, tessellation: 3 }, this.scene);
+    head.rotation.z = -Math.PI / 2;
+    head.position.x = 0.4;
+    head.scaling.z = 0.05;
+    head.bakeCurrentTransformIntoVertices();
+    this.headingArrow = Mesh.MergeMeshes([shaft, head], true, true)!;
+    this.headingArrow.name = 'orientamento_corpo';
+    this.headingArrow.material = this.flatMaterial('freccia', new Color3(0.11, 0.24, 0.35));
+    this.headingArrow.parent = this.root;
+    this.headingArrow.isPickable = false;
+  }
+
+  /**
+   * Aggiorna guide e marcatori del moto: asse e anelli sul punto ideale corrente, punto previsto di
+   * ricezione e bersaglio del bacino (se l'atleta sta inseguendo il pallone), freccia dell'orientamento.
+   */
+  setMotion(m: MotionOverlay): void {
+    // Anche gli anelli del target corrente sono figli di `guides`: seguono il punto ideale.
+    this.guides.position.set(m.idealPoint.x, m.idealPoint.y, 0);
+    this.headingArrow.position.set(m.body.x, m.body.y, 0.006);
+    this.headingArrow.rotationQuaternion = null;
+    this.headingArrow.rotation.set(0, 0, m.body.yaw);
+    const mat = m.unreachable ? this.markerMats.warn : this.markerMats.ok;
+    this.catchMarker.setEnabled(!!m.catchPoint);
+    this.targetMarker.setEnabled(!!m.bodyTarget);
+    if (m.catchPoint) {
+      this.catchMarker.position.set(m.catchPoint.x, m.catchPoint.y, 0.004);
+      this.catchMarker.material = mat;
+    }
+    if (m.bodyTarget) {
+      this.targetMarker.position.set(m.bodyTarget.x, m.bodyTarget.y, 0.005);
+      this.targetMarker.material = mat;
+    }
+    if (this.followAthlete) {
+      // Il punto osservato segue il bacino con un filtro del primo ordine; la camera trasla con esso.
+      const k = 0.08;
+      const nx = this.cameraAnchor.x + (m.body.x - this.cameraAnchor.x) * k;
+      const ny = this.cameraAnchor.y + (m.body.y - this.cameraAnchor.y) * k;
+      const delta = this.toWorld({ x: nx - this.cameraAnchor.x, y: ny - this.cameraAnchor.y, z: 0 });
+      this.cameraAnchor = { x: nx, y: ny };
+      // `target` è il vettore interno della camera orbitale: spostarlo sul posto trasla la vista
+      // mantenendo angoli e distanza (la posizione è ricalcolata da alpha, beta e raggio).
+      if (delta.lengthSquared() > 1e-12) this.camera.target.addInPlace(delta);
+    }
+  }
+
+  /** Riporta la camera sull'atleta nell'origine (dopo un reset). */
+  resetFollow(): void {
+    this.cameraAnchor = { x: 0, y: 0 };
   }
 
   /** Coppie (genitore, figlio) di corpi per i segmenti dello scheletro (escluso il pallone). */

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
 import loadMujoco from '@mujoco/mujoco';
 import wasmUrl from '@mujoco/mujoco/mujoco.wasm?url';
 import modelXml from '../model/athlete.xml?raw';
@@ -7,6 +7,7 @@ import { AppRuntime, type RuntimeStatus } from '../app/runtime';
 import { stateTree } from '../machine/simMachine';
 import { it as t } from '../i18n/it';
 import StateTreeNode from './StateTreeNode.vue';
+import type { MotionIntent } from '../locomotion/planarMotion';
 
 const host = ref<HTMLElement | null>(null);
 const status = shallowRef<RuntimeStatus | null>(null);
@@ -61,6 +62,41 @@ function onSpeed(e: Event) {
 function onSkeleton(e: Event) {
   runtime.value?.setSkeleton((e.target as HTMLInputElement).checked);
 }
+// --- Locomozione manuale: controlli minimi (direzione continua, riferimento, velocità, orientamento) ---
+const manual = reactive({ directionDeg: 0, frame: 'local' as 'local' | 'world', speed: 0, heading: 'hold' as 'hold' | 'travel' | 'yaw', yawDeg: 0 });
+const isManual = computed(() => s.value?.body?.mode === 'manual');
+const rad = (d: number) => (d * Math.PI) / 180;
+const degOf = (r: number | undefined) => (r === undefined || !Number.isFinite(r) ? t.none : `${((((r * 180) / Math.PI + 180) % 360 + 360) % 360 - 180).toFixed(0)}°`);
+function manualIntent(): MotionIntent {
+  const heading =
+    manual.heading === 'yaw' ? { mode: 'yaw' as const, yaw: rad(manual.yawDeg) } : manual.heading === 'travel' ? { mode: 'travel' as const } : { mode: 'hold' as const };
+  return manual.speed > 0
+    ? { kind: 'move', direction: rad(manual.directionDeg), frame: manual.frame, speed: manual.speed, heading }
+    : { kind: 'stop', heading };
+}
+watch(manual, () => {
+  if (isManual.value) runtime.value?.setManualIntent(manualIntent());
+});
+function onLocoMode(e: Event) {
+  const mode = (e.target as HTMLInputElement).value as 'auto' | 'manual';
+  runtime.value?.setLocomotionMode(mode);
+  if (mode === 'manual') {
+    manual.speed = 0;
+    runtime.value?.setManualIntent(manualIntent());
+  }
+}
+function stopManual() {
+  manual.speed = 0;
+  runtime.value?.setManualIntent(manualIntent());
+}
+const xy = (p: { x: number; y: number } | null | undefined) => (p ? `x ${p.x.toFixed(2)} m · y ${p.y.toFixed(2)} m` : t.none);
+const ballLife = computed(() => {
+  const st = s.value;
+  if (!st || st.ballGeneration === undefined) return t.none;
+  const where = st.recovery ? t.ballPhases[`lost.${st.recovery}`] : t.inPlay;
+  return `${t.generation} ${st.ballGeneration} · ${where}`;
+});
+
 function exportJson() {
   const blob = new Blob([runtime.value?.exportTelemetry() ?? '{}'], { type: 'application/json' });
   const a = document.createElement('a');
@@ -109,6 +145,76 @@ function exportJson() {
         <button type="button" class="secondary" :disabled="!runtime?.sim" @click="exportJson">{{ t.export }}</button>
       </section>
 
+      <section aria-labelledby="loco-title" class="loco">
+        <h2 id="loco-title">{{ t.loco }}</h2>
+        <fieldset>
+          <legend>{{ t.locoMode }}</legend>
+          <label v-for="mode in ['auto', 'manual']" :key="mode">
+            <input type="radio" name="loco-mode" :value="mode" :data-testid="`loco-${mode}`" :checked="(s?.body?.mode ?? 'auto') === mode" :disabled="!runtime?.sim" @change="onLocoMode" />
+            {{ t.locoModes[mode] }}
+          </label>
+        </fieldset>
+        <div v-if="isManual" class="manual" data-testid="loco-manual-controls">
+          <p class="hint">{{ t.locoManualHint }}</p>
+          <label class="range">
+            <span>{{ t.direction }}: <output data-testid="loco-direction-value">{{ manual.directionDeg }}°</output></span>
+            <input v-model.number="manual.directionDeg" type="range" min="0" max="359" step="1" data-testid="loco-direction" :aria-valuetext="`${manual.directionDeg} gradi`" />
+            <small>{{ t.directionHint }}</small>
+          </label>
+          <fieldset>
+            <legend>{{ t.frame }}</legend>
+            <label v-for="f in ['local', 'world']" :key="f"><input v-model="manual.frame" type="radio" name="loco-frame" :value="f" :data-testid="`loco-frame-${f}`" /> {{ t.frames[f] }}</label>
+          </fieldset>
+          <label class="range">
+            <span>{{ t.speedMs }}: <output>{{ manual.speed.toFixed(1) }} m/s</output></span>
+            <input v-model.number="manual.speed" type="range" min="0" max="2" step="0.1" data-testid="loco-speed" :aria-valuetext="`${manual.speed.toFixed(1)} metri al secondo`" />
+          </label>
+          <fieldset>
+            <legend>{{ t.heading }}</legend>
+            <label v-for="h in ['hold', 'travel', 'yaw']" :key="h"><input v-model="manual.heading" type="radio" name="loco-heading" :value="h" :data-testid="`loco-heading-${h}`" /> {{ t.headings[h] }}</label>
+          </fieldset>
+          <label v-if="manual.heading === 'yaw'" class="range">
+            <span>{{ t.yawTarget }}: <output>{{ manual.yawDeg }}°</output></span>
+            <input v-model.number="manual.yawDeg" type="range" min="-180" max="180" step="1" data-testid="loco-yaw" :aria-valuetext="`${manual.yawDeg} gradi`" />
+          </label>
+          <button type="button" class="secondary" data-testid="loco-stop" @click="stopManual">{{ t.stop }}</button>
+        </div>
+        <button type="button" class="secondary" data-testid="btn-force-unreachable" :disabled="s?.state !== 'running' && s?.state !== 'paused'" :aria-describedby="'force-hint'" @click="runtime?.forceUnreachable()">
+          {{ t.forceUnreachable }}<span v-if="s?.forcedThrowsPending"> ({{ t.forcePending }})</span>
+        </button>
+        <small id="force-hint">{{ t.forceUnreachableHint }}</small>
+        <label class="check">
+          <input type="checkbox" data-testid="chk-follow" :checked="s?.followCamera" @change="runtime?.setFollowCamera(($event.target as HTMLInputElement).checked)" /> {{ t.followCamera }}
+        </label>
+        <p class="hint">{{ t.sceneLegend }}</p>
+      </section>
+
+      <section aria-labelledby="loco-hud-title" class="hud">
+        <h2 id="loco-hud-title">{{ t.locoHud }}</h2>
+        <dl aria-live="off">
+          <dt>{{ t.locoMode }}</dt>
+          <dd data-testid="hud-loco-mode">{{ s?.body ? t.locoModeShort[s.body.mode] : t.none }}</dd>
+          <dt>{{ t.bodyPos }}</dt>
+          <dd data-testid="hud-body-pos">{{ xy(s?.body) }}</dd>
+          <dt>{{ t.bodyYaw }}</dt>
+          <dd data-testid="hud-body-yaw">{{ degOf(s?.body?.yaw) }}</dd>
+          <dt>{{ t.bodySpeed }}</dt>
+          <dd data-testid="hud-body-speed">{{ s?.body ? `${s.body.speed.toFixed(2)} m/s` : t.none }}</dd>
+          <dt>{{ t.posture }}</dt>
+          <dd>{{ s?.body ? t.postures[s.body.posture] : t.none }}</dd>
+          <dt>{{ t.intercept }}</dt>
+          <dd data-testid="hud-intercept">{{ s?.intercept ? t.interceptStates[s.intercept] : t.none }}</dd>
+          <dt>{{ t.catchPoint }}</dt>
+          <dd>{{ xy(s?.catchPoint) }}</dd>
+          <dt>{{ t.ballLife }}</dt>
+          <dd data-testid="hud-ball-life">{{ ballLife }}</dd>
+          <dt>{{ t.lossesRespawns }}</dt>
+          <dd data-testid="hud-losses">{{ s?.losses !== undefined ? `${s.losses} / ${s.respawns}` : t.none }}</dd>
+          <dt>{{ t.drift }}</dt>
+          <dd>{{ s?.lastDrift ? `${Math.hypot(s.lastDrift.x, s.lastDrift.y).toFixed(2)} m/s` : t.none }}</dd>
+        </dl>
+      </section>
+
       <section aria-labelledby="hud-title" class="hud">
         <h2 id="hud-title">{{ t.hud }}</h2>
         <dl aria-live="off">
@@ -121,7 +227,9 @@ function exportJson() {
           <dt>{{ t.phase }}</dt>
           <dd data-testid="hud-phase">{{ s?.phase ? t.phases[s.phase] : t.none }}</dd>
           <dt>{{ t.ballPhase }}</dt>
-          <dd data-testid="hud-ball-phase">{{ s?.ballPhase ? t.ballPhases[s.ballPhase] : s?.phase ? t.ballPhases.held : t.none }}</dd>
+          <dd data-testid="hud-ball-phase">
+            {{ s?.ballPhase ? t.ballPhases[s.ballPhase] : s?.recovery ? t.ballPhases[`lost.${s.recovery}`] : s?.phase ? t.ballPhases.held : t.none }}
+          </dd>
           <dt>{{ t.timeToCatch }}</dt>
           <dd>{{ s?.ballPhase ? sec(s?.timeToCatch) : t.none }}</dd>
           <dt>{{ t.simTime }}</dt>

@@ -5,6 +5,7 @@ import {
   ballPhase,
   jugglePhase,
   locomotionPhase,
+  recoveryPhase,
   regionStates,
   simMachine,
   stateTree,
@@ -12,7 +13,15 @@ import {
   type TickObservation,
 } from '../src/machine/simMachine';
 
-const INPUT = { timeoutTicks: 200, missHeight: 1.6, lowerTicks: 450, raiseTicks: 450, raiseLead: 0.7 };
+const INPUT = {
+  timeoutTicks: 200,
+  missHeight: 1.6,
+  lowerTicks: 450,
+  raiseTicks: 450,
+  raiseLead: 0.7,
+  groundTicks: 300,
+  dropTimeoutTicks: 3000,
+};
 
 const obs = (o: Partial<TickObservation>): TickObservation => ({
   tick: 0,
@@ -157,25 +166,102 @@ describe('macchina XState', () => {
     expect(locomotionPhase(a.getSnapshot().value)).toBe('flightAfterLeft');
   });
 
-  it('timeout del contatto calcolato in tick simulati', () => {
+  it('timeout del contatto calcolato in tick simulati: rilancio fallito -> palla persa (recupero)', () => {
     const a = running();
     tick(a, { tick: 10, handBall: true });
     tick(a, { tick: 210, handBall: true, ballVz: -0.1 });
     expect(phase(a)).toBe('contact');
     tick(a, { tick: 211, handBall: true, ballVz: -0.1 });
-    expect(top(a)).toBe('halted');
-    expect(a.getSnapshot().context.fault).toBe('contactTimeout');
+    // Non un arresto: la presa viene rilasciata e il pallone cade (recupero), motivo registrato.
+    expect(top(a)).toBe('running');
+    expect(phase(a)).toBe('recover');
+    expect(recoveryPhase(a.getSnapshot().value)).toBe('dropping');
+    expect(a.getSnapshot().context.lossReason).toBe('contactTimeout');
+    expect(a.getSnapshot().context.fault).toBeNull();
   });
 
   it.each([
-    [{ ballFloor: true }, 'ballOnGround'],
-    [{ ballZ: 1.0, ballVz: -3 }, 'ballMissed'],
-  ] as const)('anomalia leggibile %o -> %s, reset solo esplicito', (o, fault) => {
+    [{ ballFloor: true }, 'floor', 'grounded'],
+    [{ ballZ: 1.0, ballVz: -3 }, 'missed', 'dropping'],
+  ] as const)('palla persa %o -> recupero (%s, %s) senza arresto né reset', (o, reason, sub) => {
     const a = running();
     tick(a, { tick: 1, ballVz: -5 });
     tick(a, { tick: 2, ...o });
+    expect(top(a)).toBe('running');
+    expect(phase(a)).toBe('recover');
+    expect(recoveryPhase(a.getSnapshot().value)).toBe(sub);
+    expect(regionStates(a.getSnapshot().value).ball).toBe(`lost.${sub}`);
+    expect(regionStates(a.getSnapshot().value).arms).toBe('recover');
+    const ctx = a.getSnapshot().context;
+    expect(ctx.lossReason).toBe(reason);
+    expect(ctx.losses).toBe(1);
+    expect(ctx.fault).toBeNull();
+    expect(ctx.contactStartTick).toBe(-1);
+  });
+
+  it('ciclo di vita: persa -> caduta -> pavimento -> attesa -> nuova palla -> ricezione', () => {
+    const a = running();
+    tick(a, { tick: 100, ballZ: 1.2, ballVz: -4 }); // sotto la quota minima senza mani: persa
+    expect(recoveryPhase(a.getSnapshot().value)).toBe('dropping');
+    tick(a, { tick: 150, ballZ: 0.5, ballVz: -6, handBall: true }); // contatto con le mani ignorato: nessuna presa
+    expect(recoveryPhase(a.getSnapshot().value)).toBe('dropping');
+    tick(a, { tick: 200, ballZ: 0.1, ballFloor: true });
+    expect(recoveryPhase(a.getSnapshot().value)).toBe('grounded');
+    expect(a.getSnapshot().context.groundTick).toBe(200);
+    tick(a, { tick: 499, ballZ: 0.1, ballFloor: true }); // attesa non ancora trascorsa
+    expect(recoveryPhase(a.getSnapshot().value)).toBe('grounded');
+    tick(a, { tick: 500, ballZ: 0.1, ballFloor: true });
+    expect(recoveryPhase(a.getSnapshot().value)).toBe('respawn');
+    tick(a, { tick: 501, ballZ: 0.1, ballFloor: true }); // attende la conferma del simulatore
+    expect(recoveryPhase(a.getSnapshot().value)).toBe('respawn');
+    a.send({ type: 'BALL_RESPAWNED', generation: 2 });
+    expect(a.getSnapshot().value).toEqual({
+      running: { locomotion: { leftStance: 'absorb' }, juggle: { free: { ball: 'falling', arms: 'rest' } } },
+    });
+    expect(a.getSnapshot().context.respawns).toBe(1);
+    // La nuova palla viene ricevuta: risalita, ricezione, contatto.
+    tick(a, { tick: 900, ballZ: 4, ballVz: -5, timeToCatch: 0.6 });
+    expect(phase(a)).toBe('raising');
+    tick(a, { tick: 1400, handBall: true });
+    expect(phase(a)).toBe('contact');
+  });
+
+  it('palla persa che non arriva a terra: nuova palla dopo il tempo massimo di caduta', () => {
+    const a = running();
+    tick(a, { tick: 10, ballZ: 1.2, ballVz: -1 });
+    expect(recoveryPhase(a.getSnapshot().value)).toBe('dropping');
+    tick(a, { tick: 3009, ballZ: 1.0, ballVz: 0 });
+    expect(recoveryPhase(a.getSnapshot().value)).toBe('dropping');
+    tick(a, { tick: 3010, ballZ: 1.0, ballVz: 0 });
+    expect(recoveryPhase(a.getSnapshot().value)).toBe('respawn');
+  });
+
+  it('pausa durante la caduta e il respawn: la history profonda conserva la fase del recupero', () => {
+    const a = running();
+    tick(a, { tick: 10, ballZ: 1.2, ballVz: -4 });
+    a.send({ type: 'PAUSE' });
+    tick(a, { tick: 11, ballFloor: true }); // ignorato in pausa
+    a.send({ type: 'BALL_RESPAWNED', generation: 2 }); // ignorato in pausa
+    expect(top(a)).toBe('paused');
+    a.send({ type: 'START' });
+    expect(recoveryPhase(a.getSnapshot().value)).toBe('dropping');
+    tick(a, { tick: 12, ballFloor: true });
+    tick(a, { tick: 312, ballFloor: true });
+    expect(recoveryPhase(a.getSnapshot().value)).toBe('respawn');
+    a.send({ type: 'PAUSE' });
+    a.send({ type: 'START' });
+    expect(recoveryPhase(a.getSnapshot().value)).toBe('respawn');
+    // Reset esplicito: torna pronto e azzera i conteggi del ciclo di vita.
+    a.send({ type: 'RESET' });
+    expect(top(a)).toBe('ready');
+    expect(a.getSnapshot().context.losses).toBe(0);
+    expect(a.getSnapshot().context.lossReason).toBeNull();
+  });
+
+  it('target irraggiungibile resta un arresto leggibile, reset solo esplicito', () => {
+    const a = running();
+    a.send({ type: 'FAULT', reason: 'targetUnreachable' });
     expect(top(a)).toBe('halted');
-    expect(a.getSnapshot().context.fault).toBe(fault);
     a.send({ type: 'START' });
     expect(top(a)).toBe('halted');
     a.send({ type: 'RESET' });
@@ -211,7 +297,8 @@ describe('macchina XState', () => {
     expect(running.type).toBe('parallel');
     expect(running.children.map((c) => c.key)).toEqual(['locomotion', 'juggle']);
     const juggle = running.children[1];
-    expect(juggle.children.map((c) => c.key)).toEqual(['free', 'handling']);
+    expect(juggle.children.map((c) => c.key)).toEqual(['free', 'handling', 'recovery']);
+    expect(juggle.children[2].children.map((c) => c.key)).toEqual(['dropping', 'grounded', 'respawn']);
     const free = juggle.children[0];
     expect(free.type).toBe('parallel');
     expect(free.children.find((c) => c.key === 'arms')!.children.map((c) => c.key)).toEqual([
