@@ -115,15 +115,19 @@ export interface SimulationStatus {
   ballGeneration: number;
   losses: number;
   respawns: number;
+  /** Palloni persi ancora in moto libero nel mondo (deposito dei palloni a terra). */
+  groundBalls: number;
   /** Deriva orizzontale dell'ultimo rilancio [m/s]. */
   lastDrift: PlanarVector | null;
   /** Rilanci ancora da eseguire con deriva imposta (scenario «palla irraggiungibile»). */
   forcedThrowsPending: number;
 }
 
-/** Il contatto è tra due segmenti del corpo (non pavimento, non pallone). */
+const isBallBody = (name: string) => name === 'pallone' || name.startsWith('pallone_a_terra_');
+
+/** Il contatto è tra due segmenti del corpo (non pavimento, non pallone attivo né palloni a terra). */
 export function isSelfContact(c: ContactSample): boolean {
-  return c.bodyA !== 'world' && c.bodyB !== 'world' && c.bodyA !== 'pallone' && c.bodyB !== 'pallone';
+  return c.bodyA !== 'world' && c.bodyB !== 'world' && !isBallBody(c.bodyA) && !isBallBody(c.bodyB);
 }
 
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
@@ -391,6 +395,8 @@ export class Simulation {
     const e = this.engine;
     e.setGrip(false);
     e.setBallExternalForce({ x: 0, y: 0, z: 0 });
+    // Da qui il pallone è libero: rimbalzi e urti con i parametri di un pallone da pallavolo.
+    e.setBallLoose(true);
     this.controller.abandonBall();
     if (this.armSolver) this.armSolver.gripLoad = { x: 0, y: 0, z: 0 };
     this.graspDisturbance = { x: 0, y: 0, z: 0 };
@@ -408,14 +414,17 @@ export class Simulation {
   readonly lossCounts: Record<LossReason, number> = { missed: 0, floor: 0, contactTimeout: 0 };
 
   /**
-   * Confine di respawn: la palla persa (a terra) è sostituita da una nuova palla — stesso corpo fisico
-   * riciclato, nuova generazione — ferma sopra il punto ideale corrente, a una quota da cui la caduta
-   * fino alla quota di presa dura `respawnFallTime`. Atleta, tempo globale e storico non cambiano.
+   * Confine di respawn: la palla persa resta nel mondo e continua il suo moto (stato fisico passato a
+   * un corpo del deposito dei palloni a terra); il corpo `pallone` diventa la nuova palla, nuova
+   * generazione, ferma sopra il punto ideale corrente, a una quota da cui la caduta fino alla quota
+   * di presa dura `respawnFallTime`. Atleta, tempo globale e storico non cambiano.
    */
   private respawnBall(): void {
     const j = this.config.juggle;
     const t = this.config.ball.respawnFallTime;
     const z = j.catchHeight + 0.5 * this.config.gravity * t * t;
+    const retiredAs = this.engine.retireBall(this.generation);
+    this.recordBallEvent('retired', retiredAs ?? undefined);
     this.engine.respawnBall({ x: this.controller.axis.x, y: this.controller.axis.y, z });
     this.controller.abandonBall();
     this.cycle = null;
@@ -572,6 +581,8 @@ export class Simulation {
         this.suspendedTicks = 0;
       }
     }
+    // Palloni persi già passati al deposito: moto libero con la sola resistenza dell'aria.
+    e.applyGroundBallDrag(cfg.ball.airDensity, cfg.ball.dragCoefficient, cfg.ball.radius);
     const gripThisTick = e.gripActive;
     const preBad = e.findNonFinite();
     const warnBefore = e.instabilityWarnings().count;
@@ -798,6 +809,7 @@ export class Simulation {
       ballGeneration: this.generation,
       losses: snap.context.losses,
       respawns: snap.context.respawns,
+      groundBalls: this.engine.groundBalls().length,
       lastDrift: this.lastDrift,
       forcedThrowsPending: this.controller.pendingForcedThrows,
     };

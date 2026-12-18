@@ -6,7 +6,9 @@
   Filtri di collisione (collide se (contype1 & conaffinity2) || (contype2 & conaffinity1)):
     pavimento contype=1  conaffinity=22 -> piedi (2), pallone (4), segmenti del corpo (16)
     piedi     contype=18 conaffinity=16 -> pavimento, altri segmenti
-    pallone   contype=4  conaffinity=24 -> mani (8) e segmenti del corpo (16)
+    pallone   contype=4  conaffinity=24 -> mani (8) e segmenti del corpo (16); col pavimento tramite <pair>
+    palloni a terra (pallone_a_terra_N) contype=4 conaffinity=28 -> pavimento, mani, segmenti, pallone
+              attivo e altri palloni a terra (4)
     mani      contype=24 conaffinity=16 -> pallone, altri segmenti (anche l'altra mano)
     segmenti  contype=16 conaffinity=16 (classe "segmento"): nessuna compenetrazione tra parti
               del corpo. Esclusi da MuJoCo i corpi padre-figlio; esclusi qui (<contact>) solo i
@@ -25,6 +27,11 @@
   <compiler angle="radian" autolimits="true"/>
   <option timestep="0.001" gravity="0 0 -9.81" integrator="implicitfast" density="0" viscosity="0"/>
   <size memory="8M"/>
+  <!-- Statistiche del modello fissate a quelle del solo atleta con il pallone attivo: MuJoCo le
+       ricaverebbe da tutti i corpi e i palloni del deposito (parcheggiati a 50 m) cambierebbero la
+       scala delle tolleranze del solver dei vincoli (meaninertia) e quindi il palleggio. -->
+  <statistic meaninertia="6.814045925073586" meanmass="4.448235294117646" meansize="0.18826629264311576"
+             extent="3.705" center="0 0 1.2525"/>
 
   <default>
     <joint damping="1" armature="0.01" limited="true"/>
@@ -32,6 +39,20 @@
     <general gaintype="fixed" biastype="affine" forcelimited="true"/>
     <default class="segmento">
       <geom contype="16" conaffinity="16"/>
+    </default>
+    <!--
+      Pallone da pallavolo libero (palla persa e palloni già a terra): contatto elastico tarato con
+      una prova di caduta nel solver. Formato diretto di solref (rigidezza -150000, smorzamento -80):
+      coefficiente di restituzione sul pavimento 0,75–0,77 a 2–4,4 m/s, durata del contatto 7–8 ms.
+      condim 6 con attrito radente 0,6 (pallone su parquet), torsionale 0,005 m e di rotolamento
+      0,002 m (coefficiente di rotolamento efficace ~0,02): il pallone rimbalza, prende effetto e
+      rotola rallentando. La resistenza dell'aria dei palloni a terra è applicata dal simulatore.
+      priority 1: questi parametri valgono in tutti i contatti del pallone libero (pavimento,
+      segmenti del corpo, mani, altri palloni).
+    -->
+    <default class="pallone_rimbalzo">
+      <geom type="sphere" size="0.105" mass="0.27" shellinertia="true" priority="1" condim="6"
+            friction="0.6 0.005 0.002" solref="-150000 -80" solimp="0.95 0.99 0.001"/>
     </default>
   </default>
 
@@ -155,6 +176,48 @@
             contype="4" conaffinity="24" solref="0.01 1" solimp="0.9 0.99 0.001"/>
       <site name="centro_pallone" pos="0 0 0" size="0.01"/>
     </body>
+
+    <!--
+      Deposito dei palloni a terra (8 corpi liberi, stessi massa, raggio e inerzia del pallone).
+      Al confine di respawn lo stato fisico della palla persa (posizione, orientamento, velocità
+      lineare e angolare) passa a un corpo del deposito, che continua il moto con i parametri della
+      classe pallone_rimbalzo; il corpo `pallone` diventa la nuova palla. Finché inattivi i corpi del
+      deposito sono parcheggiati fermi a 50 m di quota, distanziati tra loro (nessun contatto possibile)
+      e con gravità compensata (gravcomp 1); il simulatore li attiva uno alla volta azzerando gravcomp.
+      Con il deposito pieno si ricicla il pallone a terra più vecchio.
+    -->
+    <body name="pallone_a_terra_1" pos="-20.5 0 50" gravcomp="1">
+      <freejoint name="pallone_a_terra_1"/>
+      <geom name="g_pallone_a_terra_1" class="pallone_rimbalzo" contype="4" conaffinity="28"/>
+    </body>
+    <body name="pallone_a_terra_2" pos="-21.0 0 50" gravcomp="1">
+      <freejoint name="pallone_a_terra_2"/>
+      <geom name="g_pallone_a_terra_2" class="pallone_rimbalzo" contype="4" conaffinity="28"/>
+    </body>
+    <body name="pallone_a_terra_3" pos="-21.5 0 50" gravcomp="1">
+      <freejoint name="pallone_a_terra_3"/>
+      <geom name="g_pallone_a_terra_3" class="pallone_rimbalzo" contype="4" conaffinity="28"/>
+    </body>
+    <body name="pallone_a_terra_4" pos="-22.0 0 50" gravcomp="1">
+      <freejoint name="pallone_a_terra_4"/>
+      <geom name="g_pallone_a_terra_4" class="pallone_rimbalzo" contype="4" conaffinity="28"/>
+    </body>
+    <body name="pallone_a_terra_5" pos="-22.5 0 50" gravcomp="1">
+      <freejoint name="pallone_a_terra_5"/>
+      <geom name="g_pallone_a_terra_5" class="pallone_rimbalzo" contype="4" conaffinity="28"/>
+    </body>
+    <body name="pallone_a_terra_6" pos="-23.0 0 50" gravcomp="1">
+      <freejoint name="pallone_a_terra_6"/>
+      <geom name="g_pallone_a_terra_6" class="pallone_rimbalzo" contype="4" conaffinity="28"/>
+    </body>
+    <body name="pallone_a_terra_7" pos="-23.5 0 50" gravcomp="1">
+      <freejoint name="pallone_a_terra_7"/>
+      <geom name="g_pallone_a_terra_7" class="pallone_rimbalzo" contype="4" conaffinity="28"/>
+    </body>
+    <body name="pallone_a_terra_8" pos="-24.0 0 50" gravcomp="1">
+      <freejoint name="pallone_a_terra_8"/>
+      <geom name="g_pallone_a_terra_8" class="pallone_rimbalzo" contype="4" conaffinity="28"/>
+    </body>
   </worldbody>
 
   <!--
@@ -167,6 +230,11 @@
     <!-- Mano contro mano: sotto il carico della presa il vincolo palmo-pallone-palmo tende a
          stringere i palmi; contatto più rigido del default per limitare la compenetrazione morbida. -->
     <pair geom1="g_mano_sx" geom2="g_mano_dx" condim="3" solref="0.004 1" solimp="0.95 0.99 0.001"/>
+    <!-- Pallone attivo contro pavimento: sempre con i parametri della classe pallone_rimbalzo, così il
+         primo rimbalzo della palla persa è elastico fin dal primo passo di contatto. La coppia esplicita
+         sostituisce quella dinamica (MuJoCo non duplica le coppie dichiarate in <pair>). -->
+    <pair geom1="g_pallone" geom2="pavimento" condim="6" friction="0.6 0.6 0.005 0.002 0.002"
+          solref="-150000 -80" solimp="0.95 0.99 0.001"/>
   </contact>
 
   <!--

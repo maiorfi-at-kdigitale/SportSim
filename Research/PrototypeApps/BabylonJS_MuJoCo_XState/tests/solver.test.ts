@@ -23,10 +23,16 @@ describe('modello MJCF compilato dal solver reale', () => {
     let total = 0;
     for (let b = 1; b < m.nbody; b++) {
       expect(mass[b]).toBeGreaterThan(0);
-      if (b !== e.ballBodyId) total += mass[b];
+      if (b !== e.ballBodyId && !e.isGroundBallBody(b)) total += mass[b];
     }
     expect(total).toBeCloseTo(DEFAULT_CONFIG.athlete.nominalMass, 2);
     expect(mass[e.ballBodyId]).toBeCloseTo(DEFAULT_CONFIG.ball.mass, 6);
+    // Deposito dei palloni a terra: stessi massa e raggio del pallone attivo.
+    expect(e.groundSlots.length).toBe(8);
+    for (const s of e.groundSlots) {
+      expect(mass[s.bodyId]).toBeCloseTo(DEFAULT_CONFIG.ball.mass, 6);
+      expect((m.geom_size as Float64Array)[s.geomId * 3]).toBeCloseTo(DEFAULT_CONFIG.ball.radius, 6);
+    }
     expect((m.geom_size as Float64Array)[e.ballGeomId * 3]).toBeCloseTo(DEFAULT_CONFIG.ball.radius, 6);
     expect(e.timestep).toBe(DEFAULT_CONFIG.dt);
     // Sommità della testa in posa eretta = altezza nominale.
@@ -93,6 +99,111 @@ describe('dinamica reale', () => {
     expect(e.ballPosition().x).toBeCloseTo(1.5 + 0.3 * t, 6);
     e.dispose();
     expect(e.isDisposed).toBe(true);
+  });
+
+  /** Lascia cadere il pallone attivo lontano dall'atleta e misura i rimbalzi sul pavimento. */
+  function dropBounces(e: PhysicsEngine, z0: number, n: number) {
+    e.reset(z0, 3, 0);
+    const bounces: { vin: number; vout: number; ms: number }[] = [];
+    let start = -1;
+    let vin = 0;
+    let prevVz = 0;
+    let maxFloorContacts = 0;
+    for (let i = 0; i < n; i++) {
+      e.step();
+      const obs = e.observeContacts(true);
+      const floor = obs.samples.filter((c) => [c.bodyA, c.bodyB].includes('pallone') && [c.bodyA, c.bodyB].includes('world')).length;
+      maxFloorContacts = Math.max(maxFloorContacts, floor);
+      const vz = e.ballVelocity().z;
+      if (floor && start < 0) {
+        start = i;
+        vin = prevVz;
+      } else if (!floor && start >= 0) {
+        bounces.push({ vin, vout: vz, ms: i - start });
+        start = -1;
+      }
+      prevVz = vz;
+    }
+    return { bounces, maxFloorContacts };
+  }
+
+  it('rimbalzo sul pavimento da pallone da pallavolo: restituzione 0,70–0,80, contatto di pochi ms', () => {
+    const e = new PhysicsEngine(mj, MODEL_XML);
+    const { bounces, maxFloorContacts } = dropBounces(e, 2.5, 3000);
+    // Una sola coppia pallone-pavimento: quella esplicita (elastica) sostituisce quella dinamica.
+    expect(maxFloorContacts).toBe(1);
+    expect(bounces.length).toBeGreaterThanOrEqual(3);
+    for (const b of bounces.slice(0, 3)) {
+      const cor = -b.vout / b.vin;
+      expect(cor).toBeGreaterThan(0.7);
+      expect(cor).toBeLessThan(0.8);
+      expect(b.ms).toBeGreaterThanOrEqual(5);
+      expect(b.ms).toBeLessThanOrEqual(12);
+    }
+    e.dispose();
+  });
+
+  it('palla persa nel deposito: stato copiato senza salti, moto libero continuo, il più vecchio è riciclato', () => {
+    const e = new PhysicsEngine(mj, MODEL_XML);
+    e.reset(1.2, 3, 0);
+    const q = e.qpos();
+    const v = e.qvel();
+    v[e.ballDofAdr] = 1.2;
+    v[e.ballDofAdr + 2] = -2;
+    v[e.ballDofAdr + 4] = 5; // effetto
+    mj.mj_forward(e.model, e.data);
+    expect(e.groundBalls()).toEqual([]);
+    const before = { q: Array.from(q.subarray(e.ballQposAdr, e.ballQposAdr + 7)), v: Array.from(v.subarray(e.ballDofAdr, e.ballDofAdr + 6)) };
+    expect(e.retireBall(1)).toBe('pallone_a_terra_1');
+    const s = e.groundSlots[0];
+    expect(Array.from(q.subarray(s.qposAdr, s.qposAdr + 7))).toEqual(before.q);
+    expect(Array.from(v.subarray(s.dofAdr, s.dofAdr + 6))).toEqual(before.v);
+    expect(e.isGroundBallActive(s.bodyId)).toBe(true);
+    expect(e.isGroundBallActive(e.groundSlots[1].bodyId)).toBe(false);
+    e.respawnBall({ x: 0, y: 0, z: 5 });
+    // Il pallone a terra cade (gravità non più compensata), rimbalza e si allontana; i parcheggiati restano fermi.
+    let floorHits = 0;
+    let wasOnFloor = false;
+    for (let i = 0; i < 1500; i++) {
+      e.applyGroundBallDrag(1.2, 0.47, 0.105);
+      e.step();
+      const gb = e.groundBalls()[0];
+      const on = gb.position.z < 0.105 + 0.002;
+      if (on && !wasOnFloor) floorHits++;
+      wasOnFloor = on;
+    }
+    expect(floorHits).toBeGreaterThanOrEqual(2);
+    expect(e.groundBalls()[0].position.x).toBeGreaterThan(4);
+    const parked = e.groundSlots[1];
+    expect(q[parked.qposAdr + 2]).toBeCloseTo(50, 6);
+    expect(Math.abs(v[parked.dofAdr + 2])).toBeLessThan(1e-9);
+    // Deposito pieno: la nona palla persa ricicla il pallone a terra più vecchio.
+    for (let g = 2; g <= 8; g++) e.retireBall(g);
+    expect(e.groundBalls().map((b) => b.generation)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(e.retireBall(9)).toBe('pallone_a_terra_1');
+    expect(e.groundBalls().map((b) => b.generation)).toEqual([2, 3, 4, 5, 6, 7, 8, 9]);
+    // Il reset riparcheggia tutto il deposito.
+    e.reset();
+    expect(e.groundBalls()).toEqual([]);
+    expect(q[s.qposAdr + 2]).toBeCloseTo(50, 9);
+    e.dispose();
+  });
+
+  it('pallone libero: parametri di contatto elastici a palla persa, quelli del palleggio alla nuova palla', () => {
+    const e = new PhysicsEngine(mj, MODEL_XML);
+    const solref = () => Array.from(e.mv.f64('geom_solref').subarray(e.ballGeomId * 2, e.ballGeomId * 2 + 2));
+    const held = solref();
+    expect(held).toEqual([0.01, 1]);
+    e.setBallLoose(true);
+    expect(solref()).toEqual([-150000, -80]);
+    expect(e.mv.i32('geom_condim')[e.ballGeomId]).toBe(6);
+    e.respawnBall({ x: 0, y: 0, z: 5 });
+    expect(solref()).toEqual(held);
+    expect(e.isBallLoose).toBe(false);
+    e.setBallLoose(true);
+    e.reset();
+    expect(solref()).toEqual(held);
+    e.dispose();
   });
 
   it('NaN/Inf rilevati con diagnostica', () => {

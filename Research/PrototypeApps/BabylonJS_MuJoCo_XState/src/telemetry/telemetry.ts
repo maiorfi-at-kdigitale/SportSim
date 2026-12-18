@@ -89,7 +89,8 @@ export interface BallEvent {
   tick: number;
   time: number;
   generation: number;
-  event: 'lost' | 'grounded' | 'respawned';
+  /** `retired`: la palla persa passa al deposito dei palloni a terra (`reason` = corpo che la continua). */
+  event: 'lost' | 'grounded' | 'retired' | 'respawned';
   reason?: string;
   position: { x: number; y: number; z: number };
 }

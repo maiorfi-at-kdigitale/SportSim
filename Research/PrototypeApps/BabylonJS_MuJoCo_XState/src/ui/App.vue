@@ -210,6 +210,8 @@ function exportJson() {
           <dd data-testid="hud-ball-life">{{ ballLife }}</dd>
           <dt>{{ t.lossesRespawns }}</dt>
           <dd data-testid="hud-losses">{{ s?.losses !== undefined ? `${s.losses} / ${s.respawns}` : t.none }}</dd>
+          <dt>{{ t.groundBalls }}</dt>
+          <dd data-testid="hud-ground-balls">{{ s?.groundBalls ?? t.none }}</dd>
           <dt>{{ t.drift }}</dt>
           <dd>{{ s?.lastDrift ? `${Math.hypot(s.lastDrift.x, s.lastDrift.y).toFixed(2)} m/s` : t.none }}</dd>
         </dl>

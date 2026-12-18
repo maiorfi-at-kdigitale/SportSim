@@ -1,5 +1,60 @@
 # Validazione — esiti effettivi
 
+## La palla persa resta nel mondo e rimbalza (KDP-65, 18 dicembre 2026)
+
+Stesso ambiente e stessi semi della sezione successiva. Una palla persa che cade a terra non viene
+più riciclata: rimbalza e continua il suo moto con le caratteristiche di un pallone da pallavolo,
+mentre una nuova palla compare come prima. Descrizione: [`LOCOMOZIONE.md`](LOCOMOZIONE.md) §7
+(«La palla persa resta nel mondo», «Pallone da pallavolo libero») e §10 (limiti).
+
+| Comando | Esito |
+| --- | --- |
+| `npm run typecheck` | ok |
+| `npm test` | **106/106 test superati** (nuovi in `solver`: rimbalzo, deposito, parametri del pallone libero; esteso `recovery`) |
+| `npm run validate` | **2/2 superati**: 60 s (27 criteri, tutti ✅) e locomozione/recupero con le misure dei palloni a terra |
+| `npm run build` | ok; bundle JS 1,68 MB (438 kB gzip) |
+| `npm run smoke` | **ok**, 22 controlli (nuovo `lostBallStaysInWorld`), 0 errori in console e di pagina |
+
+**Pallone libero.** Prova di caduta nel solver: coefficiente di restituzione sul pavimento 0,75–0,77
+a 2–4,4 m/s, contatto 7–8 ms. Nella validazione di 60 s con 4 palle rese irraggiungibili, le 4 palle
+perse hanno al primo rimbalzo una restituzione di 0,71–0,77 (impatto a 5,7–8,2 m/s) e poi 11–12
+rimbalzi. L'apice dopo il primo rimbalzo è tra 0,86 e 1,77 m sopra il pavimento. A fine prova sono
+a 10–37 m dal punto di perdita, ferme o in rotolamento lento: la deriva forzata dà ~3,4 m/s
+orizzontali e non ci sono pareti. Sono ancora tutte nel mondo (`groundBalls = 4`). Nessuna presa né
+forza sulla palla persa prima del passaggio al deposito (`lostBallForceViolations = 0`); generazioni
+2–5 tutte rilanciate; caduta fino al pavimento 0,19–0,41 s, nuova palla dopo 0,300 s, primo
+contatto 0,857–0,859 s dopo la comparsa.
+
+**Palleggio predefinito.** Il modello con la palla in gioco è fisicamente invariato. Le statistiche
+del modello sono fissate a quelle di prima, altrimenti i palloni del deposito avrebbero dimezzato
+`meaninertia` e cambiato la scala delle tolleranze del solver. I 48 gradi di libertà in più cambiano
+solo l'arrotondamento (~1e-12 m dopo 6 s), ma il palleggio è caotico e in 60 s la traiettoria
+differisce di poco. Numeri aggiornati della validazione lunga, con gli stessi esiti:
+
+| Criterio | Soglia | Misurato (prima) | Esito |
+| --- | --- | --- | --- |
+| Rilanci consecutivi | ≥ 10 | **34** (34), stato finale `running` | ✅ |
+| Apice vs target del ciclo | ±0,25 m | −0,143 … +0,155 m (−0,155 … +0,148) | ✅ |
+| Ricezione vicino al punto ideale | ≤ 0,10 m | 6 … 16 mm (7 … 17) | ✅ |
+| Il corpo si sposta davvero | > 0,2 m per volo e > 2 m in totale | 0,06–0,45 m per volo, percorso 10,6 m (uguale) | ✅ |
+| Il corpo insegue il riferimento | < 5 cm, < 0,05 rad | 1,4 cm, 0,011 rad (1,1 cm, 0,012) | ✅ |
+| Nessuna palla persa con la configurazione predefinita | 0 | 0 | ✅ |
+| Contatto | ≤ 120 ms / ≤ 200 ms | 72 … 85 ms (71 … 87) | ✅ |
+| Forze o vincoli sul pallone fuori da contatto/spinta | 0 | 0 tick su 57 228 di volo | ✅ |
+| Balisticità del volo | a = g | errore max 1,3·10⁻¹⁴ m/s² | ✅ |
+| Limiti articolari | < 0,05 rad | 0,018 rad (`spalla_abd_sx`; 0,014); 2 256 tick al finecorsa (2 619) | ✅ |
+| Corsa: volo / doppio appoggio / alternanza | > 15 % / < 2 % / ≥ 120 | 28,6 % / 0 % / 162 | ✅ |
+| Postura all'impatto, sguardo, contatti tra segmenti | invariati | palmi 0,23–0,26 m davanti e 0,22–0,30 m sopra la fronte; schiena 10,6–11,2°; sguardo 2,1–4,8°; compenetrazione 13,7 mm | ✅ |
+
+Picco di forza delle mani 211–398 N: nessun rilascio per limite di forza (prima 1, a 411 N).
+Moto manuale, rotazione e palleggio con yaw ≠ 0: stessi esiti (direzioni entro 0,8°, rotazione con
+errore finale 0,001 rad, 23 rilanci e 0 perdite per yaw 2,0 e −2,8 rad, ricezione ≤ 16 mm).
+
+**Smoke.** Dopo «Forza palla irraggiungibile» la palla persa resta visibile nella scena (mesh
+`g_pallone_a_terra_1` attiva) e il pannello mostra «Palloni persi in campo: 1».
+`screenshot-palloni-a-terra.png` è scattato in pausa 0,4 s dopo la comparsa della nuova palla: la
+palla persa è a metà rimbalzo, con il centro a 1,8 m di quota, mentre la nuova scende sull'atleta.
+
 ## Locomozione parametrica e recupero del pallone (KDP-65, 16 dicembre 2026)
 
 Ambiente: Linux 6.12 (Debian 13), AMD EPYC 9354P, Node.js 24.24.0. Seme dei target 20261214, seme

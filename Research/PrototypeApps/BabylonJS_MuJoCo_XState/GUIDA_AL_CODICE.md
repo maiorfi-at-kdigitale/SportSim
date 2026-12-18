@@ -1808,7 +1808,9 @@ ripristino del contatto (5 mm / 10 tick) in controller e simulation; il margine 
 | **Punto ideale di ricezione** | Offset fisso nel riferimento del corpo (0,03 m avanti alla testa eretta) portato nel mondo con la posa corrente. |
 | **Yaw** | Rotazione del corpo attorno alla verticale Z [rad], da +X verso +Y. |
 | **Deriva** | Velocità orizzontale casuale aggiunta a ogni rilancio durante la presa. |
-| **Respawn** | Comparsa di una nuova palla dopo la perdita (stesso corpo fisico riciclato, generazione nuova). |
+| **Respawn** | Comparsa di una nuova palla dopo la perdita (corpo `pallone`, generazione nuova); la palla persa passa al deposito e resta nel mondo. |
+| **Deposito dei palloni a terra** | 8 corpi liberi predefiniti (`pallone_a_terra_N`) che continuano il moto delle palle perse; inattivi, sono parcheggiati a 50 m con gravità compensata. |
+| **Pallone libero** | Pallone non più in gioco: contatti con i parametri della classe `pallone_rimbalzo` (rimbalzo elastico, attrito, rotolamento). |
 | **Apice** | Quota massima raggiunta dal centro del pallone in un volo. |
 
 ---
@@ -1863,25 +1865,38 @@ ciclo di vita e misure sono in [LOCOMOZIONE.md](LOCOMOZIONE.md).
   1. osservazione, con la posa misurata del root;
   2. calcolo preliminare del controllore, con il moto del tick precedente per il passo;
   3. `TICK` alla macchina;
-  4. ciclo di vita: alla perdita `onBallLost`, al passaggio in `respawn` `respawnBall` e
-     `BALL_RESPAWNED`;
+  4. ciclo di vita: alla perdita `onBallLost` (che rende il pallone libero, `setBallLoose(true)`),
+     al passaggio in `respawn` `respawnBall`, che prima passa la palla persa al deposito
+     (`retireBall`, evento `retired`) e poi invia `BALL_RESPAWNED`;
   5. eventuale ricalcolo del controllore;
   6. **locomozione**: postura → politica, intenzione (`planIntercept` in automatico, comando in
      manuale), `motion.update` una volta per tick, comandi del root uniti all'attuazione;
-  7. presa, assistenza, passo del solver, metriche.
+  7. presa, assistenza, resistenza dell'aria dei palloni a terra (`applyGroundBallDrag`), passo
+     del solver, metriche.
 
   Nuove metriche di ciclo: `drift`, `effectiveDrift`, `releaseVelocityXY`, `bodyTravel`, `lost` e
   `generation`; `horizontalError` è ora la distanza dal punto ideale al contatto. Nuovi campioni:
   posa del corpo, postura, esito dell'inseguimento, generazione. Eventi `telemetry.ballEvents`.
-- **`physics/engine.ts`**: `respawnBall(p)`, l'unica scrittura diretta dello stato fuori dal reset,
-  documentata.
+- **`physics/engine.ts`**: `respawnBall(p)` e `retireBall(generation)`, le uniche scritture dirette
+  dello stato fuori dal reset, documentate. `retireBall` copia posizione, orientamento e velocità
+  della palla persa in un corpo del deposito (`groundSlots`), azzera la sua compensazione di gravità
+  e lo registra come attivo (con il deposito pieno ricicla il più vecchio). `setBallLoose(on)` scambia
+  i parametri di contatto del geom `g_pallone` (priority, condim, attrito, solref, solimp) tra quelli
+  del palleggio e quelli della classe `pallone_rimbalzo`, letti dal modello. `groundBalls()`,
+  `isGroundBallActive()`, `isGroundBallBody()` servono a simulazione, IK, scena e test.
+- **`model/athlete.xml`**: classe `pallone_rimbalzo` (contatto elastico tarato), coppia esplicita
+  `g_pallone`–`pavimento` con gli stessi parametri, deposito `pallone_a_terra_1…8` e `<statistic>`
+  fissata ai valori del solo atleta con il pallone (vedi LOCOMOZIONE.md §10).
 - **`ik/bodyIK.ts`, `ik/bodyIntents.ts`**: il gruppo `bacino` comprende tutto il root (escluso dai
-  giunti liberi di default); gli assi «mano verticale» dell'IK generica ruotano con lo yaw.
+  giunti liberi di default); gli assi «mano verticale» dell'IK generica ruotano con lo yaw. Le coppie
+  sorvegliate escludono anche i palloni a terra.
 - **`view/sceneView.ts`**: guide sul nodo `guide_ricezione`, che segue il punto ideale; marcatori
   del punto previsto e del bersaglio; freccia dell'orientamento; camera che segue l'atleta
-  (`setMotion`).
+  (`setMotion`). I palloni a terra usano la texture del pallone e sono visibili solo se il corpo del
+  deposito è attivo; il pavimento disegnato è di 80 m.
 - **`app/runtime.ts`, `ui/App.vue`, `i18n/it.ts`**: modalità automatica/manuale, intenzione
-  manuale, scenario «palla irraggiungibile», HUD di locomozione e ciclo di vita, testi italiani.
+  manuale, scenario «palla irraggiungibile», HUD di locomozione e ciclo di vita (con «Palloni persi
+  in campo»), testi italiani.
 
 ### 23.3 Dove guardare in review
 
@@ -1891,5 +1906,5 @@ ciclo di vita e misure sono in [LOCOMOZIONE.md](LOCOMOZIONE.md).
   verificato nei test.
 - Nessuna forza in volo né a palla persa: `flightAssistViolations` e `lostBallForceViolations`
   sono verificati a ogni tick nella validazione.
-- Respawn: `Simulation.respawnBall` e `PhysicsEngine.respawnBall`, chiamati solo nello stato
-  `recovery.respawn`.
+- Respawn: `Simulation.respawnBall`, `PhysicsEngine.retireBall` e `PhysicsEngine.respawnBall`,
+  chiamati solo nello stato `recovery.respawn`.

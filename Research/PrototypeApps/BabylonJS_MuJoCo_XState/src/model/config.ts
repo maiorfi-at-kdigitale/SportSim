@@ -56,6 +56,10 @@ export interface SimulationConfig {
     respawnFallTime: number;
     /** Permanenza della palla persa sul pavimento prima che ne compaia una nuova [s]. */
     groundDwell: number;
+    /** Densità dell'aria per la resistenza aerodinamica dei palloni a terra [kg/m³]. */
+    airDensity: number;
+    /** Coefficiente di resistenza della sfera (pallone da pallavolo, regime subcritico) [-]. */
+    dragCoefficient: number;
   };
   /**
    * Locomozione dell'atleta (modulo generico `src/locomotion`). Le politiche dipendono dalla postura:
@@ -191,6 +195,8 @@ export const DEFAULT_CONFIG: SimulationConfig = {
     initialHeight: 3.6,
     respawnFallTime: 0.85,
     groundDwell: 0.3,
+    airDensity: 1.2,
+    dragCoefficient: 0.47,
   },
   locomotion: {
     policies: {

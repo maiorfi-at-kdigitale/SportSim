@@ -129,6 +129,14 @@ test('validazione locomozione e recupero', async () => {
     let lastRecovery: string | null = null;
     let lastGen = 1;
     let maxBodyDistance = 0;
+    // Palle perse seguite fino alla fine: prima come pallone attivo (`recover`), poi nel deposito.
+    const r = sim.config.ball.radius;
+    type Follow = { generation: number; onFloor: boolean; touchdowns: number; prevVz: number; firstVin?: number; firstVout?: number; maxBounceZ: number; lostXY: { x: number; y: number } };
+    const followed: Follow[] = [];
+    const lostState = (f: Follow) => {
+      if (sim.ballGeneration === f.generation) return { position: e.ballPosition(), velocity: e.ballVelocity() };
+      return e.groundBalls().find((b) => b.generation === f.generation) ?? null;
+    };
     sim.start();
     for (let i = 0; i < 60000; i++) {
       if (forceAt.length && e.time >= forceAt[0]) {
@@ -137,7 +145,24 @@ test('validazione locomozione e recupero', async () => {
       }
       expect(sim.tick()).toBe(true);
       const rp = recoveryPhase(sim.actor.getSnapshot().value);
-      if (rp === 'dropping' && lastRecovery !== 'dropping') cur = { lostAt: e.time, lostZ: e.ballPosition().z };
+      if (rp === 'dropping' && lastRecovery !== 'dropping') {
+        cur = { lostAt: e.time, lostZ: e.ballPosition().z };
+        const p0 = e.ballPosition();
+        followed.push({ generation: sim.ballGeneration, onFloor: false, touchdowns: 0, prevVz: e.ballVelocity().z, maxBounceZ: 0, lostXY: { x: p0.x, y: p0.y } });
+      }
+      for (const f of followed) {
+        const b = lostState(f);
+        if (!b) continue;
+        const on = b.position.z < r + 0.002;
+        if (on && !f.onFloor) {
+          f.touchdowns++;
+          if (f.firstVin === undefined) f.firstVin = f.prevVz;
+        }
+        if (!on && f.onFloor && f.firstVout === undefined) f.firstVout = b.velocity.z;
+        if (f.touchdowns > 0) f.maxBounceZ = Math.max(f.maxBounceZ, b.position.z);
+        f.onFloor = on;
+        f.prevVz = b.velocity.z;
+      }
       if (rp === 'grounded' && lastRecovery !== 'grounded' && cur) {
         cur.groundedAt = e.time;
         cur.groundedZ = e.ballPosition().z;
@@ -185,9 +210,29 @@ test('validazione locomozione e recupero', async () => {
         groundToRespawnS: l.respawnedAt - l.groundedAt,
         respawnToCatchS: l.firstCatchAt - l.respawnedAt,
       })),
+      // La palla persa resta nel mondo: rimbalzi, rotolamento e posizione finale (dopo 60 s).
+      groundBalls: followed.map((f) => {
+        const b = e.groundBalls().find((g) => g.generation === f.generation)!;
+        return {
+          generation: f.generation,
+          firstBounceRestitution: -(f.firstVout ?? NaN) / (f.firstVin ?? NaN),
+          firstImpactSpeedMs: Math.abs(f.firstVin ?? NaN),
+          touchdowns: f.touchdowns,
+          maxBounceHeightM: f.maxBounceZ - r,
+          finalDistanceFromLossM: Math.hypot(b.position.x - f.lostXY.x, b.position.y - f.lostXY.y),
+          finalPosition: b.position,
+          finalSpeedMs: Math.hypot(b.velocity.x, b.velocity.y, b.velocity.z),
+        };
+      }),
       ballEvents: sim.telemetry.ballEvents.toArray(),
     };
     expect(st.losses).toBe(4);
+    expect(st.groundBalls).toBe(4);
+    for (const g of (out.recovery as { groundBalls: { firstBounceRestitution: number; touchdowns: number }[] }).groundBalls) {
+      expect(g.firstBounceRestitution).toBeGreaterThan(0.65);
+      expect(g.firstBounceRestitution).toBeLessThan(0.85);
+      expect(g.touchdowns).toBeGreaterThanOrEqual(3);
+    }
     expect(st.respawns).toBe(4);
     expect(losses).toHaveLength(4);
     expect(resumedGenerations).toEqual([2, 3, 4, 5]);

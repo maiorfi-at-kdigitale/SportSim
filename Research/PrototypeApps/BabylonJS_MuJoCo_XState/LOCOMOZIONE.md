@@ -20,7 +20,7 @@ e `validation/smoke.json`.
 | Passo con il corpo in moto | `src/controller/gait.ts` (`gaitAt(t, cfg, motion)`, `legIK`) | config | piedi in appoggio fermi nel mondo, rotazione d'anca con lo yaw |
 | Inseguimento (caso di studio) | `src/controller/intercept.ts` | modulo generico | previsione del punto di ricezione, bersaglio del bacino, intenzione `goTo` |
 | Deriva del rilancio | `src/controller/targets.ts` (`DriftSampler`), `controller.ts` (`makePlan`) | — | deriva orizzontale per rilancio, realizzata in presa |
-| Ciclo di vita del pallone | `src/machine/simMachine.ts` (`juggle.recovery`), `src/sim/simulation.ts`, `PhysicsEngine.respawnBall` | — | perdita, caduta, pavimento, nuova palla, ripresa |
+| Ciclo di vita del pallone | `src/machine/simMachine.ts` (`juggle.recovery`), `src/sim/simulation.ts`, `PhysicsEngine.retireBall` / `respawnBall` | — | perdita, caduta e rimbalzi, pavimento, palla persa che resta nel mondo, nuova palla, ripresa |
 | Coordinamento | `src/sim/simulation.ts` | tutti | politica dalla postura, un aggiornamento del moto per tick, telemetria |
 | Interfaccia | `src/ui/App.vue`, `src/view/sceneView.ts`, `src/app/runtime.ts` | — | controlli manuali, scenario «palla irraggiungibile», HUD, marcatori |
 
@@ -135,7 +135,7 @@ Beccheggio e rollio del bacino restano vincolati. `MujocoPlanarRoot`:
 
 Il moto è dinamico: MuJoCo integra forze, contatti dei piedi e limiti degli attuatori. L'atleta non
 viene mai riposizionato direttamente (nessun teletrasporto). Nelle prove il bacino ha seguito il
-riferimento entro 1,1 cm in automatico (60 s) e 1,7 cm in manuale a 1 m/s.
+riferimento entro 1,4 cm in automatico (60 s) e 1,7 cm in manuale a 1 m/s.
 
 **Passo coerente con il moto** (`gaitAt(t, cfg, motion)`). In appoggio il piede deve restare fermo
 nel mondo: nel riferimento del bacino arretra quindi alla velocità del corpo, da `+v·tS/2` a
@@ -212,23 +212,51 @@ juggle
   tempo di percorrenza da fermi è prudente. Nel percorso predefinito (60 s) il piano non risulta mai
   `unreachable`; nello scenario forzato le braccia restano a riposo in tutte le perdite.
 - **Caduta fisica**: solo gravità e contatti (con corpo e pavimento). Nessuna presa né forza:
-  verificato a ogni tick (`lostBallForceViolations = 0`). Nella fase `recover` le braccia vanno a
+  verificato a ogni tick (`lostBallForceViolations = 0`). Dalla perdita il pallone è **libero**
+  (`PhysicsEngine.setBallLoose`): in tutti i suoi contatti usa i parametri della classe
+  `pallone_rimbalzo` del modello (vedi «Pallone da pallavolo libero» sotto); il contatto col
+  pavimento è sempre elastico (coppia esplicita `g_pallone`–`pavimento`), così anche il primo
+  rimbalzo lo è. Nella fase `recover` le braccia vanno a
   riposo con profilo continuo: se erano alzate (perdita in `anticipate`/presa) passano prima dalla
   ritrazione sotto la quota di presa come dopo un rilascio; se erano già basse (`rest`/`lowering`,
   come con il pallone irraggiungibile) proseguono dalla posa corrente senza ritrazione, quindi non
   risalgono verso il pallone che cade (palmi ≤ 0,86 m contro ~1,65 m della versione precedente).
-- **Nuova palla** (`respawnBall`): **lo stesso corpo fisico viene riciclato** al confine di respawn
-  (unica scrittura diretta dello stato del solver fuori dal reset, documentata in
-  `PhysicsEngine.respawnBall`). Il pallone viene posto fermo sopra il punto ideale corrente, a quota
+- **La palla persa resta nel mondo** (`retireBall`): al confine di respawn il suo stato fisico
+  completo (posizione, orientamento, velocità lineare e angolare) passa a un corpo del **deposito
+  dei palloni a terra** (`pallone_a_terra_1…8` in `athlete.xml`: stessi massa, raggio, inerzia e
+  parametri di contatto). Da lì continua il suo moto: rimbalza, prende effetto, rotola e rallenta
+  fino a fermarsi, urta il corpo dell'atleta o gli altri palloni a terra. Il passaggio è senza salti
+  (stato copiato bit per bit, verificato nei test). Unica forza esterna: la resistenza dell'aria
+  (`applyGroundBallDrag`, F = −½·ρ·Cd·A·|v|·v, ρ = 1,2 kg/m³, Cd = 0,47, `ball.airDensity` /
+  `ball.dragCoefficient`). I corpi inattivi del deposito sono parcheggiati fermi a 50 m di quota
+  con gravità compensata e non sono disegnati; con il deposito pieno (8 palloni) la nona palla persa
+  ricicla il pallone a terra più vecchio. Il reset esplicito riparcheggia tutto il deposito.
+- **Nuova palla** (`respawnBall`): il corpo `pallone`, ormai libero dalla palla persa, diventa la
+  nuova palla con i parametri di contatto del palleggio (`setBallLoose(false)`); `retireBall` e
+  `respawnBall` sono le uniche scritture dirette dello stato del solver fuori dal reset, documentate
+  in `PhysicsEngine`. Il pallone viene posto fermo sopra il punto ideale corrente, a quota
   `catchHeight + g·t²/2` con `t = respawnFallTime = 0,85 s`, cioè 5,62 m: le braccia hanno il
   tempo di salire in ricezione con il margine configurato. La generazione cresce (`ballGeneration`)
-  e c'è sempre un solo pallone attivo. Lo stato `respawn` è atomico: la macchina vi entra e il
+  e c'è sempre un solo pallone attivo (in gioco); le palle perse sono corpi passivi. Lo stato `respawn` è atomico: la macchina vi entra e il
   simulatore pone la nuova palla nello stesso tick (`BALL_RESPAWNED`).
 - **Cosa non viene azzerato**: atleta (posa e moto), tempo globale, telemetria, cicli e registro
   delle transizioni, generatori di target e deriva. Pausa e reset esplicito restano deterministici:
   la history profonda conserva la fase del recupero e il reset riporta generazione 1 e conteggi a 0.
 - **Eventi** (`telemetry.ballEvents`, export JSON): `{tick, time, generation, event: 'lost' |
-  'grounded' | 'respawned', reason?, position}`.
+  'grounded' | 'retired' | 'respawned', reason?, position}`; in `retired` `reason` è il corpo del
+  deposito che continua la palla persa.
+
+### Pallone da pallavolo libero (classe `pallone_rimbalzo`)
+
+| Grandezza | Valore | Origine |
+| --- | --- | --- |
+| Massa, raggio | 0,27 kg, 0,105 m (guscio sottile) | regolamento FIVB: 260–280 g, circonferenza 65–67 cm |
+| Contatto | `solref = -150000 -80` (rigidezza e smorzamento diretti), `solimp = 0,95 0,99 0,001` | tarato con prove di caduta nel solver |
+| Coefficiente di restituzione sul pavimento | 0,75–0,77 a 2–4,4 m/s (prova di caduta); 0,71–0,77 al primo rimbalzo delle palle perse (5,7–8,2 m/s) | valore tipico di un pallone da pallavolo su parquet: 0,7–0,8 |
+| Durata del contatto | 7–9 ms | pochi millisecondi, come un pallone gonfiato |
+| Attrito | radente 0,6; torsionale 0,005 m; rotolamento 0,002 m (`condim 6`) | pallone su parquet; il rotolamento è un valore efficace (~2 % del raggio) |
+| Aria | resistenza quadratica, Cd 0,47 | solo palloni a terra (il palleggio resta balistico come da specifica) |
+
 
 ## 8. Interfaccia (italiano)
 
@@ -255,10 +283,11 @@ juggle
 | Unità del modulo generico (`tests/planarMotion.test.ts`, 16 test) | avanti, indietro, laterali, diagonali, 37° e 253°; locale/mondo con yaw 1,1 rad; accelerazione, frenata, inversione continue; `goTo` senza sorpasso; rotazione breve tra 3,0 e −3,0 rad; `travel`, `point`, `rate`; due istanze indipendenti; un'integrazione per tick; pausa e reset deterministici; NaN e corpo bloccato |
 | Intercettazione, deriva, IK della gamba (`tests/intercept.test.ts`) | radice discendente; bersaglio ruotato con lo yaw; `unreachable` e `noPrediction` senza NaN; deriva riproducibile e troncata; FK della gamba = bersaglio; piede in appoggio che arretra a −1,2 m/s |
 | Solver reale (`tests/locomotion.test.ts`) | rotazione fisica a 0,8 rad (testa compresa), traslazione locale > 0,8 m nella direzione giusta con errore < 5 cm, entrambi i piedi a terra; punto ideale = posa ⊕ offset; 20 s di palleggio con deriva > 0,1 m/s, ricezione < 0,1 m dal punto ideale, presa solo dopo contatto, balistica entro 1e-6, nessuna assistenza in volo |
-| Recupero (`tests/recovery.test.ts`) | due perdite forzate consecutive: braccia sempre `lowering → rest → recover` (mai alzate in ricezione) e palmi sotto 1,0 m per tutta la fase `recover`, caduta fino a z < r + 2 cm, nuova palla sopra il punto ideale (z > 5 m), ripresa con rilancio riuscito; nessuna presa o forza a palla persa, tempo continuo, atleta non riportato all'origine; pausa in caduta, a terra e subito dopo la comparsa con traiettoria identica a quella senza pause |
-| Validazione 60 s (`npm run validate` → `results.json`) | 34 rilanci, 0 palle perse; ricezione 7–17 mm dal punto ideale; percorso del bacino 10,6 m, 0,06–0,45 m per volo; inseguimento del riferimento ≤ 1,1 cm; tutti i criteri superati (dettagli in VALIDATION) |
-| Locomozione e recupero (`npm run validate` → `locomotion.json`) | direzioni a regime entro 0,8° (yaw 0,6 rad); rotazione 0,60 → −2,60 rad lungo il percorso breve (+3,08 rad), errore finale 0,001 rad; palleggio automatico con yaw 2,0 e −2,8 rad: 23 rilanci ciascuno, 0 perdite, ricezione ≤ 17 mm; 4 rilanci irraggiungibili in 60 s → braccia mai alzate, palmi sempre bassi anche alla perdita, 4 cadute (0,18–0,42 s), 4 nuove palle dopo 0,3 s, primo contatto 0,86 s dopo la comparsa, stato sempre `running` |
-| Smoke in Chromium (`npm run smoke`) | modalità manuale dai controlli: direzione 37° nel mondo misurata a 37,3°, yaw 90,0°; scenario «palla irraggiungibile» dal pulsante: persa → nuova palla → ripresa; screenshot `screenshot-manuale.png`, `screenshot-recupero.png` |
+| Recupero (`tests/recovery.test.ts`) | due perdite forzate consecutive: braccia sempre `lowering → rest → recover` (mai alzate in ricezione) e palmi sotto 1,0 m per tutta la fase `recover`, caduta fino a z < r + 2 cm, nuova palla sopra il punto ideale (z > 5 m), ripresa con rilancio riuscito; la palla persa resta nel deposito e continua a rimbalzare (≥ 1 nuovo contatto col pavimento e risalita oltre 0,3 m mentre la nuova palla viene ripresa), reset che svuota il deposito; nessuna presa o forza a palla persa, tempo continuo, atleta non riportato all'origine; pausa in caduta, a terra e subito dopo la comparsa con traiettoria identica a quella senza pause |
+| Solver reale, pallone libero (`tests/solver.test.ts`) | caduta da 2,5 m: una sola coppia pallone-pavimento, restituzione 0,70–0,80 e contatto 5–12 ms nei primi 3 rimbalzi; passaggio al deposito con stato identico, moto libero con ≥ 2 rimbalzi, parcheggiati fermi, riciclo del più vecchio con il deposito pieno, reset; parametri di contatto elastici a palla persa e del palleggio alla nuova palla |
+| Validazione 60 s (`npm run validate` → `results.json`) | 34 rilanci, 0 palle perse; ricezione 6–16 mm dal punto ideale; percorso del bacino 10,6 m, 0,06–0,45 m per volo; inseguimento del riferimento ≤ 1,4 cm; tutti i criteri superati (dettagli in VALIDATION) |
+| Locomozione e recupero (`npm run validate` → `locomotion.json`) | direzioni a regime entro 0,8° (yaw 0,6 rad); rotazione 0,60 → −2,60 rad lungo il percorso breve (+3,08 rad), errore finale 0,001 rad; palleggio automatico con yaw 2,0 e −2,8 rad: 23 rilanci ciascuno, 0 perdite, ricezione ≤ 16 mm; 4 rilanci irraggiungibili in 60 s → braccia mai alzate, palmi sempre bassi anche alla perdita, 4 cadute (0,19–0,41 s), 4 nuove palle dopo 0,3 s, primo contatto 0,86 s dopo la comparsa, stato sempre `running`; le 4 palle perse restano nel mondo: restituzione al primo rimbalzo 0,71–0,77, 11–12 rimbalzi, apice dopo il primo rimbalzo 0,86–1,77 m, a fine prova a 10–37 m dal punto di perdita (deriva forzata ~3,4 m/s, nessuna parete) |
+| Smoke in Chromium (`npm run smoke`) | modalità manuale dai controlli: direzione 37° nel mondo misurata a 37,3°, yaw 90,0°; scenario «palla irraggiungibile» dal pulsante: persa → nuova palla → ripresa; la palla persa resta visibile nella scena e contata nel pannello («Palloni persi in campo»); screenshot `screenshot-manuale.png`, `screenshot-recupero.png`, `screenshot-palloni-a-terra.png` (palla persa a metà rimbalzo mentre scende la nuova) |
 
 ## 10. Limiti biomeccanici e di modello (dichiarati)
 
@@ -274,14 +303,25 @@ juggle
   il piede ruota sul suolo per attrito.
 - Inseguimento e deriva sono artifici di controllo dichiarati: il riferimento orizzontale in presa
   viene inseguito dall'assistenza (≤ 40 N, solo con presa attiva), come prima del task.
-- Il respawn ricicla il corpo fisico del pallone: è una scrittura diretta dello stato, ammessa solo
-  dopo che la palla precedente ha toccato il pavimento ed è rimasta a terra per `groundDwell`
-  (0,3 s). Non esiste un respawn per solo tempo: una palla persa che non raggiunge il pavimento
+- Il modello MuJoCo è statico: le palle perse non sono corpi creati al volo ma un deposito di 8 corpi
+  predefiniti. Al confine di respawn lo stato della palla persa passa a un corpo del deposito e il
+  corpo `pallone` diventa la nuova palla: sono scritture dirette dello stato, ammesse solo dopo che
+  la palla precedente ha toccato il pavimento ed è rimasta a terra per `groundDwell` (0,3 s). Oltre
+  8 palle perse si ricicla la più vecchia. Le statistiche del modello (`<statistic>`) sono fissate a
+  quelle del solo atleta con il pallone, così la scala delle tolleranze del solver non cambia; i 48
+  gradi di libertà in più del deposito introducono comunque differenze di arrotondamento (~1e-12 m
+  dopo 6 s) che il palleggio, caotico, amplifica in 60 s: i numeri della validazione differiscono
+  di poco dalla versione precedente, con gli stessi esiti.
+- Pallone libero: nessuna parete né rete, quindi le palle perse con molta velocità orizzontale
+  rotolano lontano (fino a ~37 m nello scenario forzato; il pavimento disegnato è di 80 m). Effetto
+  Magnus e deformazione del pallone non sono modellati; la restituzione non dipende dalla pressione
+  di gonfiaggio. Non esiste un respawn per solo tempo: una palla persa che non raggiunge il pavimento
   (es. ferma sul corpo) resta in `dropping` finché la fisica non la porta a terra, senza
   teletrasporti né forze aggiuntive.
 - Il finecorsa dell'adduzione di spalla è ora rigido come quello dei polsi (`solreflimit 0,004 s`).
   Nelle frenate più asimmetriche, che la deriva rende più frequenti, il vincolo di presa stringe i
   palmi verso l'interno: con il valore predefinito (0,02 s) la spalla compenetrava il finecorsa fino
-  a ~0,09 rad, ora al massimo 0,014 rad. Il controllo `jointLimits < 0,05 rad` è invariato. In 60 s
-  la presa ha superato una volta il limite di forza (411 N contro 400 N): è stata rilasciata in
-  anticipo e il rilancio è comunque riuscito.
+  a ~0,09 rad, ora al massimo 0,018 rad. Il controllo `jointLimits < 0,05 rad` è invariato. Nella
+  validazione di 60 s la presa resta sotto il limite di forza (picco 398 N contro 400 N); nella
+  versione precedente lo aveva superato una volta (411 N), con rilascio anticipato e rilancio
+  comunque riuscito.

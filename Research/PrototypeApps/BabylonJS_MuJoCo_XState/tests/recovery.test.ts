@@ -77,8 +77,26 @@ describe('recupero del pallone perso (solver reale)', () => {
       expect(spawned.z).toBeGreaterThan(5);
       expect(sim.telemetry.ballEvents.last()!.event).toBe('respawned');
       expect(sim.phase).toBe('rest');
+      // La palla persa non scompare: è nel deposito dei palloni a terra e continua il suo moto.
+      expect(sim.status().groundBalls).toBe(k);
+      const retired = e.groundBalls().find((b) => b.generation === k)!;
+      expect(retired).toBeDefined();
+      let touchdowns = 0;
+      let onFloor = retired.position.z < r + 0.002;
+      let maxZ = retired.position.z;
+      const followRetired = () => {
+        checks();
+        const b = e.groundBalls().find((g) => g.generation === k)!;
+        const on = b.position.z < r + 0.002;
+        if (on && !onFloor) touchdowns++;
+        onFloor = on;
+        maxZ = Math.max(maxZ, b.position.z);
+      };
       // 3) La nuova palla viene ricevuta e rilanciata (presa solo dopo il contatto reale).
-      runUntil(sim, () => (sim.telemetry.cycles.last()?.generation ?? 0) === k + 1, 6, checks);
+      runUntil(sim, () => (sim.telemetry.cycles.last()?.generation ?? 0) === k + 1, 6, followRetired);
+      // Nel frattempo la palla persa ha continuato a rimbalzare sul pavimento (nessuna forza oltre all'aria).
+      expect(touchdowns).toBeGreaterThanOrEqual(1);
+      expect(maxZ).toBeGreaterThan(0.3);
       const resumed = sim.telemetry.cycles.last()!;
       expect(resumed.lost).toBe(false);
       expect(resumed.assisted).toBe(true);
@@ -100,8 +118,13 @@ describe('recupero del pallone perso (solver reale)', () => {
     expect(sim.lostBallForceViolations).toBe(0);
     expect(sim.flightAssistViolations).toBe(0);
     expect(sim.telemetry.ballEvents.toArray().map((b) => b.event)).toEqual([
-      'lost', 'grounded', 'respawned', 'lost', 'grounded', 'respawned',
+      'lost', 'grounded', 'retired', 'respawned', 'lost', 'grounded', 'retired', 'respawned',
     ]);
+    // Due palle perse ancora nel mondo, ferme o in moto libero, oltre alla palla in gioco.
+    expect(e.groundBalls().map((b) => b.generation)).toEqual([1, 2]);
+    // Il reset esplicito toglie i palloni a terra.
+    sim.reset();
+    expect(sim.status().groundBalls).toBe(0);
     sim.dispose();
   });
 

@@ -76,6 +76,7 @@ export const it = {
   generation: 'n.',
   inPlay: 'in gioco',
   lossesRespawns: 'Palle perse / nuove palle',
+  groundBalls: 'Palloni persi in campo',
   lastLoss: 'ultima perdita',
   lossReasons: {
     missed: 'mancata dalle mani',

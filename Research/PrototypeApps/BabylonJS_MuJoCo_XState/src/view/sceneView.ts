@@ -87,6 +87,9 @@ export interface MjPoint {
 }
 
 /** Errore lanciato quando WebGL non è disponibile: l'interfaccia lo mostra come stato leggibile. */
+/** Lato del pavimento disegnato [m] (parquet: una ripetizione della texture ogni 2 m). */
+const FLOOR_SIZE = 80;
+
 export class WebGLUnavailableError extends Error {}
 
 /** Texture per parte del corpo: funzione di superficie, risoluzione e lato del texel [mm]. */
@@ -106,7 +109,7 @@ function skinFor(name: string, size: number[]): SkinSpec | null {
   const circ = 2 * Math.PI * r;
   const tube = (shader: SurfaceShader, w = 256, h = 256): SkinSpec => ({ shader, size: [w, h], extent: [circ, len] });
   const ball = (shader: SurfaceShader, w: number, h: number): SkinSpec => ({ shader, size: [w, h], extent: [circ, Math.PI * r] });
-  if (name === 'g_pallone') return { ...ball(volleyballShader, 1024, 512), specular: 0.25, bump: 1.2 };
+  if (name === 'g_pallone' || name.startsWith('g_pallone_a_terra_')) return { ...ball(volleyballShader, 1024, 512), specular: 0.25, bump: 1.2 };
   if (name === 'g_testa') return ball(headShader, 512, 256);
   if (name === 'g_visiera') return { shader: visorShader, size: [64, 64], extent: [100, 100], specular: 0.9 };
   if (name === 'g_tronco') return tube(torsoShader, 512, 512);
@@ -161,6 +164,8 @@ export class SceneView {
   /** Nodo radice in coordinate MuJoCo (Z-up). */
   private readonly root: TransformNode;
   private readonly geomMeshes: { id: number; mesh: Mesh }[] = [];
+  /** Mesh dei palloni a terra (deposito), mostrate solo se il corpo è attivo. */
+  private readonly groundBallMeshes: { body: number; mesh: Mesh }[] = [];
   private readonly bodyMaterials: StandardMaterial[] = [];
   private readonly jointMarkers: { joint: number; mesh: Mesh }[] = [];
   private boneLines: LinesMesh;
@@ -316,8 +321,8 @@ export class SceneView {
       let mesh: Mesh;
       switch (type[g]) {
         case GEOM_PLANE:
-          // Il piano MuJoCo è infinito: si disegna un quadrato di 12 m.
-          mesh = axisYtoZ(CreateGround(name, { width: 12, height: 12, subdivisions: 1 }, this.scene));
+          // Il piano MuJoCo è infinito: si disegna un quadrato di 80 m (i palloni persi rotolano lontano).
+          mesh = axisYtoZ(CreateGround(name, { width: FLOOR_SIZE, height: FLOOR_SIZE, subdivisions: 1 }, this.scene));
           break;
         case GEOM_SPHERE:
           mesh = axisYtoZ(CreateSphere(name, { diameter: 2 * s[0], segments: 32 }, this.scene));
@@ -345,13 +350,14 @@ export class SceneView {
       mesh.rotationQuaternion = new Quaternion();
       mesh.isPickable = false;
       const isFloor = type[g] === GEOM_PLANE;
-      const isBall = this.engine.ballGeomId === g;
+      const groundBall = this.engine.isGroundBallBody((m.geom_bodyid as Int32Array)[g]);
+      const isBall = this.engine.ballGeomId === g || groundBall;
       const mat = new StandardMaterial(`mat_${name}`, this.scene);
       mat.specularColor = new Color3(0.08, 0.08, 0.08);
       mat.specularPower = 24;
       if (isFloor) {
         const tex = this.texturesFor('parquet', { shader: floorShader, size: [1024, 1024], extent: [2000, 2000] }, PLANAR_MAP, true);
-        tex.albedo.uScale = tex.albedo.vScale = tex.normal.uScale = tex.normal.vScale = 6;
+        tex.albedo.uScale = tex.albedo.vScale = tex.normal.uScale = tex.normal.vScale = FLOOR_SIZE / 2;
         mat.diffuseTexture = tex.albedo;
         mat.bumpTexture = tex.normal;
         mat.specularColor = new Color3(0.35, 0.3, 0.25); // vernice lucida del parquet
@@ -379,7 +385,8 @@ export class SceneView {
             spec.shader = inBodyFrame(spec.shader, quat, pos, type[g] === GEOM_CAPSULE);
           }
           // Sinistra e destra hanno stessa forma e stesso frame: texture condivisa.
-          const key = `${name.replace(/_(sx|dx)$/, '')}|${Array.from(quat, (q) => q.toFixed(3)).join(',')}`;
+          // I palloni a terra condividono la texture del pallone attivo.
+          const key = `${name.replace(/_(sx|dx)$/, '').replace(/_a_terra_\d+$/, '')}|${Array.from(quat, (q) => q.toFixed(3)).join(',')}`;
           const tex = this.texturesFor(key, spec, map, false);
           mat.diffuseTexture = tex.albedo;
           mat.bumpTexture = tex.normal;
@@ -392,6 +399,11 @@ export class SceneView {
       }
       mesh.material = mat;
       this.geomMeshes.push({ id: g, mesh });
+      if (groundBall) {
+        // Visibile solo quando il corpo del deposito è attivo (palla persa ancora nel mondo).
+        this.groundBallMeshes.push({ body: (m.geom_bodyid as Int32Array)[g], mesh });
+        mesh.setEnabled(false);
+      }
     }
   }
 
@@ -618,6 +630,10 @@ export class SceneView {
     for (const { id, mesh } of this.geomMeshes) {
       mesh.position.set(xpos[id * 3], xpos[id * 3 + 1], xpos[id * 3 + 2]);
       quatFromMat(xmat.subarray(id * 9, id * 9 + 9), mesh.rotationQuaternion!);
+    }
+    for (const { body, mesh } of this.groundBallMeshes) {
+      const on = this.engine.isGroundBallActive(body);
+      if (mesh.isEnabled() !== on) mesh.setEnabled(on);
     }
     const ball = this.engine.ballPosition();
     this.ballMarker.position.set(ball.x, ball.y, 0.003);

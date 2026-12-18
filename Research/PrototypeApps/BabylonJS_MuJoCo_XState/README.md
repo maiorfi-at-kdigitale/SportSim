@@ -108,7 +108,9 @@ Stati leggibili: caricamento WASM con messaggio, errore di caricamento (fatale),
 disponibile (messaggio esplicito), target irraggiungibile (arresto) e divergenza numerica (NaN/Inf o
 avvisi di instabilità di MuJoCo, stato di errore). Il pallone perso (mancato, a terra, o rilancio
 fallito per contatto oltre 200 ms) **non** ferma più la simulazione: l'HUD mostra la caduta, l'arrivo
-a terra e la nuova palla, e il palleggio riprende. Atleta, tempo e storico non vengono mai azzerati
+a terra e la nuova palla, e il palleggio riprende. La palla persa non scompare: rimbalza e rotola
+come un pallone da pallavolo (restituzione ~0,75, attrito, rotolamento, aria) e resta nella scena;
+il pannello conta i «Palloni persi in campo». Atleta, tempo e storico non vengono mai azzerati
 da soli: il reset completo resta esplicito (**Reset**). Il cambio di scheda (tab nascosta) mette in
 pausa.
 
@@ -199,8 +201,9 @@ sim
 - **Pallone**: `rising` → `falling` all'apice; in `handling` la regione balistica non esiste e il
   registro riporta lo stato «held».
 - **Recupero**: pallone sotto la quota minima senza mani → `dropping` (caduta fisica, nessuna presa
-  né forza); contatto col pavimento → `grounded`; dopo 0,3 s → `respawn`, in cui il simulatore pone
-  la nuova palla e invia `BALL_RESPAWNED` → `free` (pallone in discesa, braccia a riposo). Anche un
+  né forza; da qui il pallone rimbalza elastico); contatto col pavimento → `grounded`; dopo 0,3 s →
+  `respawn`, in cui il simulatore passa la palla persa, con il suo moto, al deposito dei palloni a
+  terra (dove continua a rimbalzare e rotolare), pone la nuova palla e invia `BALL_RESPAWNED` → `free` (pallone in discesa, braccia a riposo). Anche un
   contatto oltre il timeout (rilancio fallito) porta a `dropping`. La regione `locomotion` resta il
   passo della corsa (appoggi e voli); la locomozione nel piano non ha stati propri: la sua politica
   dipende dalla fase delle braccia (vedi LOCOMOZIONE.md).
@@ -297,6 +300,7 @@ La vista è **non autorevole**: a ogni frame copia posizione e orientamento di o
 | deriva orizzontale per rilancio | σ 0,12 m/s per asse, modulo ≤ 0,30 m/s, seme 20261216 | `juggle.drift`; scenario forzato 2,0 m/s (`forcedSpeed`) |
 | locomozione | corsa 2,5 m/s, ricezione 1,2 m/s, manuale 2 m/s | `locomotion.policies` (`run`/`receive`/`hold`), `locomotion.manual`; limiti di accelerazione e yaw in LOCOMOZIONE.md |
 | nuova palla | quota 5,62 m (caduta di 0,85 s fino alla presa), attesa a terra 0,3 s | `ball.respawnFallTime`, `ball.groundDwell` (nessun respawn senza contatto col pavimento) |
+| palla persa (pallone libero) | restituzione 0,75–0,77, attrito 0,6, rotolamento 0,002 m, aria Cd 0,47; fino a 8 palloni a terra | classe `pallone_rimbalzo` e corpi `pallone_a_terra_N` in `athlete.xml`; `ball.airDensity`, `ball.dragCoefficient` |
 | discesa / risalita braccia / margine | 0,45 s / 0,45 s / 0,25 s | `lowerDuration`, `raiseDuration`, `prepMargin` |
 | posa di riposo delle braccia | abd 0,22, flex 0,05, gomito 0,45 rad; oscillazione ±0,15 rad | `restArm`, `restArmSwing` (in controfase con le gambe) |
 | quota di presa / frenata / spinta | 2,08 m / 0,10 m / 0,16 m | centro pallone |
@@ -418,7 +422,7 @@ esplicite, limitate alla fase di contatto e registrate per ogni ciclo:
    sospeso (niente doppio conteggio) e viene ripristinato appena le superfici si separano dopo il
    rilascio.
    *Limite di forza*: 400 N (misurati dall'accelerazione del pallone calcolata dal solver; picchi
-   osservati 211–411 N; con la deriva del rilancio il limite è stato superato una volta in 60 s, con rilascio anticipato e rilancio comunque riuscito). *Rilascio*: quando la velocità verticale misurata
+   osservati 211–398 N in 60 s; con la deriva del rilancio il limite può essere superato, con rilascio anticipato e rilancio comunque riuscito). *Rilascio*: quando la velocità verticale misurata
    raggiunge quella necessaria per il target del ciclo (con anticipo di mezzo passo). *Durata*:
    misurata dai contatti/vincoli effettivi, 71–87 ms nella validazione; oltre 200 ms →
    «rilancio fallito»: il pallone è perso e recuperato.
@@ -429,12 +433,13 @@ esplicite, limitate alla fase di contatto e registrate per ogni ciclo:
    la insegue spostandosi. La forza è un PD
    più la compensazione della spinta orizzontale del vincolo di presa misurata al passo
    precedente. Con la schiena inclinata quella spinta vale qualche newton e, non compensata,
-   spostava la ricaduta di 10–18 cm. Impulso registrato per ciclo 0,15–0,42 N·s (deriva inclusa), contro
+   spostava la ricaduta di 10–18 cm. Impulso registrato per ciclo 0,15–0,37 N·s (deriva inclusa), contro
    ≈ 4 N·s di impulso verticale fornito dalle braccia.
 
 In volo nessuna forza esterna e nessun vincolo agiscono sul pallone (verificato a ogni tick:
-0 tick violati su 57 240 di volo; accelerazione del pallone = g entro 1e-14 m/s²). Lo stesso vale a
-pallone perso, durante la caduta e fino alla comparsa della nuova palla.
+0 tick violati su 57 228 di volo; accelerazione del pallone = g entro 1e-14 m/s²). Lo stesso vale a
+pallone perso, durante la caduta e fino alla comparsa della nuova palla. Sui palloni a terra (palle
+perse già passate al deposito) agisce solo la resistenza dell'aria.
 
 ## Cinematica inversa generica (volontà sui nodi)
 

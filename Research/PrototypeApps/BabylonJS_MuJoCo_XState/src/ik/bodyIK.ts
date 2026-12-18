@@ -284,7 +284,7 @@ export class BodyIK {
 
   /**
    * Coppie di segmenti del corpo che il modello fa collidere (stessi filtri del solver: contype/
-   * conaffinity, padre-figlio, esclusioni esplicite). Il pallone e il pavimento non sono inclusi:
+   * conaffinity, padre-figlio, esclusioni esplicite). Pallone, palloni a terra e pavimento non sono inclusi:
    * il contatto con loro è voluto (presa, appoggio) ed è gestito dal solver fisico.
    */
   private collectPairs(): void {
@@ -297,11 +297,12 @@ export class BodyIK {
     const sig = m.exclude_signature as Int32Array;
     for (let i = 0; i < m.nexclude; i++) excl.add(sig[i]);
     const ball = this.engine.ballBodyId;
+    const notBody = (b: number) => b === 0 || b === ball || this.engine.isGroundBallBody(b);
     for (let a = 0; a < m.ngeom; a++) {
       for (let b = a + 1; b < m.ngeom; b++) {
         const A = gb[a];
         const B = gb[b];
-        if (A === 0 || B === 0 || A === ball || B === ball || A === B) continue;
+        if (notBody(A) || notBody(B) || A === B) continue;
         if (!((ct[a] & ca[b]) || (ct[b] & ca[a]))) continue;
         if (parent[A] === B || parent[B] === A) continue;
         const lo = Math.min(A, B);
@@ -625,7 +626,7 @@ export class BodyIK {
     if (site >= 0) return { site, body: this.engine.mv.i32('site_bodyid')[site] };
     const body = mj.mj_name2id(this.m, mj.mjtObj.mjOBJ_BODY.value, name);
     if (body < 0) throw new Error(`Nodo "${name}" assente nel modello`);
-    if (body === this.engine.ballBodyId) throw new Error('Il pallone non appartiene al corpo');
+    if (body === this.engine.ballBodyId || this.engine.isGroundBallBody(body)) throw new Error('Il pallone non appartiene al corpo');
     return { site: -1, body };
   }
 

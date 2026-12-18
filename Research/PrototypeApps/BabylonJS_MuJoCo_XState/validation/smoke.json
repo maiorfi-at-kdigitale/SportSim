@@ -1,6 +1,6 @@
 {
   "url": "http://127.0.0.1:4174/",
-  "startedAt": "2026-12-16T11:55:51.767Z",
+  "startedAt": "2026-12-18T15:33:57.981Z",
   "checks": {
     "wasmInitializedAndModelLoaded": true,
     "sceneCanvasVisible": true,
@@ -17,6 +17,7 @@
     "transitionsLogged": true,
     "autoLocomotionMovesBody": true,
     "recoveryViaUi": true,
+    "lostBallStaysInWorld": true,
     "manualDirectionAndYaw": true,
     "backToAuto": true,
     "pauseFreezesTime": true,
@@ -33,56 +34,90 @@
   },
   "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/160.0.8195.19 Safari/537.36",
   "firstTabFocus": "BUTTON:Avvia",
-  "screenshotApexBallZ": 5.184102381684631,
+  "screenshotApexBallZ": 5.286687621152265,
   "screenshotTargetZ": 5.552100108677297,
   "screenshotArms": "A riposo lungo i fianchi",
   "contactPhase": "Contatto (frenata)",
   "contactArmsHudWhilePaused": "Contatto (frenata)",
-  "contactLocomotionHudWhilePaused": "Appoggio destro · spinta",
+  "contactLocomotionHudWhilePaused": "Appoggio destro · ammortizzazione",
   "gazeHudAtContact": "realizzabile",
-  "fpsObserved": 2,
-  "cyclesAfterRun": 3,
+  "fpsObserved": 3,
+  "cyclesAfterRun": 2,
   "stateTree": {
     "activeLeaves": [
-      "● flightAfterRight · volo (attivo)",
+      "● flightAfterLeft · volo (attivo)",
       "● falling · in discesa (attivo)",
-      "● raising · risalita in ricezione (attivo)"
+      "● anticipate · pronte, sincronizzazione (attivo)"
     ],
     "transitionsShown": 8,
-    "locomotionHud": "Volo (dopo il destro)"
+    "locomotionHud": "Volo (dopo il sinistro)"
   },
   "cycleTargets": [
     5.236,
-    5.552,
-    5.112
+    5.552
   ],
   "locomotion": {
-    "hudPos": "x -0.44 m · y 0.54 m",
+    "hudPos": "x -0.53 m · y 0.27 m",
     "hudMode": "automatica (inseguimento)",
-    "maxBodyTravel": 0.41001060571304787,
-    "maxCatchOffset": 0.012259179108405797,
+    "maxBodyTravel": 0.4100106057129219,
+    "maxCatchOffset": 0.010263474565332926,
     "losses": 0
   },
   "recoveryHudLost": "n. 1 · Persa · in caduta",
   "recoveryHudNewBall": "n. 2 · in gioco",
+  "groundBallsAtShot": {
+    "balls": [
+      {
+        "x": 5.409456178279582,
+        "y": -1.9946049917249262,
+        "z": 1.826081614925701
+      }
+    ],
+    "activeBall": {
+      "x": 2.374183591573608,
+      "y": -1.2817932997013861,
+      "z": 4.833166689999999
+    },
+    "athlete": {
+      "x": 2.346578913354422,
+      "y": -1.2820307258859989,
+      "yaw": -0.004107327235120563
+    }
+  },
   "recoveryHudLosses": "1 / 1",
+  "recoveryHudGroundBalls": "1",
   "recovery": {
     "state": "running",
     "events": [
       "lost",
       "grounded",
+      "retired",
       "respawned"
     ],
-    "violations": 0
+    "violations": 0,
+    "groundBalls": [
+      {
+        "name": "pallone_a_terra_1",
+        "generation": 1,
+        "position": {
+          "x": 11.252916883798951,
+          "y": -3.0527005542483234,
+          "z": 0.3120086202397456
+        }
+      }
+    ],
+    "visibleGroundBallMeshes": [
+      "g_pallone_a_terra_1"
+    ]
   },
   "manual": {
-    "dx": 1.205399241587873,
-    "dy": 0.9087916794385908,
-    "dirDeg": 37.01388876706528,
-    "yawDeg": 89.92952502081214,
+    "dx": 1.1294593684781082,
+    "dy": 0.8515199328902965,
+    "dirDeg": 37.01330394933563,
+    "yawDeg": 90.04585131310732,
     "hudYaw": "90°",
     "hudDirection": "37°"
   },
   "ok": true,
-  "finishedAt": "2026-12-16T11:58:12.711Z"
+  "finishedAt": "2026-12-18T15:36:54.634Z"
 }

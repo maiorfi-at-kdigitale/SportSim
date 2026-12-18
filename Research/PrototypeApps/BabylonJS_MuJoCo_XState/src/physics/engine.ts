@@ -47,6 +47,33 @@ export interface ContactObservation {
 }
 
 
+/** Corpo del deposito dei palloni a terra (vedi `athlete.xml`). */
+export interface GroundBallSlot {
+  name: string;
+  bodyId: number;
+  geomId: number;
+  qposAdr: number;
+  dofAdr: number;
+}
+
+/** Stato di un pallone a terra attivo (in moto libero nel mondo). */
+export interface GroundBallState {
+  name: string;
+  /** Generazione della palla persa che il corpo sta continuando. */
+  generation: number;
+  position: Vec3;
+  velocity: Vec3;
+}
+
+/** Parametri di contatto di un geom (copiati tra pallone attivo e classe `pallone_rimbalzo`). */
+interface GeomContactParams {
+  priority: number;
+  condim: number;
+  friction: number[];
+  solref: number[];
+  solimp: number[];
+}
+
 /**
  * Involucro del solver MuJoCo WASM: caricamento modello, passo fisso, contatti,
  * attuazione e snapshot. Tutti gli indici sono risolti per nome dal modello compilato.
@@ -74,6 +101,14 @@ export class PhysicsEngine {
   /** Gravità del modello (costante: il prototipo non modifica `opt`). */
   private readonly gravity: Float64Array;
   private disposed = false;
+  /** Deposito dei palloni a terra, nell'ordine del modello. */
+  readonly groundSlots: readonly GroundBallSlot[];
+  /** Slot attivi, dal più vecchio al più recente, con la generazione della palla che continuano. */
+  private groundActive: { slot: number; generation: number }[] = [];
+  /** Parametri di contatto del pallone in palleggio e del pallone libero (classe `pallone_rimbalzo`). */
+  private readonly ballContactHeld: GeomContactParams;
+  private readonly ballContactLoose: GeomContactParams;
+  private ballLoose = false;
   /**
    * Ultimo conteggio degli avvisi di instabilità, valido finché il solver avanza regolarmente.
    * Leggere `data.warning` costa 8 chiamate embind: si rilegge solo quando serve (vedi `step`).
@@ -116,6 +151,17 @@ export class PhysicsEngine {
     const MJOBJ_TENDON = o.mjOBJ_TENDON.value;
     this.grips = [{ eqId: this.requireId(MJOBJ_EQUALITY, 'presa'), tendonId: this.requireId(MJOBJ_TENDON, 't_presa') }];
     for (let i = 0; i < m.nu; i++) this.actuatorIds.set(mj.mj_id2name(m, MJOBJ_ACTUATOR, i), i);
+    const slots: GroundBallSlot[] = [];
+    for (let k = 1; ; k++) {
+      const name = `pallone_a_terra_${k}`;
+      const bodyId = mj.mj_name2id(m, MJOBJ_BODY, name);
+      if (bodyId < 0) break;
+      const j = this.requireId(MJOBJ_JOINT, name);
+      slots.push({ name, bodyId, geomId: this.requireId(MJOBJ_GEOM, `g_${name}`), qposAdr: m.jnt_qposadr[j], dofAdr: m.jnt_dofadr[j] });
+    }
+    this.groundSlots = slots;
+    this.ballContactHeld = this.readContactParams(this.ballGeomId);
+    this.ballContactLoose = slots.length ? this.readContactParams(slots[0].geomId) : this.ballContactHeld;
     this.reset();
   }
 
@@ -145,9 +191,50 @@ export class PhysicsEngine {
     return this.model.opt.timestep;
   }
 
+  private readContactParams(g: number): GeomContactParams {
+    const mv = this.mv;
+    return {
+      priority: mv.i32('geom_priority')[g],
+      condim: mv.i32('geom_condim')[g],
+      friction: Array.from(mv.f64('geom_friction').subarray(g * 3, g * 3 + 3)),
+      solref: Array.from(mv.f64('geom_solref').subarray(g * 2, g * 2 + 2)),
+      solimp: Array.from(mv.f64('geom_solimp').subarray(g * 5, g * 5 + 5)),
+    };
+  }
+
+  private writeContactParams(g: number, p: GeomContactParams): void {
+    const mv = this.mv;
+    mv.i32('geom_priority')[g] = p.priority;
+    mv.i32('geom_condim')[g] = p.condim;
+    mv.f64('geom_friction').set(p.friction, g * 3);
+    mv.f64('geom_solref').set(p.solref, g * 2);
+    mv.f64('geom_solimp').set(p.solimp, g * 5);
+  }
+
+  /**
+   * Pallone libero (palla persa) o in palleggio. Da libero il pallone attivo usa in tutti i contatti
+   * i parametri della classe `pallone_rimbalzo` (rimbalzo elastico di un pallone da pallavolo); in
+   * palleggio quelli originali, su cui sono tarati contatto e presa con le mani. Il contatto col
+   * pavimento è sempre elastico (coppia esplicita nel modello).
+   */
+  setBallLoose(on: boolean): void {
+    if (on === this.ballLoose) return;
+    this.ballLoose = on;
+    this.writeContactParams(this.ballGeomId, on ? this.ballContactLoose : this.ballContactHeld);
+  }
+
+  get isBallLoose(): boolean {
+    return this.ballLoose;
+  }
+
   /** Stato iniziale del modello; il pallone (fermo) può essere posto in (ballX, ballY, ballHeight). */
   reset(ballHeight?: number, ballX?: number, ballY?: number): void {
     this.mj.mj_resetData(this.model, this.data);
+    // Deposito: tutti i palloni a terra tornano parcheggiati (qpos0 del modello, gravità compensata).
+    const gravcomp = this.mv.f64('body_gravcomp');
+    for (const s of this.groundSlots) gravcomp[s.bodyId] = 1;
+    this.groundActive = [];
+    this.setBallLoose(false);
     if (ballHeight !== undefined) this.dv.f64('qpos')[this.ballQposAdr + 2] = ballHeight;
     if (ballX !== undefined) this.dv.f64('qpos')[this.ballQposAdr] = ballX;
     if (ballY !== undefined) this.dv.f64('qpos')[this.ballQposAdr + 1] = ballY;
@@ -162,14 +249,86 @@ export class PhysicsEngine {
   }
 
   /**
-   * Nuova palla (confine di respawn): il corpo fisico del pallone viene riciclato e posto fermo in
-   * `p`, con orientamento neutro. Presa e forze esterne disattivate, contatto mani-pallone
-   * ripristinato. Unica scrittura diretta dello stato del solver fuori dal reset, documentata:
+   * La palla persa resta nel mondo: il suo stato fisico completo (posizione, orientamento, velocità
+   * lineare e angolare) passa a un corpo del deposito, identico per massa, raggio, inerzia e
+   * parametri di contatto, che da qui continua il moto libero (rimbalzi, effetto, rotolamento). Usa il
+   * primo corpo parcheggiato; con il deposito pieno ricicla il pallone a terra più vecchio.
+   * Restituisce il nome del corpo che continua la palla.
+   */
+  retireBall(generation: number): string | null {
+    if (!this.groundSlots.length) return null;
+    const used = new Set(this.groundActive.map((a) => a.slot));
+    let slot = this.groundSlots.findIndex((_, i) => !used.has(i));
+    if (slot < 0) slot = this.groundActive.shift()!.slot;
+    else this.groundActive = this.groundActive.filter((a) => a.slot !== slot);
+    const s = this.groundSlots[slot];
+    const q = this.dv.f64('qpos');
+    const v = this.dv.f64('qvel');
+    for (let k = 0; k < 7; k++) q[s.qposAdr + k] = q[this.ballQposAdr + k];
+    for (let k = 0; k < 6; k++) v[s.dofAdr + k] = v[this.ballDofAdr + k];
+    this.mv.f64('body_gravcomp')[s.bodyId] = 0;
+    this.groundActive.push({ slot, generation });
+    return s.name;
+  }
+
+  /**
+   * Resistenza aerodinamica dei palloni a terra attivi: F = -½·ρ·Cd·A·|v|·v sul centro di massa
+   * (forza esterna ricalcolata a ogni passo dalla velocità corrente). I corpi parcheggiati e il
+   * pallone attivo non ricevono forze (il palleggio resta balistico, come da specifica).
+   */
+  applyGroundBallDrag(airDensity: number, dragCoefficient: number, radius: number): void {
+    const v = this.dv.f64('qvel');
+    const x = this.dv.f64('xfrc_applied');
+    const k = 0.5 * airDensity * dragCoefficient * Math.PI * radius * radius;
+    for (const { slot } of this.groundActive) {
+      const s = this.groundSlots[slot];
+      const vx = v[s.dofAdr];
+      const vy = v[s.dofAdr + 1];
+      const vz = v[s.dofAdr + 2];
+      const c = -k * Math.hypot(vx, vy, vz);
+      const o = s.bodyId * 6;
+      x[o] = c * vx;
+      x[o + 1] = c * vy;
+      x[o + 2] = c * vz;
+    }
+  }
+
+  /** Palloni a terra attivi (dal più vecchio), con posizione e velocità correnti. */
+  groundBalls(): GroundBallState[] {
+    const q = this.dv.f64('qpos');
+    const v = this.dv.f64('qvel');
+    return this.groundActive.map(({ slot, generation }) => {
+      const s = this.groundSlots[slot];
+      return {
+        name: s.name,
+        generation,
+        position: { x: q[s.qposAdr], y: q[s.qposAdr + 1], z: q[s.qposAdr + 2] },
+        velocity: { x: v[s.dofAdr], y: v[s.dofAdr + 1], z: v[s.dofAdr + 2] },
+      };
+    });
+  }
+
+  /** Il corpo appartiene al deposito ed è attivo (in moto nel mondo). */
+  isGroundBallActive(bodyId: number): boolean {
+    return this.groundActive.some((a) => this.groundSlots[a.slot].bodyId === bodyId);
+  }
+
+  /** Il corpo appartiene al deposito dei palloni a terra. */
+  isGroundBallBody(bodyId: number): boolean {
+    return this.groundSlots.some((s) => s.bodyId === bodyId);
+  }
+
+  /**
+   * Nuova palla (confine di respawn): la palla persa è già passata al deposito (`retireBall`); il
+   * corpo `pallone` diventa la nuova palla, ferma in `p` con orientamento neutro e parametri di
+   * contatto del palleggio. Presa e forze esterne disattivate, contatto mani-pallone ripristinato.
+   * Con `retireBall`, unica scrittura diretta dello stato del solver fuori dal reset, documentata:
    * avviene solo quando la palla precedente è a terra e la macchina a stati è in `recovery.respawn`.
    */
   respawnBall(p: Vec3): void {
     const q = this.dv.f64('qpos');
     const v = this.dv.f64('qvel');
+    this.setBallLoose(false);
     const a = this.ballQposAdr;
     q[a] = p.x;
     q[a + 1] = p.y;

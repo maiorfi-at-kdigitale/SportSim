@@ -184,12 +184,35 @@ try {
   // Scenario verificabile dal pannello: palla resa irraggiungibile -> persa, a terra, nuova palla, ripresa.
   {
     const gen0 = await page.evaluate(() => window.__runtime.sim.ballGeneration);
+    // Per lo screenshot: pausa 0,4 s simulati dopo la comparsa della nuova palla (la palla persa
+    // rimbalza ancora vicino all'atleta). In SwiftShader l'attesa reale sarebbe di alcuni secondi.
+    await page.evaluate((g) => {
+      const rt = window.__runtime;
+      const sim = rt.sim;
+      const tick = sim.tick.bind(sim);
+      let spawnTick = -1;
+      sim.tick = () => {
+        const r = tick();
+        if (spawnTick < 0 && sim.ballGeneration > g) spawnTick = sim.engine.tick;
+        if (spawnTick >= 0 && sim.engine.tick - spawnTick >= 400 && !window.__groundShot) {
+          window.__groundShot = true;
+          rt.pause();
+        }
+        return r;
+      };
+    }, gen0);
     await page.getByTestId('btn-force-unreachable').click();
     await page.getByTestId('hud-ball-life').filter({ hasText: 'Persa' }).waitFor({ timeout: 90000 });
     result.recoveryHudLost = await hud('hud-ball-life');
     await page.screenshot({ path: new URL('screenshot-recupero.png', OUT).pathname });
-    await page.waitForFunction((g) => window.__runtime.sim.ballGeneration > g, gen0, { timeout: 60000 });
+    await page.waitForFunction(() => window.__groundShot === true && window.__runtime.sim.state === 'paused', null, { timeout: 60000 });
     result.recoveryHudNewBall = await hud('hud-ball-life');
+    await page.screenshot({ path: new URL('screenshot-palloni-a-terra.png', OUT).pathname });
+    result.groundBallsAtShot = await page.evaluate(() => {
+      const sim = window.__runtime.sim;
+      return { balls: sim.engine.groundBalls().map((b) => b.position), activeBall: sim.engine.ballPosition(), athlete: sim.root.measuredPose() };
+    });
+    await page.evaluate(() => window.__runtime.start());
     // La nuova palla viene ricevuta: un ciclo chiuso della nuova generazione.
     await page.waitForFunction(
       (g) => window.__runtime.sim.telemetry.cycles.toArray().some((c) => c.generation > g && !c.lost),
@@ -197,14 +220,30 @@ try {
       { timeout: 90000 },
     );
     result.recoveryHudLosses = await hud('hud-losses');
+    result.recoveryHudGroundBalls = await hud('hud-ground-balls');
     result.recovery = await page.evaluate(() => {
-      const sim = window.__runtime.sim;
-      return { state: sim.state, events: sim.telemetry.ballEvents.toArray().map((b) => b.event), violations: sim.lostBallForceViolations };
+      const rt = window.__runtime;
+      const sim = rt.sim;
+      const ground = sim.engine.groundBalls();
+      // Mesh visibili dei palloni a terra nella scena Babylon (solo i corpi del deposito attivi).
+      const visible = rt.view.scene.meshes.filter((m) => m.name.startsWith('g_pallone_a_terra_') && m.isEnabled()).map((m) => m.name);
+      return {
+        state: sim.state,
+        events: sim.telemetry.ballEvents.toArray().map((b) => b.event),
+        violations: sim.lostBallForceViolations,
+        groundBalls: ground.map((b) => ({ name: b.name, generation: b.generation, position: b.position })),
+        visibleGroundBallMeshes: visible,
+      };
     });
     result.checks.recoveryViaUi =
       result.recovery.state === 'running' &&
       result.recovery.violations === 0 &&
-      ['lost', 'grounded', 'respawned'].every((ev) => result.recovery.events.includes(ev));
+      ['lost', 'grounded', 'retired', 'respawned'].every((ev) => result.recovery.events.includes(ev));
+    // La palla persa resta nel mondo (deposito), visibile nella scena e contata nel pannello.
+    result.checks.lostBallStaysInWorld =
+      result.recovery.groundBalls.length >= 1 &&
+      result.recovery.visibleGroundBallMeshes.length === result.recovery.groundBalls.length &&
+      Number(result.recoveryHudGroundBalls) === result.recovery.groundBalls.length;
   }
 
   // Modalità manuale dai controlli: direzione continua 37° nel mondo, velocità 1 m/s, yaw fisso 90°.
