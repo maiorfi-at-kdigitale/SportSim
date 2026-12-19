@@ -9,7 +9,7 @@ import {
 import { validateFundamental } from '../fundamentals/contract';
 
 /** Fasi delle braccia con il pallone libero (sottomacchina `juggle.free.arms`). */
-export type ArmPhase = 'lowering' | 'rest' | 'raising' | 'anticipate';
+export type ArmPhase = 'lowering' | 'rest' | 'raising' | 'load' | 'anticipate' | 'land';
 /** Fasi con il pallone nelle mani (sottomacchina `juggle.handling`). */
 export type HandlingPhase = 'contact' | 'push' | 'release';
 /** Recupero della palla persa (sottomacchina `juggle.recovery`). */
@@ -59,6 +59,11 @@ export interface TickObservation {
    * posa di ricezione e restano nell'oscillazione della corsa (fase `rest`).
    */
   catchUnreachable: boolean;
+  /**
+   * Pallone irraggiungibile anche oltre la portata delle mani (distanza dal bersaglio del corpo
+   * maggiore di `reception.trackRange`): serve correre (`chase`). Assente = come `catchUnreachable`.
+   */
+  ballFar?: boolean;
   gait: GaitObservation;
   /**
    * Squadra: il pallone è in mano (contatto o presa) a un ALTRO uomo. Non è una perdita per nessuno
@@ -93,6 +98,10 @@ export interface SimContext {
   durationTicks: Readonly<Record<string, number>>;
   /** La risalita delle braccia parte quando l'impatto previsto è entro questo tempo [s]. */
   raiseLead: number;
+  /** Il caricamento del salto parte quando l'impatto previsto è entro questo tempo [s]. */
+  jumpLead: number;
+  /** Le braccia scendono a riposo solo se l'impatto previsto è oltre questo tempo [s]. */
+  restWindow: number;
   /** Permanenza della palla persa sul pavimento prima della comparsa della nuova [tick]. */
   groundTicks: number;
   /** Tick d'arrivo a terra della palla persa (-1 se assente). */
@@ -131,6 +140,10 @@ export interface SimMachineInput {
   missHeight: number;
   durationTicks: Readonly<Record<string, number>>;
   raiseLead: number;
+  /** Facoltativo per compatibilità: senza, `jumpSoon` non scatta mai (nessun salto). */
+  jumpLead?: number;
+  /** Facoltativo: senza, `restWindow` vale sempre (braccia libere di scendere). */
+  restWindow?: number;
   groundTicks: number;
 }
 
@@ -144,8 +157,8 @@ const phaseElapsed = (ctx: SimContext, e: Tick) => e.obs.tick - ctx.armStartTick
 
 const FREE = '#sim.running.juggle.free';
 const RECOVERY = '#sim.running.juggle.recovery';
-/** Rilascio o rimbalzo: il pallone sale e le braccia scendono a riposo. */
-const TO_FREE_AFTER_THROW = [`${FREE}.ball.rising`, `${FREE}.arms.lowering`];
+/** Rilascio o rimbalzo: il pallone sale e le braccia entrano nella fase libera indicata dallo storyboard. */
+const toFreeAfterThrow = (arms: string) => [`${FREE}.ball.rising`, `${FREE}.arms.${arms}`];
 /** Nuova palla in caduta dall'alto: le braccia (a riposo) risalgono quando l'impatto è vicino. */
 const TO_FREE_AFTER_RESPAWN = [`${FREE}.ball.falling`, `${FREE}.arms.rest`];
 /** Perdita del pallone: a terra (contatto col pavimento) o mancato dalle mani (ancora in caduta). */
@@ -210,6 +223,17 @@ const machineSetup = setup({
       event.obs.timeToCatch <= context.raiseLead &&
       !event.obs.catchUnreachable &&
       !event.obs.standDown,
+    // Salto: caricamento quando l'impatto previsto (alla quota di contatto in volo) è entro `jumpLead`.
+    // Le braccia sono già in ricezione: il salto parte anche se il corpo non arriva esattamente sotto il
+    // pallone (le mani lo inseguono entro `trackRange`); un pallone lontano porta prima a `chase`.
+    jumpSoon: ({ context, event }) =>
+      isTick(event) && calm(context, event) && event.obs.timeToCatch <= context.jumpLead && !event.obs.standDown,
+    // Pallone previsto irraggiungibile con la postura corrente: le braccia scendono per correre.
+    // Previsione finita: con il pallone già sotto la quota di contatto (nessuna radice) non si scende.
+    restWindow: ({ context, event }) =>
+      isTick(event) && calm(context, event) && Number.isFinite(event.obs.timeToCatch) && event.obs.timeToCatch > context.restWindow,
+    chase: ({ context, event }) =>
+      isTick(event) && calm(context, event) && (event.obs.ballFar ?? event.obs.catchUnreachable) && !event.obs.standDown,
     // Squadra: un altro uomo è il ricevitore, le braccia tornano a riposo.
     standDown: ({ context, event }) => isTick(event) && calm(context, event) && event.obs.standDown === true,
     // Avanzamento `elapsed` dello storyboard: durata nominale (chiave dei tempi) dall'ingresso nella fase.
@@ -259,7 +283,7 @@ const machineSetup = setup({
 });
 
 /** Guard nominali della regione `arms` compilati dagli avanzamenti dello storyboard. */
-type ArmGuard = 'catchSoon' | 'standDown' | { type: 'elapsed'; params: { duration: string } };
+type ArmGuard = 'catchSoon' | 'standDown' | 'jumpSoon' | 'chase' | 'restWindow' | { type: 'elapsed'; params: { duration: string } };
 
 /**
  * Regione `arms` (pallone libero) compilata dalla definizione: per ogni fase libera gli avanzamenti
@@ -273,7 +297,7 @@ function armStates(def: PalleggioDefinition) {
     for (const a of def.phases[p].advance) {
       if (a.when.kind === 'elapsed') {
         TICK.push({ guard: { type: 'elapsed', params: { duration: a.when.duration } }, target: a.to, actions: 'markArmStart' });
-      } else if (a.when.event === 'catchSoon' || a.when.event === 'standDown') {
+      } else if (a.when.event === 'catchSoon' || a.when.event === 'standDown' || a.when.event === 'jumpSoon' || a.when.event === 'chase' || a.when.event === 'restWindow') {
         TICK.push({ guard: a.when.event, target: a.to, actions: 'markArmStart' });
       }
       // Gli eventi fisici (es. `handBall` → contact) sono transizioni strutturali della regione `free`.
@@ -298,11 +322,19 @@ export function createSimMachine(def: PalleggioDefinition = PALLEGGIO) {
   return machine;
 }
 
+/** Destinazione (fase libera) di un'uscita dalla gestione nello storyboard (validata da `validatePalleggioStoryboard`). */
+function exitTarget(def: PalleggioDefinition, phase: 'contact' | 'push' | 'release', event: 'ballRisingNoContact' | 'noHandBall') {
+  const a = def.phases[phase].advance.find((x) => x.when.kind === 'event' && x.when.event === event);
+  return toFreeAfterThrow(a ? a.to : 'lowering');
+}
+
 const buildMachine = (def: PalleggioDefinition) => machineSetup.createMachine({
   id: 'sim',
   initial: 'loading',
   context: ({ input }) => ({
     ...input,
+    jumpLead: input.jumpLead ?? -Infinity,
+    restWindow: input.restWindow ?? 0,
     contactStartTick: -1,
     armStartTick: 0,
     groundTick: -1,
@@ -398,7 +430,7 @@ const buildMachine = (def: PalleggioDefinition) => machineSetup.createMachine({
                       LOSE_TIMEOUT,
                       LOSE_MISSED,
                       // Rimbalzo verso l'alto senza spinta: il ciclo prosegue come volo (apice registrato).
-                      { guard: 'ballRisingNoContact', target: TO_FREE_AFTER_THROW, actions: ['clearContact', 'markArmStart'] },
+                      { guard: 'ballRisingNoContact', target: exitTarget(def, 'contact', 'ballRisingNoContact'), actions: ['clearContact', 'markArmStart'] },
                       { guard: 'ballRising', target: 'push', actions: 'markArmStart' },
                     ],
                   },
@@ -408,7 +440,7 @@ const buildMachine = (def: PalleggioDefinition) => machineSetup.createMachine({
                     TICK: [
                       LOSE_TIMEOUT,
                       { guard: 'releaseReady', target: 'release', actions: 'markArmStart' },
-                      { guard: 'noHandBall', target: TO_FREE_AFTER_THROW, actions: ['clearContact', 'markArmStart'] },
+                      { guard: 'noHandBall', target: exitTarget(def, 'push', 'noHandBall'), actions: ['clearContact', 'markArmStart'] },
                     ],
                   },
                 },
@@ -416,7 +448,7 @@ const buildMachine = (def: PalleggioDefinition) => machineSetup.createMachine({
                   on: {
                     TICK: [
                       LOSE_TIMEOUT,
-                      { guard: 'noHandBall', target: TO_FREE_AFTER_THROW, actions: ['clearContact', 'markArmStart'] },
+                      { guard: 'noHandBall', target: exitTarget(def, 'release', 'noHandBall'), actions: ['clearContact', 'markArmStart'] },
                     ],
                   },
                 },

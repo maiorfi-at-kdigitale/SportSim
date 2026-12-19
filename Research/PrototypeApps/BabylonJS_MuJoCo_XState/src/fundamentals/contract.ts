@@ -16,12 +16,25 @@ export type MotionPosture = 'run' | 'receive' | 'hold';
  * - `toReady`: interpolazione in spazio giunti verso la posa di ricezione;
  * - `sync`: discesa sincronizzata con il pallone in arrivo (velocità relativa ridotta all'impatto);
  * - `carry`: pallone in presa, le mani seguono il riferimento integrato (frenata → spinta);
- * - `separate`: presa disattivata, le mani frenano e il pallone, più veloce, si separa.
+ * - `separate`: presa disattivata, le mani frenano e il pallone, più veloce, si separa;
+ * - `high`: mani alte sopra la fronte, solidali con la quota del corpo (atterraggio e ripetizioni ravvicinate).
  */
-export type HandsIntent = 'toRest' | 'rest' | 'toReady' | 'sync' | 'carry' | 'separate';
+export type HandsIntent = 'toRest' | 'rest' | 'toReady' | 'sync' | 'carry' | 'separate' | 'high';
 
-/** Intenzione del tronco: eretto oppure inclinato in ricezione (schiena e sguardo verso il pallone). */
-export type TrunkIntent = 'upright' | 'receive';
+/**
+ * Intenzione del tronco: eretto (sguardo a riposo), inclinato all'indietro in ricezione (schiena e
+ * sguardo verso il pallone) oppure prevalentemente verticale in salto (sguardo verso il pallone).
+ */
+export type TrunkIntent = 'upright' | 'receive' | 'aerial';
+
+/**
+ * Intenzione delle gambe (quota verticale del corpo):
+ * - `run`: corsa saltellata; se un salto è in corso si completa prima l'atterraggio (il volo non si interrompe);
+ * - `load`: all'ingresso nella fase avvia un salto: caricamento (flessione) → spinta → stacco → volo →
+ *   atterraggio ammortizzato → appoggio bipodale;
+ * - `air`: prosegue il salto in corso senza avviarne uno nuovo; senza salto in corso, corsa.
+ */
+export type LegsIntent = 'run' | 'load' | 'air';
 
 /**
  * Eventi che fanno avanzare lo storyboard. Sono osservazioni del solver o dell'inseguimento, valutate
@@ -33,6 +46,12 @@ export type FundamentalEvent =
   | 'catchSoon'
   /** Squadra: un altro uomo è il ricevitore. */
   | 'standDown'
+  /** Impatto previsto entro il tempo di caricamento e salita del salto, pallone raggiungibile. */
+  | 'jumpSoon'
+  /** L'inseguimento prevede il pallone irraggiungibile con la postura corrente: serve correre. */
+  | 'chase'
+  /** Impatto previsto abbastanza lontano da abbassare le braccia a riposo e risalire in tempo. */
+  | 'restWindow'
   /** Contatto reale mani-pallone rilevato dal solver. */
   | 'handBall'
   /** Pallone in salita durante il contatto (frenata completata). */
@@ -64,6 +83,7 @@ export interface PhaseStep<P extends string, D extends string> {
   body: {
     trunk: TrunkIntent;
     locomotion: MotionPosture;
+    legs: LegsIntent;
   };
   hands: HandsIntent;
   /**

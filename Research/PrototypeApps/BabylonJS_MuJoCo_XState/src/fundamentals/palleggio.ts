@@ -11,14 +11,26 @@ import {
 } from './contract';
 
 /**
- * Fasi del palleggio. Ciclo nominale: lowering → rest → raising → anticipate → contact → push →
- * release → lowering…; `recover` = palla persa (braccia verso il riposo, nessuna presa né forza).
+ * Fasi del palleggio in salto (KDP-72). Ciclo nominale: lowering → rest → raising → load → anticipate →
+ * contact → push → release → land → (load se la ripetizione è ravvicinata, altrimenti lowering)…;
+ * `recover` = palla persa (braccia verso il riposo, nessuna presa né forza).
  */
-export type PalleggioPhase = 'lowering' | 'rest' | 'raising' | 'anticipate' | 'contact' | 'push' | 'release' | 'recover';
+export type PalleggioPhase =
+  | 'lowering'
+  | 'rest'
+  | 'raising'
+  | 'load'
+  | 'anticipate'
+  | 'contact'
+  | 'push'
+  | 'release'
+  | 'land'
+  | 'recover';
 
 /**
- * Parametri del gesto (unità SI). Valori estratti dal comportamento del prototipo (KDP-69): nessuno è
- * stato ricavato dal video di riferimento, la cui revisione è demandata (vedi `PALLEGGIO.source`).
+ * Parametri del gesto (unità SI). Valori del prototipo (KDP-69) più quelli del salto (KDP-72): i tempi
+ * del salto sono stime da fotogrammi a 25 fps (risoluzione 0,04 s); profondità, angoli e quote sono
+ * calibrazione dell'avatar, non misure (vedi `PALLEGGIO.source` e PALLEGGIO.md).
  */
 export interface PalleggioParams {
   /** Ricezione: dove e a che quota le mani attendono il pallone (riferimento del corpo). */
@@ -41,8 +53,10 @@ export interface PalleggioParams {
   };
   /** Postura del corpo in ricezione/rilancio e geometria dei movimenti di separazione. */
   posture: {
-    /** Inclinazione all'indietro della schiena (giunto lombare) in ricezione e rilancio [rad]. */
+    /** Inclinazione all'indietro della schiena (giunto lombare) con il tronco in ricezione [rad]. */
     backLean: number;
+    /** Inclinazione all'indietro della schiena in salto (tronco prevalentemente verticale) [rad]. */
+    aerialLean: number;
     /** Estensione del collo (sguardo verso le mani) in ricezione e rilancio [rad]. */
     neckExtension: number;
     /** Estensione del collo con le braccia a riposo [rad]. */
@@ -70,6 +84,18 @@ export interface PalleggioParams {
     retractDecay: number;
     /** Costante di tempo della transizione della velocità orizzontale del riferimento in presa. */
     horizontalBlend: number;
+    /** Caricamento del salto: dall'inizio della flessione allo stacco (discesa + spinta). */
+    loadDuration: number;
+    /** Durata del volo dallo stacco all'atterraggio (determina l'elevazione: g·t²/8). */
+    airTime: number;
+    /** Ammortizzazione dell'atterraggio: dal contatto dei piedi al ritorno in appoggio fermo. */
+    landDuration: number;
+    /** Mani alte dopo il rilascio (atterraggio); poi scendono solo se l'impatto è abbastanza lontano (`restWindow`). */
+    highHold: number;
+    /** Transizione dei palmi verso la posa alta (mani sopra la fronte) dopo il rilascio. */
+    highBlend: number;
+    /** Transizione delle gambe dall'appoggio bipodale del salto alla corsa. */
+    legBlend: number;
   };
   /** Meccanica del colpo: sincronizzazione, frenata, spinta e rilascio. */
   stroke: {
@@ -106,6 +132,21 @@ export interface PalleggioParams {
     /** Pallone mancato: sotto (catchHeight - cushionDepth - missMargin) senza mani [m]. */
     missMargin: number;
   };
+  /**
+   * Salto (quota verticale del corpo). Il bacino segue un riferimento cinematico (attuatore PD
+   * dello slide `root_z`, spinta assistita dichiarata in athlete.xml): caricamento con profilo
+   * continuo, volo balistico (accelerazione -g), atterraggio ammortizzato con velocità continua.
+   */
+  jump: {
+    /** Abbassamento del bacino nel caricamento (ginocchia flesse) [m]. Calibrazione, non misura. */
+    loadDepth: number;
+    /** Frazione del caricamento dedicata alla discesa (il resto è la spinta fino allo stacco). */
+    descentFraction: number;
+    /** Anticipo del contatto rispetto all'apice del salto [s]: il pallone arriva nella fase ascendente. */
+    contactBeforeApex: number;
+    /** Flessione plantare (spinta di punta) allo stacco e in volo [rad]. */
+    toePush: number;
+  };
   /** Quota target del rilancio: gaussiana troncata attorno a zTesta + headMultiple·H. */
   target: {
     headMultiple: number;
@@ -141,7 +182,7 @@ const phases: FundamentalDefinition<PalleggioPhase, PalleggioParams>['phases'] =
   lowering: {
     id: 'lowering',
     label: 'Discesa delle braccia',
-    body: { trunk: 'upright', locomotion: 'run' },
+    body: { trunk: 'upright', locomotion: 'run', legs: 'run' },
     hands: 'toRest',
     blend: 'lowerDuration',
     interaction: NO_INTERACTION,
@@ -154,27 +195,45 @@ const phases: FundamentalDefinition<PalleggioPhase, PalleggioParams>['phases'] =
   rest: {
     id: 'rest',
     label: 'Riposo in corsa',
-    body: { trunk: 'upright', locomotion: 'run' },
+    body: { trunk: 'upright', locomotion: 'run', legs: 'run' },
     hands: 'rest',
     interaction: NO_INTERACTION,
     advance: [{ to: 'raising', when: { kind: 'event', event: 'catchSoon' } }],
   },
   raising: {
     id: 'raising',
-    label: 'Risalita in posa di ricezione',
-    body: { trunk: 'receive', locomotion: 'receive' },
+    label: 'Risalita delle mani sopra la fronte',
+    // Video 54,00–54,08: mani che salgono sopra la fronte con il tronco quasi verticale.
+    body: { trunk: 'aerial', locomotion: 'receive', legs: 'run' },
     hands: 'toReady',
     blend: 'raiseDuration',
     interaction: NO_INTERACTION,
     advance: [
       { to: 'lowering', when: { kind: 'event', event: 'standDown' } },
-      { to: 'anticipate', when: { kind: 'elapsed', duration: 'raiseDuration' } },
+      // Dopo un atterraggio con volo lungo: c'è tempo per abbassare le braccia e correre.
+      { to: 'lowering', when: { kind: 'event', event: 'restWindow' } },
+      // Il caricamento parte quando l'impatto previsto (alla quota di contatto in salto) è vicino.
+      { to: 'load', when: { kind: 'event', event: 'jumpSoon' } },
+    ],
+  },
+  load: {
+    id: 'load',
+    label: 'Caricamento delle gambe e stacco',
+    // Video 54,00–54,08: ginocchia flesse, mani in salita; lo stacco chiude la fase.
+    body: { trunk: 'aerial', locomotion: 'receive', legs: 'load' },
+    hands: 'toReady',
+    blend: 'loadDuration',
+    interaction: NO_INTERACTION,
+    advance: [
+      { to: 'lowering', when: { kind: 'event', event: 'standDown' } },
+      { to: 'anticipate', when: { kind: 'elapsed', duration: 'loadDuration' } },
     ],
   },
   anticipate: {
     id: 'anticipate',
-    label: 'Anticipazione sincronizzata',
-    body: { trunk: 'receive', locomotion: 'receive' },
+    label: 'Volo ed estensione coordinata',
+    // Video 54,12–54,44: fase aerea, tronco verticale, braccia alte in estensione verso il pallone.
+    body: { trunk: 'aerial', locomotion: 'receive', legs: 'air' },
     hands: 'sync',
     interaction: NO_INTERACTION,
     advance: [
@@ -184,38 +243,57 @@ const phases: FundamentalDefinition<PalleggioPhase, PalleggioParams>['phases'] =
   },
   contact: {
     id: 'contact',
-    label: 'Contatto e frenata',
-    body: { trunk: 'receive', locomotion: 'hold' },
+    label: 'Contatto e frenata in volo',
+    body: { trunk: 'aerial', locomotion: 'hold', legs: 'air' },
     hands: 'carry',
     interaction: { grip: true, assist: true, releaseOnSpeed: false },
     advance: [
-      { to: 'lowering', when: { kind: 'event', event: 'ballRisingNoContact' } },
+      { to: 'land', when: { kind: 'event', event: 'ballRisingNoContact' } },
       { to: 'push', when: { kind: 'event', event: 'ballRising' } },
     ],
   },
   push: {
     id: 'push',
-    label: 'Spinta',
-    body: { trunk: 'receive', locomotion: 'hold' },
+    label: 'Spinta in estensione',
+    body: { trunk: 'aerial', locomotion: 'hold', legs: 'air' },
     hands: 'carry',
     interaction: { grip: true, assist: true, releaseOnSpeed: true },
     advance: [
       { to: 'release', when: { kind: 'event', event: 'releaseReady' } },
-      { to: 'lowering', when: { kind: 'event', event: 'noHandBall' } },
+      { to: 'land', when: { kind: 'event', event: 'noHandBall' } },
     ],
   },
   release: {
     id: 'release',
     label: 'Rilascio',
-    body: { trunk: 'receive', locomotion: 'hold' },
+    body: { trunk: 'aerial', locomotion: 'hold', legs: 'air' },
     hands: 'separate',
     interaction: NO_INTERACTION,
-    advance: [{ to: 'lowering', when: { kind: 'event', event: 'noHandBall' } }],
+    advance: [{ to: 'land', when: { kind: 'event', event: 'noHandBall' } }],
+  },
+  land: {
+    id: 'land',
+    label: 'Atterraggio ammortizzato a mani alte',
+    // Video 54,52–54,76: atterraggio ammortizzato con le mani ancora alte; 54,84: nuova ripetizione.
+    // Dopo l'ammortizzazione l'atleta torna alla corsa e può correggere la posizione (inseguimento).
+    body: { trunk: 'aerial', locomotion: 'receive', legs: 'run' },
+    hands: 'high',
+    blend: 'highBlend',
+    interaction: NO_INTERACTION,
+    advance: [
+      { to: 'lowering', when: { kind: 'event', event: 'standDown' } },
+      // Pallone lontano: braccia giù e corsa per inseguirlo (riposo/corsa preservati).
+      { to: 'lowering', when: { kind: 'event', event: 'chase' } },
+      // Ripetizione ravvicinata: nuovo caricamento senza abbassare le mani.
+      { to: 'load', when: { kind: 'event', event: 'jumpSoon' } },
+      // Fine dell'atterraggio: mani alte in attesa (`raising`); scendono solo se il volo lo consente.
+      { to: 'raising', when: { kind: 'elapsed', duration: 'highHold' } },
+    ],
   },
   recover: {
     id: 'recover',
     label: 'Recupero della palla persa',
-    body: { trunk: 'upright', locomotion: 'run' },
+    body: { trunk: 'upright', locomotion: 'run', legs: 'run' },
     hands: 'toRest',
     blend: 'lowerDuration',
     interaction: NO_INTERACTION,
@@ -227,10 +305,12 @@ const definition: FundamentalDefinition<PalleggioPhase, PalleggioParams> & { sou
   id: 'palleggio',
   name: 'Palleggio',
   source:
-    'Estrazione del comportamento del prototipo (KDP-69/KDP-70). Revisione video ' +
-    '(https://www.youtube.com/watch?v=GXxtYzTAVEg) non ancora eseguita: nessun tempo o angolo ne deriva.',
+    'Prototipo KDP-69/KDP-70 + revisione video KDP-72 (palleggio in salto, fotogrammi 53,92–55,16 s a 25 fps). ' +
+    'Dal video: sequenza caricamento → stacco → volo con braccia in estensione → atterraggio ammortizzato a ' +
+    'mani alte → ripetizione; tempi loadDuration/airTime/landDuration stimati entro ±0,04 s. Calibrazione ' +
+    "dell'avatar (non misure): profondità del caricamento, inclinazioni, quote, anticipo del contatto.",
   initial: 'raising',
-  sequence: ['lowering', 'rest', 'raising', 'anticipate', 'contact', 'push', 'release', 'recover'],
+  sequence: ['lowering', 'rest', 'raising', 'load', 'anticipate', 'contact', 'push', 'release', 'land', 'recover'],
   phases,
   params: {
     reception: {
@@ -243,6 +323,7 @@ const definition: FundamentalDefinition<PalleggioPhase, PalleggioParams> & { sou
     },
     posture: {
       backLean: 0.18,
+      aerialLean: 0.04,
       neckExtension: 0.82,
       neckRest: 0.25,
       elbowSwivel: 0.4,
@@ -257,6 +338,12 @@ const definition: FundamentalDefinition<PalleggioPhase, PalleggioParams> & { sou
       contactTimeout: 0.2,
       retractDecay: 0.05,
       horizontalBlend: 0.03,
+      loadDuration: 0.4,
+      airTime: 0.32,
+      landDuration: 0.24,
+      highHold: 0.45,
+      highBlend: 0.12,
+      legBlend: 0.3,
     },
     stroke: {
       syncRatio: 0.6,
@@ -277,13 +364,20 @@ const definition: FundamentalDefinition<PalleggioPhase, PalleggioParams> & { sou
       gripForceLimit: 400,
       missMargin: 0.35,
     },
+    jump: { loadDepth: 0.1, descentFraction: 0.6, contactBeforeApex: 0.03, toePush: 0.35 },
     target: { headMultiple: 2, sigma: 1 / 3, maxDeviation: 1, seed: 20261214 },
     drift: { sigma: 0.12, max: 0.3, seed: 20261216, forcedSpeed: 2.0 },
   },
 };
 
 /** Fasi in cui il pallone è libero (le braccia si preparano, nessuna presa). */
-export const PALLEGGIO_FREE_PHASES: readonly PalleggioPhase[] = ['lowering', 'rest', 'raising', 'anticipate'];
+export const PALLEGGIO_FREE_PHASES: readonly PalleggioPhase[] = ['lowering', 'rest', 'raising', 'load', 'anticipate', 'land'];
+
+/**
+ * Eventi fisici di USCITA dalla gestione verso il pallone libero (rilascio o rimbalzo): la loro
+ * destinazione è configurabile tra le fasi con pallone libero (palleggio in salto: `land`; sul posto: `lowering`).
+ */
+export const PALLEGGIO_THROW_EXITS: readonly FundamentalEvent[] = ['ballRisingNoContact', 'noHandBall'];
 
 /**
  * Eventi NOMINALI: avanzamenti delle braccia con il pallone libero, configurabili per variante (ordine,
@@ -291,11 +385,13 @@ export const PALLEGGIO_FREE_PHASES: readonly PalleggioPhase[] = ['lowering', 're
  * statechart (`createSimMachine`). Tutti gli altri eventi sono FISICI (contatto, frenata, rilascio,
  * perdita, nuova palla): legati alla struttura della statechart, non modificabili da una variante.
  */
-export const PALLEGGIO_NOMINAL_EVENTS: readonly FundamentalEvent[] = ['catchSoon', 'standDown'];
+export const PALLEGGIO_NOMINAL_EVENTS: readonly FundamentalEvent[] = ['catchSoon', 'standDown', 'jumpSoon', 'chase', 'restWindow'];
 
 type Advance = PalleggioStep['advance'][number];
 const isNominal = (a: Advance) => a.when.kind === 'elapsed' || PALLEGGIO_NOMINAL_EVENTS.includes(a.when.event);
-const physicalKey = (a: Advance) => `${a.when.kind === 'event' ? a.when.event : 'elapsed'}→${a.to}`;
+const isThrowExit = (a: Advance) => a.when.kind === 'event' && PALLEGGIO_THROW_EXITS.includes(a.when.event);
+/** Chiave di confronto: le uscite verso il pallone libero si confrontano per evento (destinazione validata a parte). */
+const physicalKey = (a: Advance) => (isThrowExit(a) ? `${a.when.kind === 'event' ? a.when.event : ''}→(libera)` : `${a.when.kind === 'event' ? a.when.event : 'elapsed'}→${a.to}`);
 
 /** Transizioni fisiche di riferimento per fase (dalla definizione di base, prima del congelamento). */
 const PHYSICAL_ADVANCE: Readonly<Record<string, readonly string[]>> = Object.fromEntries(
@@ -325,6 +421,9 @@ export function validatePalleggioStoryboard(def: FundamentalShape): string[] {
       else if (!free.includes(a.to)) errors.push(`fase «${id}»: avanzamento nominale (${what}) verso «${a.to}» non supportato (solo fasi con pallone libero)`);
       else if (a.to === id) errors.push(`fase «${id}»: auto-transizione (${what}) non supportata`);
     }
+    for (const a of advance.filter(isThrowExit)) {
+      if (!free.includes(a.to)) errors.push(`fase «${id}»: uscita dopo il rilascio verso «${a.to}» non supportata (solo fasi con pallone libero)`);
+    }
     const expected = PHYSICAL_ADVANCE[id] ?? [];
     const actual = advance.filter((a) => !isNominal(a)).map(physicalKey);
     if (actual.join('|') !== expected.join('|')) {
@@ -333,7 +432,69 @@ export function validatePalleggioStoryboard(def: FundamentalShape): string[] {
       );
     }
   }
+  const { timing, jump } = def.params as unknown as PalleggioParams;
+  if (jump) {
+    if (!(jump.descentFraction > 0 && jump.descentFraction < 1)) errors.push(`salto: descentFraction fuori da (0, 1) (${jump.descentFraction})`);
+    if (!(jump.loadDepth >= 0)) errors.push(`salto: loadDepth non valida (${jump.loadDepth})`);
+    // Discesa in appoggio: accelerazione di picco del profilo cosinusoidale sotto 9 m/s² (< g).
+    const L1 = timing.loadDuration * jump.descentFraction;
+    if (L1 > 0 && (jump.loadDepth * Math.PI * Math.PI) / (2 * L1 * L1) > 9) {
+      errors.push(`salto: discesa troppo rapida (loadDepth ${jump.loadDepth} m in ${L1.toFixed(3)} s supera g)`);
+    }
+    if (!(jump.contactBeforeApex >= 0 && jump.contactBeforeApex <= timing.airTime / 2)) {
+      errors.push(`salto: contactBeforeApex fuori da [0, airTime/2] (${jump.contactBeforeApex})`);
+    }
+    const jumps = Object.values(def.phases).some((p) => (p as unknown as PalleggioStep).body.legs === 'load');
+    if (jumps && !(timing.loadDuration > 0 && timing.airTime > 0 && timing.landDuration > 0)) {
+      errors.push('salto: loadDuration, airTime e landDuration devono essere positivi');
+    }
+  }
   return errors;
+}
+
+/**
+ * Fasi raggiungibili dello storyboard: dalla fase iniziale e dal recupero (una perdita è possibile in
+ * qualunque fase), seguendo tutti gli avanzamenti (nominali e fisici).
+ */
+export function reachablePhases(def: PalleggioDefinition): PalleggioPhase[] {
+  const seen = new Set<PalleggioPhase>();
+  const stack: PalleggioPhase[] = [def.initial, 'recover'];
+  while (stack.length) {
+    const p = stack.pop()!;
+    if (seen.has(p)) continue;
+    seen.add(p);
+    for (const a of def.phases[p].advance) stack.push(a.to);
+  }
+  return def.sequence.filter((p) => seen.has(p));
+}
+
+/** Grandezze derivate del salto per un'accelerazione di gravità `g` (unità SI). */
+export interface PalleggioJump {
+  /** Lo storyboard contiene una fase che avvia il salto (`legs: 'load'`). */
+  enabled: boolean;
+  /** Velocità verticale del bacino allo stacco = g·airTime/2 [m/s]. */
+  takeoffSpeed: number;
+  /** Elevazione del bacino all'apice rispetto allo stacco = g·airTime²/8 [m]. */
+  rise: number;
+  /** Elevazione del bacino all'istante di contatto previsto (contactBeforeApex prima dell'apice) [m]. */
+  contactLift: number;
+  /** Anticipo dell'avvio del caricamento rispetto all'impatto previsto [s]. */
+  lead: number;
+}
+
+export function palleggioJump(def: PalleggioDefinition, g: number): PalleggioJump {
+  const { timing, jump } = def.params;
+  const enabled = reachablePhases(def).some((p) => def.phases[p].body.legs === 'load');
+  const takeoffSpeed = (g * timing.airTime) / 2;
+  const rise = (g * timing.airTime * timing.airTime) / 8;
+  const c = jump.contactBeforeApex;
+  return {
+    enabled,
+    takeoffSpeed,
+    rise,
+    contactLift: enabled ? rise - 0.5 * g * c * c : 0,
+    lead: timing.loadDuration + timing.airTime / 2 - c,
+  };
 }
 
 {
@@ -355,4 +516,45 @@ export function derivePalleggio(patch: DeepPartial<PalleggioDefinition>, base: P
 /** Tavola dello storyboard per la fase corrente. */
 export function palleggioStep(def: PalleggioDefinition, phase: PalleggioPhase): PalleggioStep {
   return def.phases[phase];
+}
+
+/**
+ * Palleggio sul posto (comportamento del prototipo prima di KDP-72) come variante dello storyboard:
+ * nessuna fase di salto raggiungibile (`raising` → `anticipate` dopo `raiseDuration`, rilascio →
+ * `lowering`), gambe sempre in corsa, tronco inclinato in ricezione (`backLean`). Stesso controllore,
+ * stessa statechart: cambia soltanto la definizione.
+ */
+export function palleggioSulPosto(base: PalleggioDefinition = PALLEGGIO): PalleggioDefinition {
+  const receive = (locomotion: 'receive' | 'hold') => ({ trunk: 'receive' as const, locomotion, legs: 'run' as const });
+  return derivePalleggio(
+    {
+      source: `${base.source} — variante sul posto (senza salto).`,
+      phases: {
+        raising: {
+          body: receive('receive'),
+          advance: [
+            { to: 'lowering', when: { kind: 'event', event: 'standDown' } },
+            { to: 'anticipate', when: { kind: 'elapsed', duration: 'raiseDuration' } },
+          ],
+        },
+        anticipate: { body: receive('receive') },
+        contact: {
+          body: receive('hold'),
+          advance: [
+            { to: 'lowering', when: { kind: 'event', event: 'ballRisingNoContact' } },
+            { to: 'push', when: { kind: 'event', event: 'ballRising' } },
+          ],
+        },
+        push: {
+          body: receive('hold'),
+          advance: [
+            { to: 'release', when: { kind: 'event', event: 'releaseReady' } },
+            { to: 'lowering', when: { kind: 'event', event: 'noHandBall' } },
+          ],
+        },
+        release: { body: receive('hold'), advance: [{ to: 'lowering', when: { kind: 'event', event: 'noHandBall' } }] },
+      },
+    },
+    base,
+  );
 }

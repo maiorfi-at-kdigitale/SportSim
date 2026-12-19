@@ -54,6 +54,7 @@ describe('recupero del pallone perso (solver reale)', () => {
     };
     for (let k = 1; k <= 2; k++) {
       sim.forceUnreachable(1);
+      const start = sim.root.measuredPose();
       const cyclesBefore = sim.telemetry.cycles.size;
       // 1) La palla viene persa e cade fisicamente fino al pavimento.
       runUntil(sim, () => recovery(sim) === 'grounded', 8, checks);
@@ -61,9 +62,11 @@ describe('recupero del pallone perso (solver reale)', () => {
       const grounded = sim.telemetry.ballEvents.last()!;
       expect(grounded.event).toBe('grounded');
       expect(grounded.position.z).toBeLessThan(r + 0.02);
-      // Il corpo non è stato riportato all'origine: l'atleta ha inseguito la palla.
+      // L'atleta ha inseguito la palla (corsa dopo l'atterraggio), senza essere riposizionato: si è
+      // allontanato dalla posizione del rilancio. (Con il salto la corsa parte all'atterraggio: la
+      // distanza dall'origine del mondo non è più un indicatore, la deriva imposta punta verso di essa.)
       const pose = sim.root.measuredPose();
-      expect(Math.hypot(pose.x, pose.y)).toBeGreaterThan(0.5);
+      expect(Math.hypot(pose.x - start.x, pose.y - start.y)).toBeGreaterThan(0.5);
       // Il ciclo perso è registrato (deriva imposta), lo storico precedente è conservato.
       const lost = sim.telemetry.cycles.last()!;
       expect(lost.lost).toBe(true);

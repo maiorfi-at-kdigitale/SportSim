@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-19T11:32:25.616Z",
+  "generatedAt": "2026-12-19T16:17:12.568Z",
   "stabilization": "Bacino assistito: traslazioni X/Y, quota Z e yaw attuati (root_x/y/z/yaw); beccheggio e rollio del bacino bloccati",
   "manual": {
     "yawDuringTranslationRad": 0.6,
@@ -14,121 +14,121 @@
     "directions": [
       {
         "directionLocalDeg": 0,
-        "steadyDisplacementM": 0.787004714316998,
-        "displacementDirLocalDeg": -0.06440248007399008,
-        "yawChangeRad": -0.00164439428018881,
+        "steadyDisplacementM": 0.4672837295159462,
+        "displacementDirLocalDeg": -0.23697431452793227,
+        "yawChangeRad": 0.003338394582776627,
         "directionErrorDeg": {
-          "min": 0.0008181768529139945,
-          "max": 1.6499190716500698,
-          "mean": 0.34486460810593117,
-          "n": 799
+          "min": 0.00008031497751642371,
+          "max": 0.9009907710700046,
+          "mean": 0.2704960810365263,
+          "n": 299
         }
       },
       {
         "directionLocalDeg": 45,
-        "steadyDisplacementM": 0.7976201523315994,
-        "displacementDirLocalDeg": 45.00939640547996,
-        "yawChangeRad": 0.0012985439964873224,
+        "steadyDisplacementM": 0.550312853493514,
+        "displacementDirLocalDeg": 45.47368753024733,
+        "yawChangeRad": 0.0024783539652497577,
         "directionErrorDeg": {
-          "min": 0.005467384591006959,
-          "max": 27.088478747605848,
-          "mean": 4.1803043716789015,
-          "n": 799
+          "min": 0.0028508544918125225,
+          "max": 5.594398814628442,
+          "mean": 1.603294991299955,
+          "n": 409
         }
       },
       {
         "directionLocalDeg": 90,
-        "steadyDisplacementM": 0.7975004708628186,
-        "displacementDirLocalDeg": 90.37398021612279,
-        "yawChangeRad": -0.012433975852594092,
+        "steadyDisplacementM": 0.6785362080868095,
+        "displacementDirLocalDeg": 90.157025977106,
+        "yawChangeRad": -0.005155993776298939,
         "directionErrorDeg": {
-          "min": 0.0038757195358974663,
-          "max": 11.009359607619388,
-          "mean": 3.396565734571023,
-          "n": 799
+          "min": 0.013065442827184814,
+          "max": 5.322399748045108,
+          "mean": 1.9558179584677815,
+          "n": 536
         }
       },
       {
         "directionLocalDeg": 135,
-        "steadyDisplacementM": 0.8023187507183137,
-        "displacementDirLocalDeg": 135.78980210882497,
-        "yawChangeRad": -0.006910387781821736,
+        "steadyDisplacementM": 0.750055169850453,
+        "displacementDirLocalDeg": 134.16238020388582,
+        "yawChangeRad": 0.01591637773039778,
         "directionErrorDeg": {
-          "min": 0.0006205146062247234,
-          "max": 10.23023613413701,
-          "mean": 2.2876473768726857,
-          "n": 799
+          "min": 0.002322487721695383,
+          "max": 17.181330602881587,
+          "mean": 2.6676174465536198,
+          "n": 663
         }
       },
       {
         "directionLocalDeg": 180,
-        "steadyDisplacementM": 0.7953080886480844,
-        "displacementDirLocalDeg": -179.76995834126043,
-        "yawChangeRad": 0.0011250035765247857,
+        "steadyDisplacementM": 0.7895730607712637,
+        "displacementDirLocalDeg": -179.94863252395197,
+        "yawChangeRad": -0.001612220715148438,
         "directionErrorDeg": {
-          "min": 0.0014873902860704558,
-          "max": 0.8174758640792189,
-          "mean": 0.3606973022574249,
-          "n": 799
+          "min": 0.000027185836278241448,
+          "max": 1.2222154232779425,
+          "mean": 0.3251972852125603,
+          "n": 749
         }
       },
       {
         "directionLocalDeg": -135,
-        "steadyDisplacementM": 0.7992093904869257,
-        "displacementDirLocalDeg": -135.22067066982612,
-        "yawChangeRad": 0.004104377581176877,
+        "steadyDisplacementM": 0.746262938042656,
+        "displacementDirLocalDeg": -134.72119658102142,
+        "yawChangeRad": 0.004351677449137559,
         "directionErrorDeg": {
-          "min": 0.004590806206066205,
-          "max": 9.498055246101844,
-          "mean": 1.6038819130040907,
-          "n": 799
+          "min": 0.002478838179948338,
+          "max": 6.941596569700523,
+          "mean": 1.8430740469691334,
+          "n": 631
         }
       },
       {
         "directionLocalDeg": -90,
-        "steadyDisplacementM": 0.7990162280937161,
-        "displacementDirLocalDeg": -89.48442378358612,
-        "yawChangeRad": -0.0009226826714807679,
+        "steadyDisplacementM": 0.6251201946514421,
+        "displacementDirLocalDeg": -89.80428725910558,
+        "yawChangeRad": -0.002110911484091482,
         "directionErrorDeg": {
-          "min": 0.011482569942429246,
-          "max": 14.405572793948142,
-          "mean": 5.107964066961404,
-          "n": 799
+          "min": 0.031927316469017086,
+          "max": 13.004902827026758,
+          "mean": 3.505929765761628,
+          "n": 504
         }
       },
       {
         "directionLocalDeg": -37,
-        "steadyDisplacementM": 0.8065085769819745,
-        "displacementDirLocalDeg": -36.5521521057093,
-        "yawChangeRad": 0.006122243131871374,
+        "steadyDisplacementM": 0.5209460151324139,
+        "displacementDirLocalDeg": -36.83278332321136,
+        "yawChangeRad": -0.0053864766146225485,
         "directionErrorDeg": {
-          "min": 0.0033777471961538813,
-          "max": 19.583765069436144,
-          "mean": 3.4638426098759694,
-          "n": 799
+          "min": 0.0009130591400194197,
+          "max": 7.073960260295275,
+          "mean": 1.466251368414587,
+          "n": 377
         }
       },
       {
         "directionLocalDeg": 253,
-        "steadyDisplacementM": 0.7982303698355485,
-        "displacementDirLocalDeg": -106.88315716736365,
-        "yawChangeRad": 0.002323604312107652,
+        "steadyDisplacementM": 0.4428111092144651,
+        "displacementDirLocalDeg": -106.6661113014549,
+        "yawChangeRad": 0.009222579811168474,
         "directionErrorDeg": {
-          "min": 0.0032364352137408845,
-          "max": 10.182034647282753,
-          "mean": 2.791175236765321,
-          "n": 799
+          "min": 0.04280761272091079,
+          "max": 8.808106198442648,
+          "mean": 4.053090660423228,
+          "n": 250
         }
       }
     ],
-    "maxTrackingErrorM": 0.01735586995224577,
+    "maxTrackingErrorM": 0.02294071917808448,
     "rotation": {
-      "fromRad": 0.6022524817155288,
-      "toRad": 3.6841737239170484,
+      "fromRad": 0.6028928848419064,
+      "toRad": 3.686811838084706,
       "requestedRad": -2.6,
-      "finalErrorRad": 0.0009884167374618613,
-      "turnedRad": 3.0819212422015196,
-      "maxYawRateRadS": 2.226014271973767
+      "finalErrorRad": 0.0036265309051195516,
+      "turnedRad": 3.0839189532428,
+      "maxYawRateRadS": 2.2518219624235987
     },
     "losses": 10,
     "finalState": "running",
@@ -136,50 +136,50 @@
   },
   "autoWithYaw": [
     {
-      "yawRad": 1.998303444980734,
+      "yawRad": 1.999108887117385,
       "seconds": 40,
       "cycles": 23,
       "losses": 0,
       "catchOffsetFromIdealPointM": {
-        "min": 0.007281992284503128,
-        "max": 0.012164170437179232,
-        "mean": 0.01003753301739013,
+        "min": 0.007817964010616239,
+        "max": 0.013850117227703454,
+        "mean": 0.01099182783199929,
         "n": 23
       },
       "apexError": {
-        "min": -0.12741018341572463,
-        "max": 0.19453634224470306,
-        "mean": 0.00419836133101536,
+        "min": -0.11538752570140343,
+        "max": 0.12918328129478862,
+        "mean": -0.00813017899574081,
         "n": 23
       },
       "bodyTravelPerFlightM": {
-        "min": 0.07434667564902424,
-        "max": 0.48016377742493843,
-        "mean": 0.2506394606218749,
+        "min": 0.07255247425651791,
+        "max": 0.4788848143677925,
+        "mean": 0.260911466539347,
         "n": 23
       }
     },
     {
-      "yawRad": -2.801953148780596,
+      "yawRad": -2.8002959118945276,
       "seconds": 40,
       "cycles": 23,
       "losses": 0,
       "catchOffsetFromIdealPointM": {
-        "min": 0.006452810183651551,
-        "max": 0.01585400768336999,
-        "mean": 0.011038827658648265,
+        "min": 0.008829185972367997,
+        "max": 0.013797469625472472,
+        "mean": 0.011324451527906423,
         "n": 23
       },
       "apexError": {
-        "min": -0.13340290438102453,
-        "max": 0.16473387539852613,
-        "mean": -0.009358579195449617,
+        "min": -0.11970449024304664,
+        "max": 0.11262524988949174,
+        "mean": -0.0041582849985701545,
         "n": 23
       },
       "bodyTravelPerFlightM": {
-        "min": 0.05721421744416791,
-        "max": 0.47721801725399127,
-        "mean": 0.24967769744841484,
+        "min": 0.05670643469533219,
+        "max": 0.4935330662565311,
+        "mean": 0.2608526130894921,
         "n": 23
       }
     }
@@ -208,306 +208,306 @@
     "finalState": "running",
     "fault": null,
     "simulatedTime": 59.999999999950866,
-    "cyclesTotal": 30,
+    "cyclesTotal": 31,
     "cyclesLost": 4,
     "lostBallForceViolations": 0,
     "flightAssistViolations": 0,
-    "maxBodyDistanceFromOriginM": 3.2158229111898913,
+    "maxBodyDistanceFromOriginM": 3.4796954537938114,
     "events": [
       {
-        "lostAt": 7.583000000000867,
-        "lostZ": 1.6226451038895293,
-        "groundedAt": 7.796000000000938,
-        "groundedZ": 0.08954606318419844,
-        "respawnedAt": 8.096000000000952,
-        "respawnZ": 5.62385269,
+        "lostAt": 7.510000000000843,
+        "lostZ": 1.6183305615639574,
+        "groundedAt": 7.669000000000896,
+        "groundedZ": 0.08365747962043657,
+        "respawnedAt": 7.969000000000996,
+        "respawnZ": 5.74500619,
         "generation": 2,
-        "firstCatchAt": 8.955000000000476,
-        "fallS": 0.21300000000007113,
-        "groundToRespawnS": 0.30000000000001403,
-        "respawnToCatchS": 0.8589999999995239
+        "firstCatchAt": 8.831000000000545,
+        "fallS": 0.1590000000000531,
+        "groundToRespawnS": 0.3000000000001002,
+        "respawnToCatchS": 0.8619999999995489
       },
       {
-        "lostAt": 23.23900000000542,
-        "lostZ": 1.6271210488725631,
-        "groundedAt": 23.612000000005875,
-        "groundedZ": 0.09237665282829587,
-        "respawnedAt": 23.91200000000624,
-        "respawnZ": 5.62385269,
+        "lostAt": 22.77300000000485,
+        "lostZ": 1.62295078003405,
+        "groundedAt": 22.99600000000512,
+        "groundedZ": 0.09031927717948705,
+        "respawnedAt": 23.29600000000549,
+        "respawnZ": 5.74500619,
         "generation": 3,
-        "firstCatchAt": 24.76900000000729,
-        "fallS": 0.37300000000045586,
+        "firstCatchAt": 24.158000000006542,
+        "fallS": 0.22300000000027254,
         "groundToRespawnS": 0.30000000000036664,
-        "respawnToCatchS": 0.8570000000010474
+        "respawnToCatchS": 0.8620000000010535
       },
       {
-        "lostAt": 38.1870000000017,
-        "lostZ": 1.6159041901904139,
-        "groundedAt": 38.379000000001255,
-        "groundedZ": 0.0905396033789582,
-        "respawnedAt": 38.679000000000556,
-        "respawnZ": 5.62385269,
+        "lostAt": 37.64000000000298,
+        "lostZ": 1.6174234243252124,
+        "groundedAt": 37.80600000000259,
+        "groundedZ": 0.08543077493053247,
+        "respawnedAt": 38.10600000000189,
+        "respawnZ": 5.74500619,
         "generation": 4,
-        "firstCatchAt": 39.53599999999856,
-        "fallS": 0.19199999999955253,
+        "firstCatchAt": 38.96799999999988,
+        "fallS": 0.16599999999961312,
         "groundToRespawnS": 0.2999999999993008,
-        "respawnToCatchS": 0.8569999999980027
+        "respawnToCatchS": 0.861999999997991
       },
       {
-        "lostAt": 52.06799999996935,
-        "lostZ": 1.6281899339770718,
-        "groundedAt": 52.4759999999684,
-        "groundedZ": 0.09513668316405084,
-        "respawnedAt": 52.7759999999677,
-        "respawnZ": 5.62385269,
+        "lostAt": 53.27499999996654,
+        "lostZ": 1.620687380897921,
+        "groundedAt": 53.4619999999661,
+        "groundedZ": 0.08685617801408958,
+        "respawnedAt": 53.761999999965404,
+        "respawnZ": 5.74500619,
         "generation": 5,
-        "firstCatchAt": 53.632999999965705,
-        "fallS": 0.4079999999990491,
+        "firstCatchAt": 54.623999999963395,
+        "fallS": 0.18699999999956418,
         "groundToRespawnS": 0.2999999999993008,
-        "respawnToCatchS": 0.8569999999980027
+        "respawnToCatchS": 0.861999999997991
       }
     ],
     "groundBalls": [
       {
         "generation": 1,
-        "firstBounceRestitution": 0.7184327822653569,
-        "firstImpactSpeedMs": 8.229708020509293,
-        "touchdowns": 12,
-        "maxBounceHeightM": 1.7683314089829356,
-        "finalDistanceFromLossM": 29.02134886019359,
+        "firstBounceRestitution": 0.7489073524295999,
+        "firstImpactSpeedMs": 10.442170419764938,
+        "touchdowns": 13,
+        "maxBounceHeightM": 3.0617794154674285,
+        "finalDistanceFromLossM": 9.577155037074139,
         "finalPosition": {
-          "x": 30.88208234637636,
-          "y": -7.33550815426676,
-          "z": 0.10500183627123043
+          "x": 10.78356527218556,
+          "y": -6.465980409332693,
+          "z": 0.10498696885750262
         },
-        "finalSpeedMs": 0.004101548608847225
+        "finalSpeedMs": 0.0012559721630995178
       },
       {
         "generation": 2,
-        "firstBounceRestitution": 0.7658404137768808,
-        "firstImpactSpeedMs": 5.911823578175714,
-        "touchdowns": 11,
-        "maxBounceHeightM": 1.045865109297163,
-        "finalDistanceFromLossM": 10.459879865163826,
+        "firstBounceRestitution": 0.7137758660878162,
+        "firstImpactSpeedMs": 7.951426342080551,
+        "touchdowns": 12,
+        "maxBounceHeightM": 1.6305330152189623,
+        "finalDistanceFromLossM": 34.806824462662,
         "finalPosition": {
-          "x": -6.592857310970881,
-          "y": 9.092044737750163,
-          "z": 0.10499000991489114
+          "x": -29.032575227250216,
+          "y": 19.82262159243016,
+          "z": 0.10499612781923012
         },
-        "finalSpeedMs": 0.0023613846361844595
+        "finalSpeedMs": 0.005709425442036466
       },
       {
         "generation": 3,
-        "firstBounceRestitution": 0.7587116095607821,
-        "firstImpactSpeedMs": 6.90569615325263,
-        "touchdowns": 11,
-        "maxBounceHeightM": 1.3935628905306998,
-        "finalDistanceFromLossM": 36.74193791981004,
+        "firstBounceRestitution": 0.7313527376960437,
+        "firstImpactSpeedMs": 10.045666884958687,
+        "touchdowns": 13,
+        "maxBounceHeightM": 2.712308003460304,
+        "finalDistanceFromLossM": 10.146651127863048,
         "finalPosition": {
-          "x": 33.77729285778507,
-          "y": -20.109480706430457,
-          "z": 0.10499256657391802
+          "x": 13.58267115363966,
+          "y": 0.5675697987833429,
+          "z": 0.1049876485302485
         },
-        "finalSpeedMs": 0.3918822206949067
+        "finalSpeedMs": 0.000924123785714496
       },
       {
         "generation": 4,
-        "firstBounceRestitution": 0.7144321560326499,
-        "firstImpactSpeedMs": 5.730683401388301,
-        "touchdowns": 11,
-        "maxBounceHeightM": 0.8566999690138686,
-        "finalDistanceFromLossM": 18.465441824896416,
+        "firstBounceRestitution": 0.739046552991539,
+        "firstImpactSpeedMs": 9.116431280437839,
+        "touchdowns": 13,
+        "maxBounceHeightM": 2.2870564587071742,
+        "finalDistanceFromLossM": 13.479983627439177,
         "finalPosition": {
-          "x": -18.47437641207968,
-          "y": -4.514153943924208,
-          "z": 0.10499638646842405
+          "x": -13.850911818144873,
+          "y": -3.104622953735196,
+          "z": 0.1049927353529899
         },
-        "finalSpeedMs": 1.5548893357954405
+        "finalSpeedMs": 1.3966465537017512
       }
     ],
     "ballEvents": [
       {
-        "tick": 7582,
-        "time": 7.582000000000867,
+        "tick": 7509,
+        "time": 7.509000000000842,
         "generation": 1,
         "event": "lost",
         "reason": "missed",
         "position": {
-          "x": 2.484361270284392,
-          "y": -1.334873045964182,
-          "z": 1.6288147119100387
+          "x": 2.549398017851307,
+          "y": -1.5713100669108537,
+          "z": 1.6272423719837223
         }
       },
       {
-        "tick": 7795,
-        "time": 7.795000000000938,
+        "tick": 7668,
+        "time": 7.668000000000895,
         "generation": 1,
         "event": "grounded",
         "position": {
-          "x": 3.1931893669020024,
-          "y": -1.5211441673309563,
-          "z": 0.09441115071777649
+          "x": 2.8135774328034304,
+          "y": -1.734438627175955,
+          "z": 0.08902947793796934
         }
       },
       {
-        "tick": 8095,
-        "time": 8.095000000000953,
+        "tick": 7968,
+        "time": 7.968000000000996,
         "generation": 1,
         "event": "retired",
         "reason": "pallone_a_terra_1",
         "position": {
-          "x": 4.156512596029424,
-          "y": -1.727110715619778,
-          "z": 1.4179985353649895
+          "x": 3.222241399413715,
+          "y": -1.9765939696861456,
+          "z": 1.9802884856558063
         }
       },
       {
-        "tick": 8095,
-        "time": 8.095000000000953,
+        "tick": 7968,
+        "time": 7.968000000000996,
         "generation": 2,
         "event": "respawned",
         "position": {
-          "x": 2.374183591376133,
-          "y": -1.2817932995818413,
-          "z": 5.6238624999999995
+          "x": 2.4359860219276936,
+          "y": -1.4993307662041382,
+          "z": 5.745016
         }
       },
       {
-        "tick": 23238,
-        "time": 23.238000000005417,
+        "tick": 22772,
+        "time": 22.772000000004848,
         "generation": 2,
         "event": "lost",
         "reason": "missed",
         "position": {
-          "x": -0.6036358795496558,
-          "y": 0.51479661903624,
-          "z": 1.6294129824507388
+          "x": -0.33023098127084066,
+          "y": 0.1260500530113879,
+          "z": 1.6287440063761305
         }
       },
       {
-        "tick": 23611,
-        "time": 23.611000000005873,
+        "tick": 22995,
+        "time": 22.99500000000512,
         "generation": 2,
         "event": "grounded",
         "position": {
-          "x": -0.9165499254687726,
-          "y": 0.9675899343746194,
-          "z": 0.09518955205409797
+          "x": -1.0816141120969194,
+          "y": 0.5282602760395381,
+          "z": 0.09513511972286402
         }
       },
       {
-        "tick": 23911,
-        "time": 23.91100000000624,
+        "tick": 23295,
+        "time": 23.295000000005487,
         "generation": 2,
         "event": "retired",
         "reason": "pallone_a_terra_2",
         "position": {
-          "x": -1.1417963466184395,
-          "y": 1.3122953075736974,
-          "z": 1.0134447257623593
+          "x": -2.0291427571304714,
+          "y": 1.044918220640258,
+          "z": 1.3481158043604906
         }
       },
       {
-        "tick": 23911,
-        "time": 23.91100000000624,
+        "tick": 23295,
+        "time": 23.295000000005487,
         "generation": 3,
         "event": "respawned",
         "position": {
-          "x": -0.2522898865407314,
-          "y": 0.08120524989945609,
-          "z": 5.6238624999999995
+          "x": -0.18594456421540975,
+          "y": 0.07115684591838722,
+          "z": 5.745016
         }
       },
       {
-        "tick": 38186,
-        "time": 38.186000000001705,
+        "tick": 37639,
+        "time": 37.63900000000298,
         "generation": 3,
         "event": "lost",
         "reason": "missed",
         "position": {
-          "x": 3.161751700291158,
-          "y": 0.20737702860065402,
-          "z": 1.624236262012394
+          "x": 3.439801401180423,
+          "y": 0.2263667529726297,
+          "z": 1.625870061210171
         }
       },
       {
-        "tick": 38378,
-        "time": 38.37800000000126,
+        "tick": 37805,
+        "time": 37.80500000000259,
         "generation": 3,
         "event": "grounded",
         "position": {
-          "x": 3.7281925842084664,
-          "y": 0.03259357097696324,
-          "z": 0.09395019244413677
+          "x": 3.7646373588983884,
+          "y": 0.22604243339346097,
+          "z": 0.09104272808751905
         }
       },
       {
-        "tick": 38678,
-        "time": 38.67800000000056,
+        "tick": 38105,
+        "time": 38.105000000001894,
         "generation": 3,
         "event": "retired",
         "reason": "pallone_a_terra_3",
         "position": {
-          "x": 4.925978799985281,
-          "y": -0.5893937605179269,
-          "z": 1.2223926920741108
+          "x": 4.257138145812585,
+          "y": 0.2317472504511434,
+          "z": 1.8399928672148158
         }
       },
       {
-        "tick": 38678,
-        "time": 38.67800000000056,
+        "tick": 38105,
+        "time": 38.105000000001894,
         "generation": 4,
         "event": "respawned",
         "position": {
-          "x": 3.0475502650094417,
-          "y": 0.20730035719001494,
-          "z": 5.6238624999999995
+          "x": 3.292688894490936,
+          "y": 0.22629727118167392,
+          "z": 5.745016
         }
       },
       {
-        "tick": 52067,
-        "time": 52.066999999969354,
+        "tick": 53274,
+        "time": 53.27399999996654,
         "generation": 4,
         "event": "lost",
         "reason": "missed",
         "position": {
-          "x": -0.5455013907160524,
-          "y": -0.08112055966126051,
-          "z": 1.62994756737846
+          "x": -0.702738759993145,
+          "y": -0.11747597186105621,
+          "z": 1.6279987721783589
         }
       },
       {
-        "tick": 52475,
-        "time": 52.474999999968404,
+        "tick": 53461,
+        "time": 53.460999999966106,
         "generation": 4,
         "event": "grounded",
         "position": {
-          "x": -1.881100928298101,
-          "y": -0.3770466505098487,
-          "z": 0.09894166958249628
+          "x": -1.2956196120057146,
+          "y": -0.24807371547929577,
+          "z": 0.09177262240447359
         }
       },
       {
-        "tick": 52775,
-        "time": 52.774999999967704,
+        "tick": 53761,
+        "time": 53.76099999996541,
         "generation": 4,
         "event": "retired",
         "reason": "pallone_a_terra_4",
         "position": {
-          "x": -2.8118156117699717,
-          "y": -0.5891698729760848,
-          "z": 0.8860125284602793
+          "x": -2.13042642114915,
+          "y": -0.43473268946503607,
+          "z": 1.661519254292523
         }
       },
       {
-        "tick": 52775,
-        "time": 52.774999999967704,
+        "tick": 53761,
+        "time": 53.76099999996541,
         "generation": 5,
         "event": "respawned",
         "position": {
-          "x": -0.14855766451370306,
-          "y": -0.002671739777718483,
-          "z": 5.6238624999999995
+          "x": -0.5519216480940559,
+          "y": -0.08864684963624739,
+          "z": 5.745016
         }
       }
     ]

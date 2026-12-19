@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-19T11:33:17.896Z",
+  "generatedAt": "2026-12-19T16:14:13.222Z",
   "environment": {
     "node": "v24.24.0",
     "platform": "linux 6.12.116+deb13-amd64",
@@ -107,103 +107,105 @@
     "joggingNoDoubleSupport": true,
     "targetsWithin1m": true,
     "targetsVary": true,
-    "armsRestEveryFlight": true,
+    "armsRestOrHighEveryFlight": true,
     "armsReadyWithMargin": true,
-    "backLeanAtImpact": true,
+    "trunkNearVerticalAtImpact": true,
     "handsAboveAndAheadOfForehead": true,
     "gazeTowardsBall": true,
+    "contactsInAir": true,
+    "feetDownInPushAndLanding": true,
     "noSelfPenetration": true,
     "allStatesVisited": true
   },
   "metrics": {
     "cyclesMeasured": 34,
     "apexError": {
-      "min": -0.14316765012024746,
-      "max": 0.15531379623802444,
-      "mean": 0.01681577343596373
+      "min": -0.13723660034989305,
+      "max": 0.12702585463915472,
+      "mean": -0.009208954618032858
     },
     "apex": {
-      "min": 4.532992960034716,
-      "max": 6.037637488229472,
-      "mean": 5.3820418250392486
+      "min": 4.46384020003352,
+      "max": 6.062705415425193,
+      "mean": 5.356017096985252
     },
     "catchOffsetFromIdealPointM": {
-      "min": 0.006181559584571177,
-      "max": 0.016289252427486394,
-      "mean": 0.010654801801703613
+      "min": 0.008674138123966588,
+      "max": 0.014760145901881067,
+      "mean": 0.011130189560195238
     },
     "contactDurationS": {
-      "min": 0.07200000000000001,
-      "max": 0.085,
-      "mean": 0.07811764705882354
+      "min": 0.085,
+      "max": 0.108,
+      "mean": 0.09900000000000006
     },
     "gripDurationS": {
-      "min": 0.07200000000000001,
-      "max": 0.085,
-      "mean": 0.07811764705882354
+      "min": 0.085,
+      "max": 0.108,
+      "mean": 0.09900000000000006
     },
     "releaseSpeed": {
-      "min": 6.928297931449439,
-      "max": 8.818897489890496,
-      "mean": 8.033272423359236
+      "min": 6.74414589036194,
+      "max": 8.781055250660755,
+      "mean": 7.933420865517096
     },
     "releaseHeight": {
-      "min": 2.0606793967203014,
-      "max": 2.121935118385538,
-      "mean": 2.085195038349699
+      "min": 2.126477702417584,
+      "max": 2.1568614903002716,
+      "mean": 2.1401283142592087
     },
     "peakHandForceN": {
-      "min": 211.4458354673434,
-      "max": 397.8436162644343,
-      "mean": 307.03877413076157
+      "min": 157.82940346734213,
+      "max": 241.00959061185148,
+      "mean": 202.09242861800902
     },
     "horizontalAssistImpulseNs": {
-      "min": 0.1453053029870986,
-      "max": 0.36930084852807893,
-      "mean": 0.24560983948983783
+      "min": 0.09615927222697,
+      "max": 0.2605673211261307,
+      "mean": 0.1844865863587919
     },
     "gripForceLimitHits": 0,
-    "flightTicks": 57228,
+    "flightTicks": 56499,
     "flightTicksWithExternalForceOrGrip": 0,
-    "maxBallisticAccelerationError": 1.3158198810372224e-14,
+    "maxBallisticAccelerationError": 3.9474596431116676e-14,
     "worstJointLimitPenetrationRad": {
-      "value": 0.017882748399274284,
-      "joint": "spalla_abd_sx"
+      "value": 0.012592370087639915,
+      "joint": "collo_flex"
     },
-    "ticksWithJointAtLimit": 2256,
+    "ticksWithJointAtLimit": 16461,
     "locomotion": {
-      "maxTrackingErrorM": 0.013764711699816063,
-      "maxYawTrackingErrorRad": 0.011424211915779315,
-      "pathLengthM": 10.586074167863659,
-      "maxReferenceSpeedMs": 1.4082745313546554,
+      "maxTrackingErrorM": 0.017083182510889593,
+      "maxYawTrackingErrorRad": 0.018857060430012253,
+      "pathLengthM": 10.335066777493148,
+      "maxReferenceSpeedMs": 1.3488923683647238,
       "workspace": {
         "min": {
-          "x": -0.8007685093118052,
-          "y": 0.26805403048734316
+          "x": -0.7833806559392481,
+          "y": 0.2910256038658441
         },
         "max": {
-          "x": 0.6231814746412212,
-          "y": 1.623715458873695
+          "x": 0.7232226912450067,
+          "y": 1.6397412571099066
         }
       },
       "yawRangeRad": [
-        -0.011424211915779315,
-        0.010534303115827821
+        -0.018857060430012253,
+        0.01240704161354483
       ],
       "interceptTicks": {
-        "tracking": 56963,
+        "tracking": 56066,
         "unreachable": 0,
-        "noPrediction": 265
+        "noPrediction": 433
       },
       "bodyTravelPerFlightM": {
-        "min": 0.057497369451640766,
-        "max": 0.45391121898259773,
-        "mean": 0.22925997673578657
+        "min": 0.06341081518075489,
+        "max": 0.4585037404838916,
+        "mean": 0.23622005842483298
       },
       "stanceFootSpeedMs": {
-        "p50": 0.06370384083078673,
-        "p95": 0.5136839010196376,
-        "n": 42381
+        "p50": 0.05494436959404931,
+        "p95": 0.4823687796946248,
+        "n": 57098
       }
     },
     "drift": {
@@ -213,11 +215,11 @@
         "mean": 0.14876416292121913
       },
       "effectiveMs": {
-        "min": 0.04288872588558868,
-        "max": 0.25180176163919016,
-        "mean": 0.1406204833177068
+        "min": 0.041885761727222734,
+        "max": 0.262596176279893,
+        "mean": 0.14504248324694008
       },
-      "maxSampledVsEffectiveErrorMs": 0.03283295346214283
+      "maxSampledVsEffectiveErrorMs": 0.013016136145957815
     },
     "ballLifecycle": {
       "losses": 0,
@@ -230,15 +232,31 @@
       }
     },
     "gait": {
-      "pelvisVerticalRangeM": 0.08479528432586891,
+      "pelvisVerticalRangeM": 0.2435035179065863,
       "footLiftM": [
-        0.32130720482805436,
-        0.31305271425876297
+        0.2999405615005931,
+        0.29851332220792365
       ],
-      "flightFraction": 0.2860333333333333,
-      "singleSupportFraction": 0.7139666666666666,
+      "flightFraction": 0.28179127039113183,
+      "singleSupportFraction": 0.7182087296088682,
       "doubleSupportFraction": 0,
-      "supportSwitches": 162,
+      "jumpTicksByStage": {
+        "transition": 18923,
+        "push": 5600,
+        "air": 11200,
+        "land": 8400
+      },
+      "jumpFeetOffByStage": {
+        "transition": 2991,
+        "air": 10976,
+        "land": 272,
+        "push": 1
+      },
+      "jumpContacts": {
+        "airborne": 38,
+        "total": 38
+      },
+      "supportSwitches": 38,
       "stepFrequencyHz": 2.7
     },
     "targets": {
@@ -255,81 +273,84 @@
     },
     "arms": {
       "minPalmZDuringFlightM": {
-        "min": 0.7500933139187979,
-        "max": 0.7632286315044374,
-        "mean": 0.7570766702802132
+        "min": 0.7551287812131273,
+        "max": 1.842385419900707,
+        "mean": 1.3032303079800402
       },
       "readyLeadS": {
-        "min": 0.25599999999940337,
-        "max": 0.2589999999993964,
-        "mean": 0.25720588235272474
+        "min": 0.5409999999987392,
+        "max": 0.5430000000006636,
+        "mean": 0.5420588235288819
       },
-      "restReachedCycles": 34
+      "restReachedCycles": 17
     },
     "impactPosture": {
       "gazeToBallDeg": {
-        "min": 2.1142603529301436,
-        "max": 4.812821605794182,
-        "mean": 3.4512205759092014
+        "min": 14.97144447442549,
+        "max": 16.027256571576853,
+        "mean": 15.543764213794631
       },
       "palmsAheadOfForeheadM": {
-        "min": 0.22833496355125632,
-        "max": 0.2555664805226016,
-        "mean": 0.24142413341703675
+        "min": 0.13341613142653838,
+        "max": 0.15052044718443847,
+        "mean": 0.14223728146620637
       },
       "palmsAboveForeheadM": {
-        "min": 0.2188041852337581,
-        "max": 0.29788218966475455,
-        "mean": 0.2594027650256313
+        "min": 0.16375750136726186,
+        "max": 0.1767723226646445,
+        "mean": 0.1686116635907794
       },
       "torsoBackLeanDeg": {
-        "min": 10.57910916455122,
-        "max": 11.17263470519484,
-        "mean": 10.85021048461839
+        "min": 2.70287002524581,
+        "max": 2.774669488542913,
+        "mean": 2.7365003467709883
       }
     },
     "selfContact": {
-      "ticksWithContact": 3298,
-      "worstPenetrationM": 0.013731003025627478,
+      "ticksWithContact": 1242,
+      "worstPenetrationM": 0.009265457245585784,
       "pairs": {
-        "mano_dx|mano_sx": 3125,
-        "piede_dx|tibia_sx": 172,
-        "coscia_sx|tibia_dx": 8,
-        "coscia_dx|coscia_sx": 124,
-        "piede_dx|piede_sx": 73,
-        "piede_sx|tibia_dx": 33
+        "tibia_dx|tibia_sx": 123,
+        "piede_dx|piede_sx": 502,
+        "piede_sx|tibia_dx": 282,
+        "piede_dx|tibia_sx": 151,
+        "mano_dx|mano_sx": 711,
+        "coscia_dx|coscia_sx": 100
       }
     },
     "ik": {
       "armSolver": "analytic",
-      "gazeRequestedTicks": 43254,
-      "gazeAtNeckLimitTicks": 39802,
+      "gazeRequestedTicks": 58473,
+      "gazeAtNeckLimitTicks": 57215,
       "monitoredPairs": 160
     },
     "stateMachine": {
       "secondsInState": {
         "running.locomotion.leftStance.absorb": 10.593,
-        "running.juggle.free.ball.falling": 31.135,
-        "running.juggle.free.arms.raising": 17.1,
+        "running.juggle.free.ball.falling": 30.576,
+        "running.juggle.free.arms.raising": 13.813,
+        "running.juggle.free.arms.load": 15.2,
         "running.locomotion.leftStance.pushOff": 10.593,
         "running.locomotion.flightAfterLeft": 11.408,
         "running.locomotion.rightStance.absorb": 10.592,
-        "running.juggle.free.arms.anticipate": 9.634,
+        "running.juggle.free.arms.anticipate": 5.402,
         "running.locomotion.rightStance.pushOff": 10.536,
-        "running.juggle.handling.contact": 1.428,
+        "running.juggle.handling.contact": 2.221,
+        "running.juggle.handling.push": 1.537,
         "running.locomotion.flightAfterRight": 11.278,
-        "running.juggle.handling.push": 1.553,
         "running.juggle.handling.release": 0.038,
-        "running.juggle.free.ball.rising": 30.846,
-        "running.juggle.free.arms.lowering": 17.1,
-        "running.juggle.free.arms.rest": 18.147
+        "running.juggle.free.ball.rising": 30.628,
+        "running.juggle.free.arms.land": 17.1,
+        "running.juggle.free.arms.lowering": 8.1,
+        "running.juggle.free.arms.rest": 1.589
       },
       "entries": {
         "app:ready": 1,
         "app:running": 1,
         "locomotion:leftStance.absorb": 88,
         "ball:falling": 38,
-        "arms:raising": 38,
+        "arms:raising": 57,
+        "arms:load": 38,
         "locomotion:leftStance.pushOff": 88,
         "locomotion:flightAfterLeft": 88,
         "locomotion:rightStance.absorb": 88,
@@ -337,1244 +358,1245 @@
         "locomotion:rightStance.pushOff": 88,
         "ball:held": 38,
         "arms:handling.contact": 38,
-        "locomotion:flightAfterRight": 87,
         "arms:handling.push": 38,
+        "locomotion:flightAfterRight": 87,
         "arms:handling.release": 38,
         "ball:rising": 38,
-        "arms:lowering": 38,
-        "arms:rest": 38
+        "arms:land": 38,
+        "arms:lowering": 18,
+        "arms:rest": 18
       },
-      "transitionsLogged": 909
+      "transitionsLogged": 964
     },
     "tickDurationMs": {
-      "p50": 0.2002810000012687,
-      "p95": 0.2882110000009561,
+      "p50": 0.23046100000101433,
+      "p95": 0.33595100000002276,
       "n": 65000
     }
   },
   "cycles": [
     {
       "target": 5.556751307716046,
-      "apex": 5.660229838693757,
-      "apexError": 0.10347853097771154,
-      "contactDuration": 0.075,
-      "gripDuration": 0.075,
-      "assistImpulse": 0.2974819161725057,
-      "peakHandForce": 242.7731641427889,
-      "horizontalError": 0.010838551085508779,
+      "apex": 5.599144774068758,
+      "apexError": 0.04239346635271257,
+      "contactDuration": 0.097,
+      "gripDuration": 0.097,
+      "assistImpulse": 0.1301518023196209,
+      "peakHandForce": 159.0160657096866,
+      "horizontalError": 0.012080891006503728,
       "assisted": true,
-      "releaseSpeed": 8.371344489702638,
-      "releaseHeight": 2.092579098977365,
+      "releaseSpeed": 8.245920556862393,
+      "releaseHeight": 2.1376597063043072,
       "flightAssistTicks": 0,
       "restReached": true,
-      "minPalmZ": 0.7588764234277623,
-      "readyLead": 0.25800000000008616,
+      "minPalmZ": 0.7722031362995742,
+      "readyLead": 0.542000000000181,
       "drift": {
         "x": 0.06900850667956877,
         "y": 0.15522249534401375
       },
       "forcedDrift": false,
       "releaseVelocityXY": {
-        "x": 0.05788720414314017,
-        "y": 0.15641940561031178
+        "x": 0.066661371903765,
+        "y": 0.14901835363323543
       },
       "effectiveDrift": {
-        "x": 0.05163746446027349,
-        "y": 0.16015151064919853
+        "x": 0.06240238224483215,
+        "y": 0.15348984484386508
       },
-      "bodyTravel": 0.2875719493159813,
+      "bodyTravel": 0.2782571757839552,
       "lost": false,
       "generation": 1,
-      "startTick": 5756,
-      "endTick": 7548,
+      "startTick": 5658,
+      "endTick": 7441,
       "index": 4
     },
     {
       "target": 5.103584877428836,
-      "apex": 5.020008649221605,
-      "apexError": -0.08357622820723076,
-      "contactDuration": 0.08,
-      "gripDuration": 0.08,
-      "assistImpulse": 0.2900696857414681,
-      "peakHandForce": 318.32910406738534,
-      "horizontalError": 0.009765430505395389,
+      "apex": 5.078201361813869,
+      "apexError": -0.025383515614967322,
+      "contactDuration": 0.106,
+      "gripDuration": 0.106,
+      "assistImpulse": 0.1972848990387087,
+      "peakHandForce": 219.27829849485403,
+      "horizontalError": 0.009900590729986617,
       "assisted": true,
-      "releaseSpeed": 7.608471280687816,
-      "releaseHeight": 2.0733104066885124,
+      "releaseSpeed": 7.603004904088734,
+      "releaseHeight": 2.1357395611450665,
       "flightAssistTicks": 0,
-      "restReached": true,
-      "minPalmZ": 0.7585072738896158,
-      "readyLead": 0.2559999999998581,
+      "restReached": false,
+      "minPalmZ": 1.8320645228139274,
+      "readyLead": 0.5419999999996996,
       "drift": {
         "x": -0.008746105583478166,
         "y": 0.0821273680080285
       },
       "forcedDrift": false,
       "releaseVelocityXY": {
-        "x": -0.01515915931855587,
-        "y": 0.07999091548727753
+        "x": -0.013999053171126376,
+        "y": 0.07815722669288842
       },
       "effectiveDrift": {
-        "x": -0.012644929316067139,
-        "y": 0.0864115330080646
+        "x": -0.00957482924458865,
+        "y": 0.08461009931343473
       },
-      "bodyTravel": 0.1346632901824933,
+      "bodyTravel": 0.13291718463943875,
       "lost": false,
       "generation": 1,
-      "startTick": 7548,
-      "endTick": 9185,
+      "startTick": 7441,
+      "endTick": 9101,
       "index": 5
     },
     {
       "target": 4.620440543142253,
-      "apex": 4.538187610603946,
-      "apexError": -0.08225293253830745,
-      "contactDuration": 0.085,
-      "gripDuration": 0.085,
-      "assistImpulse": 0.21423913930011965,
-      "peakHandForce": 243.289057281529,
-      "horizontalError": 0.011029236245641888,
+      "apex": 4.668388292576027,
+      "apexError": 0.047947749433773446,
+      "contactDuration": 0.097,
+      "gripDuration": 0.097,
+      "assistImpulse": 0.18616964137395564,
+      "peakHandForce": 240.09017278373784,
+      "horizontalError": 0.00894614248907104,
       "assisted": true,
-      "releaseSpeed": 6.9385218222779965,
-      "releaseHeight": 2.087879862253375,
+      "releaseSpeed": 7.024603997591795,
+      "releaseHeight": 2.1568614903002716,
       "flightAssistTicks": 0,
-      "restReached": true,
-      "minPalmZ": 0.7548995359715052,
-      "readyLead": 0.25699999999985756,
+      "restReached": false,
+      "minPalmZ": 1.8409978424094533,
+      "readyLead": 0.5429999999996991,
       "drift": {
         "x": -0.06857618112565388,
         "y": -0.02153115748639548
       },
       "forcedDrift": false,
       "releaseVelocityXY": {
-        "x": -0.06899780910621549,
-        "y": -0.020407023337015762
+        "x": -0.06926852588147861,
+        "y": -0.02396650706835127
       },
       "effectiveDrift": {
-        "x": -0.07071511714548004,
-        "y": -0.013836762983041581
+        "x": -0.06896885416543704,
+        "y": -0.016949195151147838
       },
-      "bodyTravel": 0.09251999925094942,
+      "bodyTravel": 0.10335099787661065,
       "lost": false,
       "generation": 1,
-      "startTick": 9185,
-      "endTick": 10694,
+      "startTick": 9101,
+      "endTick": 10638,
       "index": 6
     },
     {
       "target": 5.1238609197470675,
-      "apex": 5.246206166065948,
-      "apexError": 0.12234524631888011,
-      "contactDuration": 0.084,
-      "gripDuration": 0.084,
-      "assistImpulse": 0.15163338751670416,
-      "peakHandForce": 211.4458354673434,
-      "horizontalError": 0.00965049140073101,
+      "apex": 5.071690627321075,
+      "apexError": -0.05217029242599214,
+      "contactDuration": 0.093,
+      "gripDuration": 0.093,
+      "assistImpulse": 0.13495239979117002,
+      "peakHandForce": 162.00485335902732,
+      "horizontalError": 0.012441108813091887,
       "assisted": true,
-      "releaseSpeed": 7.882584686154305,
-      "releaseHeight": 2.0832175230840035,
+      "releaseSpeed": 7.583138115419803,
+      "releaseHeight": 2.1445961741015336,
       "flightAssistTicks": 0,
-      "restReached": true,
-      "minPalmZ": 0.7586600936556609,
-      "readyLead": 0.257999999999857,
+      "restReached": false,
+      "minPalmZ": 1.8262924583623636,
+      "readyLead": 0.5419999999996996,
       "drift": {
         "x": 0.11038633623679911,
         "y": 0.15846859854776552
       },
       "forcedDrift": false,
       "releaseVelocityXY": {
-        "x": 0.102949784667917,
-        "y": 0.15207849686051458
+        "x": 0.1089448135310461,
+        "y": 0.1550401137153095
       },
       "effectiveDrift": {
-        "x": 0.09602915754674715,
-        "y": 0.15101269855039365
+        "x": 0.10339742256251624,
+        "y": 0.1534319542152459
       },
-      "bodyTravel": 0.29148153677913924,
+      "bodyTravel": 0.2828942614896495,
       "lost": false,
       "generation": 1,
-      "startTick": 10694,
-      "endTick": 12394,
+      "startTick": 10638,
+      "endTick": 12282,
       "index": 7
     },
     {
       "target": 6.0007489391916184,
-      "apex": 5.857581289071371,
-      "apexError": -0.14316765012024746,
-      "contactDuration": 0.073,
-      "gripDuration": 0.073,
-      "assistImpulse": 0.3559809987097611,
-      "peakHandForce": 313.7490333112373,
-      "horizontalError": 0.0115023801530361,
+      "apex": 6.0523738048406175,
+      "apexError": 0.05162486564899904,
+      "contactDuration": 0.089,
+      "gripDuration": 0.089,
+      "assistImpulse": 0.2605673211261307,
+      "peakHandForce": 241.00959061185148,
+      "horizontalError": 0.00945149254390078,
       "assisted": true,
-      "releaseSpeed": 8.599623291805848,
-      "releaseHeight": 2.092587345449405,
+      "releaseSpeed": 8.753608847091664,
+      "releaseHeight": 2.1512618932348073,
       "flightAssistTicks": 0,
       "restReached": true,
-      "minPalmZ": 0.7500933139187979,
-      "readyLead": 0.25699999999985756,
+      "minPalmZ": 0.7596282745299561,
+      "readyLead": 0.5409999999997002,
       "drift": {
         "x": -0.2423955461288101,
         "y": 0.0845973527273284
       },
       "forcedDrift": false,
       "releaseVelocityXY": {
-        "x": -0.22990293881512708,
-        "y": 0.09258858179589247
+        "x": -0.23886306033469074,
+        "y": 0.08451982670353693
       },
       "effectiveDrift": {
-        "x": -0.22740375966384913,
-        "y": 0.0973694655541913
+        "x": -0.2340236635721775,
+        "y": 0.08964953299551749
       },
-      "bodyTravel": 0.4362604223143641,
+      "bodyTravel": 0.4585037404838916,
       "lost": false,
       "generation": 1,
-      "startTick": 12394,
-      "endTick": 14230,
+      "startTick": 12282,
+      "endTick": 14162,
       "index": 8
     },
     {
       "target": 5.6045692480339815,
-      "apex": 5.574040773248834,
-      "apexError": -0.03052847478514753,
-      "contactDuration": 0.077,
-      "gripDuration": 0.077,
-      "assistImpulse": 0.36930084852807893,
-      "peakHandForce": 378.78015127334737,
-      "horizontalError": 0.016289252427486394,
+      "apex": 5.4776876483210035,
+      "apexError": -0.12688159971297797,
+      "contactDuration": 0.10300000000000001,
+      "gripDuration": 0.10300000000000001,
+      "assistImpulse": 0.2570997840282269,
+      "peakHandForce": 216.4060832805271,
+      "horizontalError": 0.014017457146772537,
       "assisted": true,
-      "releaseSpeed": 8.29359883041112,
-      "releaseHeight": 2.072387111551397,
+      "releaseSpeed": 8.113040150738561,
+      "releaseHeight": 2.126931623660175,
       "flightAssistTicks": 0,
       "restReached": true,
-      "minPalmZ": 0.7595055589652279,
-      "readyLead": 0.25799999999986767,
+      "minPalmZ": 0.7940498697236174,
+      "readyLead": 0.5409999999997002,
       "drift": {
         "x": 0.18805164320800108,
         "y": -0.086427398204303
       },
       "forcedDrift": false,
       "releaseVelocityXY": {
-        "x": 0.16651871773452406,
-        "y": -0.07136869473190101
+        "x": 0.18327550842438609,
+        "y": -0.0834095051385691
       },
       "effectiveDrift": {
-        "x": 0.16008830712906374,
-        "y": -0.06922115897594056
+        "x": 0.17808105604104169,
+        "y": -0.08117472230353519
       },
-      "bodyTravel": 0.28240652537986743,
+      "bodyTravel": 0.31332580348372424,
       "lost": false,
       "generation": 1,
-      "startTick": 14230,
-      "endTick": 16006,
+      "startTick": 14162,
+      "endTick": 15922,
       "index": 9
     },
     {
       "target": 5.4649903627279155,
-      "apex": 5.464022085329155,
-      "apexError": -0.0009682773987602644,
-      "contactDuration": 0.077,
-      "gripDuration": 0.077,
-      "assistImpulse": 0.24130678543668851,
-      "peakHandForce": 320.17295161855395,
-      "horizontalError": 0.010388236391313742,
+      "apex": 5.376514837392717,
+      "apexError": -0.08847552533519831,
+      "contactDuration": 0.097,
+      "gripDuration": 0.097,
+      "assistImpulse": 0.19750741373843467,
+      "peakHandForce": 239.26817252779333,
+      "horizontalError": 0.013954102552894036,
       "assisted": true,
-      "releaseSpeed": 8.176415484524385,
-      "releaseHeight": 2.0606793967203014,
+      "releaseSpeed": 7.96664709336256,
+      "releaseHeight": 2.145662577582279,
       "flightAssistTicks": 0,
       "restReached": true,
-      "minPalmZ": 0.7595899411377718,
-      "readyLead": 0.25600000000031287,
+      "minPalmZ": 0.7904651984217425,
+      "readyLead": 0.5420000000006624,
       "drift": {
         "x": 0.1766809519629306,
         "y": 0.01921193554148406
       },
       "forcedDrift": false,
       "releaseVelocityXY": {
-        "x": 0.15902298755798558,
-        "y": 0.017544479584701123
+        "x": 0.16579973868007558,
+        "y": 0.017147760735302327
       },
       "effectiveDrift": {
-        "x": 0.1684481867805665,
-        "y": 0.014881488243516278
+        "x": 0.17394609269522135,
+        "y": 0.014494025085266458
       },
-      "bodyTravel": 0.27718341927311724,
+      "bodyTravel": 0.28146001856435604,
       "lost": false,
       "generation": 1,
-      "startTick": 16006,
-      "endTick": 17755,
+      "startTick": 15922,
+      "endTick": 17649,
       "index": 10
     },
     {
       "target": 5.911965344783264,
-      "apex": 5.825236166480697,
-      "apexError": -0.08672917830256655,
-      "contactDuration": 0.073,
-      "gripDuration": 0.073,
-      "assistImpulse": 0.22534233360100375,
-      "peakHandForce": 369.45542360167457,
-      "horizontalError": 0.009982191932273222,
+      "apex": 5.774728744433371,
+      "apexError": -0.13723660034989305,
+      "contactDuration": 0.095,
+      "gripDuration": 0.095,
+      "assistImpulse": 0.1131411208315638,
+      "peakHandForce": 174.20553989606168,
+      "horizontalError": 0.014760145901881067,
       "assisted": true,
-      "releaseSpeed": 8.571867100427934,
-      "releaseHeight": 2.084520997807066,
+      "releaseSpeed": 8.450912367720045,
+      "releaseHeight": 2.138895905826368,
       "flightAssistTicks": 0,
       "restReached": true,
-      "minPalmZ": 0.7542905064092157,
-      "readyLead": 0.25600000000031287,
+      "minPalmZ": 0.7611982261827015,
+      "readyLead": 0.5420000000006624,
       "drift": {
         "x": 0.26768130983953764,
         "y": 0.020358692936268345
       },
       "forcedDrift": false,
       "releaseVelocityXY": {
-        "x": 0.24499731114948803,
-        "y": 0.020031216414822715
+        "x": 0.2538323216453967,
+        "y": 0.01971662215448714
       },
       "effectiveDrift": {
-        "x": 0.25085844886713965,
-        "y": 0.02046012071396337
+        "x": 0.2618150710632647,
+        "y": 0.020239080042292187
       },
-      "bodyTravel": 0.45391121898259773,
+      "bodyTravel": 0.455958082499065,
       "lost": false,
       "generation": 1,
-      "startTick": 17755,
-      "endTick": 19583,
+      "startTick": 17649,
+      "endTick": 19472,
       "index": 11
     },
     {
       "target": 5.901765543874142,
-      "apex": 5.843268302921606,
-      "apexError": -0.05849724095253617,
-      "contactDuration": 0.073,
-      "gripDuration": 0.073,
-      "assistImpulse": 0.22690056790408347,
-      "peakHandForce": 279.46753750448727,
-      "horizontalError": 0.011456110438720272,
+      "apex": 5.840377697908946,
+      "apexError": -0.06138784596519642,
+      "contactDuration": 0.10200000000000001,
+      "gripDuration": 0.10200000000000001,
+      "assistImpulse": 0.2062856539116882,
+      "peakHandForce": 176.09552762738278,
+      "horizontalError": 0.009506401564878022,
       "assisted": true,
-      "releaseSpeed": 8.582702724240109,
-      "releaseHeight": 2.093084871935708,
+      "releaseSpeed": 8.537809350704691,
+      "releaseHeight": 2.1293454127958227,
       "flightAssistTicks": 0,
       "restReached": true,
-      "minPalmZ": 0.7538936026794966,
-      "readyLead": 0.25600000000031287,
+      "minPalmZ": 0.7585336365917611,
+      "readyLead": 0.5420000000006624,
       "drift": {
         "x": -0.191696745046241,
         "y": -0.029043015324179296
       },
       "forcedDrift": false,
       "releaseVelocityXY": {
-        "x": -0.17898075396220253,
-        "y": -0.026961445409307585
+        "x": -0.19517418792236804,
+        "y": -0.028572030932787096
       },
       "effectiveDrift": {
-        "x": -0.17335763546712754,
-        "y": -0.026359808505657806
+        "x": -0.18671894142843445,
+        "y": -0.028045129054131826
       },
-      "bodyTravel": 0.29472722718577604,
+      "bodyTravel": 0.33382390456435224,
       "lost": false,
       "generation": 1,
-      "startTick": 19583,
-      "endTick": 21414,
+      "startTick": 19472,
+      "endTick": 21319,
       "index": 12
     },
     {
       "target": 5.203114889974219,
-      "apex": 5.261283306843372,
-      "apexError": 0.05816841686915275,
-      "contactDuration": 0.076,
-      "gripDuration": 0.076,
-      "assistImpulse": 0.24309475291590393,
-      "peakHandForce": 377.88546469122775,
-      "horizontalError": 0.010544196328489745,
+      "apex": 5.330140744613374,
+      "apexError": 0.12702585463915472,
+      "contactDuration": 0.106,
+      "gripDuration": 0.106,
+      "assistImpulse": 0.1416491984289909,
+      "peakHandForce": 157.82940346734213,
+      "horizontalError": 0.012797968933004297,
       "assisted": true,
-      "releaseSpeed": 7.890370923312717,
-      "releaseHeight": 2.092039184499911,
+      "releaseSpeed": 7.927795899354143,
+      "releaseHeight": 2.1307428179351904,
       "flightAssistTicks": 0,
       "restReached": true,
-      "minPalmZ": 0.7587300521183143,
-      "readyLead": 0.2580000000003153,
+      "minPalmZ": 0.7588846871040988,
+      "readyLead": 0.5420000000006624,
       "drift": {
         "x": 0.10330424565639999,
         "y": 0.13574082129705858
       },
       "forcedDrift": false,
       "releaseVelocityXY": {
-        "x": 0.08852056413650164,
-        "y": 0.12202622378841756
+        "x": 0.10216997556925178,
+        "y": 0.13399215308267629
       },
       "effectiveDrift": {
-        "x": 0.08137764341390302,
-        "y": 0.12129533573192251
+        "x": 0.09621886874007206,
+        "y": 0.13289205753344882
       },
-      "bodyTravel": 0.2331169365152535,
+      "bodyTravel": 0.2594500893879025,
       "lost": false,
       "generation": 1,
-      "startTick": 21414,
-      "endTick": 23109,
+      "startTick": 21319,
+      "endTick": 23045,
       "index": 13
     },
     {
       "target": 4.472907311431275,
-      "apex": 4.532992960034716,
-      "apexError": 0.06008564860344112,
-      "contactDuration": 0.085,
-      "gripDuration": 0.085,
-      "assistImpulse": 0.2409240089156562,
-      "peakHandForce": 293.6264431678136,
-      "horizontalError": 0.009765418084681267,
+      "apex": 4.46384020003352,
+      "apexError": -0.009067111397754957,
+      "contactDuration": 0.10400000000000001,
+      "gripDuration": 0.10400000000000001,
+      "assistImpulse": 0.19894473117205788,
+      "peakHandForce": 223.5879936833269,
+      "horizontalError": 0.012981489048287321,
       "assisted": true,
-      "releaseSpeed": 6.928297931449439,
-      "releaseHeight": 2.089906130431385,
+      "releaseSpeed": 6.74414589036194,
+      "releaseHeight": 2.148989653354842,
       "flightAssistTicks": 0,
-      "restReached": true,
-      "minPalmZ": 0.7611203774039099,
-      "readyLead": 0.2580000000003153,
+      "restReached": false,
+      "minPalmZ": 1.8226583436644104,
+      "readyLead": 0.5430000000006636,
       "drift": {
         "x": 0.13486971287490002,
         "y": 0.13659705746396883
       },
       "forcedDrift": false,
       "releaseVelocityXY": {
-        "x": 0.12502167098044217,
-        "y": 0.13061785913195045
+        "x": 0.1258854795258602,
+        "y": 0.13193630602064824
       },
       "effectiveDrift": {
-        "x": 0.1292355692173819,
-        "y": 0.13687178304162237
+        "x": 0.13273636546126724,
+        "y": 0.13831798031195466
       },
-      "bodyTravel": 0.2703634239237908,
+      "bodyTravel": 0.2656314858367092,
       "lost": false,
       "generation": 1,
-      "startTick": 23109,
-      "endTick": 24617,
+      "startTick": 23045,
+      "endTick": 24530,
       "index": 14
     },
     {
       "target": 5.714251304784724,
-      "apex": 5.719980499807392,
-      "apexError": 0.005729195022668776,
-      "contactDuration": 0.083,
-      "gripDuration": 0.083,
-      "assistImpulse": 0.2122712649922875,
-      "peakHandForce": 269.6348931227276,
-      "horizontalError": 0.009628145958487887,
+      "apex": 5.644382331948648,
+      "apexError": -0.0698689728360753,
+      "contactDuration": 0.085,
+      "gripDuration": 0.085,
+      "assistImpulse": 0.23283667684401296,
+      "peakHandForce": 212.54982137940408,
+      "horizontalError": 0.008674138123966588,
       "assisted": true,
-      "releaseSpeed": 8.445873444254712,
-      "releaseHeight": 2.088485637748297,
+      "releaseSpeed": 8.279895462668676,
+      "releaseHeight": 2.1542984614562455,
       "flightAssistTicks": 0,
       "restReached": true,
-      "minPalmZ": 0.7588413259110777,
-      "readyLead": 0.2580000000003153,
+      "minPalmZ": 0.7820607392444227,
+      "readyLead": 0.5420000000006624,
       "drift": {
         "x": -0.05622514641276212,
         "y": -0.07518623971521292
       },
       "forcedDrift": false,
       "releaseVelocityXY": {
-        "x": -0.0569691356992406,
-        "y": -0.07026068260600284
+        "x": -0.05876764208022888,
+        "y": -0.06846034699177395
       },
       "effectiveDrift": {
-        "x": -0.0534894270042075,
-        "y": -0.0657819997535085
+        "x": -0.05276908184281006,
+        "y": -0.06370945335417318
       },
-      "bodyTravel": 0.13807192121816286,
+      "bodyTravel": 0.13502066862207004,
       "lost": false,
       "generation": 1,
-      "startTick": 24617,
-      "endTick": 26432,
+      "startTick": 24530,
+      "endTick": 26310,
       "index": 15
     },
     {
       "target": 5.33535096240865,
-      "apex": 5.412009666606978,
-      "apexError": 0.07665870419832821,
-      "contactDuration": 0.079,
-      "gripDuration": 0.079,
-      "assistImpulse": 0.29746099617121025,
-      "peakHandForce": 313.18940634994215,
-      "horizontalError": 0.015223390072797988,
+      "apex": 5.404175464493649,
+      "apexError": 0.06882450208499957,
+      "contactDuration": 0.105,
+      "gripDuration": 0.105,
+      "assistImpulse": 0.21468414721977236,
+      "peakHandForce": 215.18022363328598,
+      "horizontalError": 0.014730680711988275,
       "assisted": true,
-      "releaseSpeed": 8.09948647476347,
-      "releaseHeight": 2.072445574927077,
+      "releaseSpeed": 8.011412252678305,
+      "releaseHeight": 2.1368892263081136,
       "flightAssistTicks": 0,
       "restReached": true,
-      "minPalmZ": 0.7632286315044374,
-      "readyLead": 0.2570000000003141,
+      "minPalmZ": 0.8060510501252792,
+      "readyLead": 0.5420000000006624,
       "drift": {
         "x": 0.23442745671728218,
         "y": 0.02852379604571951
       },
       "forcedDrift": false,
       "releaseVelocityXY": {
-        "x": 0.21653281592284787,
-        "y": 0.02800219357657591
+        "x": 0.2294245538627988,
+        "y": 0.02994583170124222
       },
       "effectiveDrift": {
-        "x": 0.21322147482427928,
-        "y": 0.023116406025847688
+        "x": 0.22679260189577782,
+        "y": 0.025222643553486825
       },
-      "bodyTravel": 0.347343529161649,
+      "bodyTravel": 0.3694869873567542,
       "lost": false,
       "generation": 1,
-      "startTick": 26432,
-      "endTick": 28169,
+      "startTick": 26310,
+      "endTick": 28053,
       "index": 16
     },
     {
       "target": 5.0305651944634855,
-      "apex": 5.18587899070151,
-      "apexError": 0.15531379623802444,
-      "contactDuration": 0.076,
-      "gripDuration": 0.076,
-      "assistImpulse": 0.21839719671999716,
-      "peakHandForce": 366.26768151060463,
-      "horizontalError": 0.012396113413058112,
+      "apex": 5.074909332071906,
+      "apexError": 0.044344137608420375,
+      "contactDuration": 0.1,
+      "gripDuration": 0.1,
+      "assistImpulse": 0.16898931546056253,
+      "peakHandForce": 175.33679622930654,
+      "horizontalError": 0.0089788436435943,
       "assisted": true,
-      "releaseSpeed": 7.8051294361161,
-      "releaseHeight": 2.0847831889891757,
+      "releaseSpeed": 7.587102196756426,
+      "releaseHeight": 2.1447506439791546,
       "flightAssistTicks": 0,
-      "restReached": true,
-      "minPalmZ": 0.7534389750895051,
-      "readyLead": 0.2570000000003141,
+      "restReached": false,
+      "minPalmZ": 1.82434073937132,
+      "readyLead": 0.5430000000006636,
       "drift": {
         "x": -0.06412920122238171,
         "y": -0.039261318766433975
       },
       "forcedDrift": false,
       "releaseVelocityXY": {
-        "x": -0.06862300438731876,
-        "y": -0.03576537669057725
+        "x": -0.07048063956363983,
+        "y": -0.03867699201256729
       },
       "effectiveDrift": {
-        "x": -0.058836327317978665,
-        "y": -0.03504577450262943
+        "x": -0.060858353786191643,
+        "y": -0.03778761164013723
       },
-      "bodyTravel": 0.09798485393825945,
+      "bodyTravel": 0.10801185754667564,
       "lost": false,
       "generation": 1,
-      "startTick": 28169,
-      "endTick": 29845,
+      "startTick": 28053,
+      "endTick": 29706,
       "index": 17
     },
     {
       "target": 5.063688234709498,
-      "apex": 5.091082045283722,
-      "apexError": 0.027393810574223743,
-      "contactDuration": 0.082,
-      "gripDuration": 0.082,
-      "assistImpulse": 0.16856743788673065,
-      "peakHandForce": 266.6481871363333,
-      "horizontalError": 0.00912657258204817,
+      "apex": 5.1708987099347965,
+      "apexError": 0.10721047522529847,
+      "contactDuration": 0.1,
+      "gripDuration": 0.1,
+      "assistImpulse": 0.09615927222697,
+      "peakHandForce": 161.7267590843083,
+      "horizontalError": 0.00990332045142258,
       "assisted": true,
-      "releaseSpeed": 7.676034966291744,
-      "releaseHeight": 2.091783631643545,
+      "releaseSpeed": 7.713339840522849,
+      "releaseHeight": 2.1423583052838024,
       "flightAssistTicks": 0,
-      "restReached": true,
-      "minPalmZ": 0.7537739948668588,
-      "readyLead": 0.2580000000003153,
+      "restReached": false,
+      "minPalmZ": 1.8409381822183941,
+      "readyLead": 0.5420000000006624,
       "drift": {
         "x": -0.07291334229878196,
         "y": -0.134882333160165
       },
       "forcedDrift": false,
       "releaseVelocityXY": {
-        "x": -0.07025136270919458,
-        "y": -0.1275050696704473
+        "x": -0.07004239763319188,
+        "y": -0.1289058033905748
       },
       "effectiveDrift": {
-        "x": -0.07744159316952358,
-        "y": -0.13088582091000767
+        "x": -0.07459790983948242,
+        "y": -0.13258435061026805
       },
-      "bodyTravel": 0.24042226122374838,
+      "bodyTravel": 0.24523286486415316,
       "lost": false,
       "generation": 1,
-      "startTick": 29845,
-      "endTick": 31502,
+      "startTick": 29706,
+      "endTick": 31384,
       "index": 18
     },
     {
       "target": 5.236319129653581,
-      "apex": 5.343007138907651,
-      "apexError": 0.10668800925406963,
-      "contactDuration": 0.077,
-      "gripDuration": 0.077,
-      "assistImpulse": 0.19189767042431266,
-      "peakHandForce": 226.82822092937312,
-      "horizontalError": 0.012150892893934968,
+      "apex": 5.1568322798083415,
+      "apexError": -0.07948684984523968,
+      "contactDuration": 0.098,
+      "gripDuration": 0.098,
+      "assistImpulse": 0.19917076093770644,
+      "peakHandForce": 215.49085779856327,
+      "horizontalError": 0.008813270270181492,
       "assisted": true,
-      "releaseSpeed": 8.022716278337846,
-      "releaseHeight": 2.066488869505592,
+      "releaseSpeed": 7.701349994326845,
+      "releaseHeight": 2.1377065842617338,
       "flightAssistTicks": 0,
-      "restReached": true,
-      "minPalmZ": 0.7581342468502711,
-      "readyLead": 0.25599999999940337,
+      "restReached": false,
+      "minPalmZ": 1.8220311609527244,
+      "readyLead": 0.5419999999987368,
       "drift": {
         "x": -0.10298625078013035,
         "y": 0.052163952563437054
       },
       "forcedDrift": false,
       "releaseVelocityXY": {
-        "x": -0.10825141396890965,
-        "y": 0.04789726609724722
+        "x": -0.10212508055839846,
+        "y": 0.05175297122765039
       },
       "effectiveDrift": {
-        "x": -0.10885434780691203,
-        "y": 0.042242851653808235
+        "x": -0.10446609022369092,
+        "y": 0.04593185668361061
       },
-      "bodyTravel": 0.1874639858773412,
+      "bodyTravel": 0.18405522408352867,
       "lost": false,
       "generation": 1,
-      "startTick": 31502,
-      "endTick": 33220,
+      "startTick": 31384,
+      "endTick": 33057,
       "index": 19
     },
     {
       "target": 5.244205754283641,
-      "apex": 5.3272899675132255,
-      "apexError": 0.08308421322958459,
-      "contactDuration": 0.079,
-      "gripDuration": 0.079,
-      "assistImpulse": 0.1897430347280094,
-      "peakHandForce": 341.1076231622965,
-      "horizontalError": 0.013008054479936765,
+      "apex": 5.1658263459182665,
+      "apexError": -0.07837940836537438,
+      "contactDuration": 0.098,
+      "gripDuration": 0.098,
+      "assistImpulse": 0.2266062312887308,
+      "peakHandForce": 208.3912120540215,
+      "horizontalError": 0.013830238559426082,
       "assisted": true,
-      "releaseSpeed": 7.958330778668697,
-      "releaseHeight": 2.103183166012876,
+      "releaseSpeed": 7.7114796664187715,
+      "releaseHeight": 2.1387480381130746,
       "flightAssistTicks": 0,
-      "restReached": true,
-      "minPalmZ": 0.7583965387262943,
-      "readyLead": 0.2579999999993987,
+      "restReached": false,
+      "minPalmZ": 1.842385419900707,
+      "readyLead": 0.5419999999987368,
       "drift": {
         "x": 0.20880170081399177,
         "y": -0.1718987037712026
       },
       "forcedDrift": false,
       "releaseVelocityXY": {
-        "x": 0.19403776461317512,
-        "y": -0.16352119426405357
+        "x": 0.20467717695422602,
+        "y": -0.1667286268351171
       },
       "effectiveDrift": {
-        "x": 0.1867997206861216,
-        "y": -0.16131455121061428
+        "x": 0.19962118679130378,
+        "y": -0.16437663415371095
       },
-      "bodyTravel": 0.4021847254398386,
+      "bodyTravel": 0.40578548575450935,
       "lost": false,
       "generation": 1,
-      "startTick": 33220,
-      "endTick": 34933,
+      "startTick": 33057,
+      "endTick": 34732,
       "index": 20
     },
     {
       "target": 5.948724332685927,
-      "apex": 5.994732938193524,
-      "apexError": 0.046008605507596556,
-      "contactDuration": 0.07200000000000001,
-      "gripDuration": 0.07200000000000001,
-      "assistImpulse": 0.3596479276182463,
-      "peakHandForce": 306.44432321295074,
-      "horizontalError": 0.011542917908857697,
+      "apex": 5.9088596120585715,
+      "apexError": -0.03986472062735569,
+      "contactDuration": 0.095,
+      "gripDuration": 0.095,
+      "assistImpulse": 0.2207981272024272,
+      "peakHandForce": 219.9992753027915,
+      "horizontalError": 0.01334634682788398,
       "assisted": true,
-      "releaseSpeed": 8.772538402721633,
-      "releaseHeight": 2.0767212561603383,
+      "releaseSpeed": 8.601493407615374,
+      "releaseHeight": 2.1422274469874605,
       "flightAssistTicks": 0,
       "restReached": true,
-      "minPalmZ": 0.7590414162781536,
-      "readyLead": 0.2579999999993987,
+      "minPalmZ": 0.7606043245229068,
+      "readyLead": 0.5409999999987392,
       "drift": {
         "x": 0.12449921720739596,
         "y": -0.048260792724903766
       },
       "forcedDrift": false,
       "releaseVelocityXY": {
-        "x": 0.11481167939154613,
-        "y": -0.06056855139109525
+        "x": 0.11622141466668581,
+        "y": -0.04923995812857933
       },
       "effectiveDrift": {
-        "x": 0.12108861905002774,
-        "y": -0.06433379770355688
+        "x": 0.12288204497329128,
+        "y": -0.05347115009292582
       },
-      "bodyTravel": 0.24277521515151582,
+      "bodyTravel": 0.23338453323220262,
       "lost": false,
       "generation": 1,
-      "startTick": 34933,
-      "endTick": 36802,
+      "startTick": 34732,
+      "endTick": 36586,
       "index": 21
     },
     {
       "target": 5.411077480215039,
-      "apex": 5.315746669015211,
-      "apexError": -0.09533081119982789,
-      "contactDuration": 0.082,
-      "gripDuration": 0.082,
-      "assistImpulse": 0.2657244046396345,
-      "peakHandForce": 323.565282013491,
-      "horizontalError": 0.00966956397368524,
+      "apex": 5.2807426563509665,
+      "apexError": -0.13033482386407247,
+      "contactDuration": 0.10400000000000001,
+      "gripDuration": 0.10400000000000001,
+      "assistImpulse": 0.13043985933834193,
+      "peakHandForce": 180.4487407282312,
+      "horizontalError": 0.009728228637229332,
       "assisted": true,
-      "releaseSpeed": 7.992156301929839,
-      "releaseHeight": 2.0641574892442858,
+      "releaseSpeed": 7.867546997319086,
+      "releaseHeight": 2.1298193214983425,
       "flightAssistTicks": 0,
-      "restReached": true,
-      "minPalmZ": 0.75856141361364,
-      "readyLead": 0.2579999999993987,
+      "restReached": false,
+      "minPalmZ": 1.8254450103143811,
+      "readyLead": 0.5419999999987368,
       "drift": {
         "x": -0.013540680040982708,
         "y": -0.03943111914684534
       },
       "forcedDrift": false,
       "releaseVelocityXY": {
-        "x": -0.020347028425028106,
-        "y": -0.03757070616123918
+        "x": -0.02185413114358255,
+        "y": -0.03673359329174859
       },
       "effectiveDrift": {
-        "x": -0.014011402514958296,
-        "y": -0.04053545864614073
+        "x": -0.014092535850784333,
+        "y": -0.039443852103515885
       },
-      "bodyTravel": 0.06503011838731336,
+      "bodyTravel": 0.06341081518075489,
       "lost": false,
       "generation": 1,
-      "startTick": 36802,
-      "endTick": 38520,
+      "startTick": 36586,
+      "endTick": 38298,
       "index": 22
     },
     {
       "target": 5.296850859955927,
-      "apex": 5.332411804511268,
-      "apexError": 0.03556094455534087,
-      "contactDuration": 0.076,
-      "gripDuration": 0.076,
-      "assistImpulse": 0.20055761025875257,
-      "peakHandForce": 278.2070837084395,
-      "horizontalError": 0.012751420139522572,
+      "apex": 5.238048070441276,
+      "apexError": -0.05880278951465101,
+      "contactDuration": 0.098,
+      "gripDuration": 0.098,
+      "assistImpulse": 0.1252186881491908,
+      "peakHandForce": 177.4443702613442,
+      "horizontalError": 0.010071339822020563,
       "assisted": true,
-      "releaseSpeed": 8.012034835315479,
-      "releaseHeight": 2.064617538893799,
+      "releaseSpeed": 7.805014217963775,
+      "releaseHeight": 2.13704386716004,
       "flightAssistTicks": 0,
-      "restReached": true,
-      "minPalmZ": 0.7586248284223814,
-      "readyLead": 0.25699999999940104,
+      "restReached": false,
+      "minPalmZ": 1.838591241166687,
+      "readyLead": 0.5419999999987368,
       "drift": {
         "x": -0.16978913484183003,
         "y": -0.14124637359482375
       },
       "forcedDrift": false,
       "releaseVelocityXY": {
-        "x": -0.17009794252381172,
-        "y": -0.12932722038264227
+        "x": -0.1671833804094886,
+        "y": -0.13268230266937464
       },
       "effectiveDrift": {
-        "x": -0.1708020735885911,
-        "y": -0.13525211063612846
+        "x": -0.1683189540766138,
+        "y": -0.13867805756872426
       },
-      "bodyTravel": 0.35355844539655173,
+      "bodyTravel": 0.35795229010074114,
       "lost": false,
       "generation": 1,
-      "startTick": 38520,
-      "endTick": 40235,
+      "startTick": 38298,
+      "endTick": 39992,
       "index": 23
     },
     {
       "target": 5.949713216555327,
-      "apex": 6.036104835657725,
-      "apexError": 0.08639161910239856,
-      "contactDuration": 0.073,
-      "gripDuration": 0.073,
-      "assistImpulse": 0.26321783381885494,
-      "peakHandForce": 339.5341291252342,
-      "horizontalError": 0.010618222330638534,
+      "apex": 5.97034176386787,
+      "apexError": 0.020628547312543155,
+      "contactDuration": 0.095,
+      "gripDuration": 0.095,
+      "assistImpulse": 0.2180721070049112,
+      "peakHandForce": 212.12736655791537,
+      "horizontalError": 0.011334538382079345,
       "assisted": true,
-      "releaseSpeed": 8.796230327008931,
-      "releaseHeight": 2.096889822657677,
+      "releaseSpeed": 8.677089684831541,
+      "releaseHeight": 2.13717218247674,
       "flightAssistTicks": 0,
       "restReached": true,
-      "minPalmZ": 0.7567935339197589,
-      "readyLead": 0.25599999999940337,
+      "minPalmZ": 0.7844675760963267,
+      "readyLead": 0.5419999999987368,
       "drift": {
         "x": -0.03962026669869121,
         "y": 0.2127024133687919
       },
       "forcedDrift": false,
       "releaseVelocityXY": {
-        "x": -0.04757254847301375,
-        "y": 0.18762543339716198
+        "x": -0.04146091051060732,
+        "y": 0.2051240629005916
       },
       "effectiveDrift": {
-        "x": -0.05386285033835074,
-        "y": 0.18416680163142027
+        "x": -0.045601982645402384,
+        "y": 0.20114218523510133
       },
-      "bodyTravel": 0.3425544366561628,
+      "bodyTravel": 0.36833098356843147,
       "lost": false,
       "generation": 1,
-      "startTick": 40235,
-      "endTick": 42110,
+      "startTick": 39992,
+      "endTick": 41861,
       "index": 24
     },
     {
       "target": 5.667261463690922,
-      "apex": 5.640279796069902,
-      "apexError": -0.026981667621019945,
-      "contactDuration": 0.075,
-      "gripDuration": 0.075,
-      "assistImpulse": 0.306493485108929,
-      "peakHandForce": 364.8372918312681,
-      "horizontalError": 0.010787383892655883,
+      "apex": 5.60652824997667,
+      "apexError": -0.060733213714251555,
+      "contactDuration": 0.10300000000000001,
+      "gripDuration": 0.10300000000000001,
+      "assistImpulse": 0.18557916490226756,
+      "peakHandForce": 181.79388512071736,
+      "horizontalError": 0.009845019576874425,
       "assisted": true,
-      "releaseSpeed": 8.328966574444795,
-      "releaseHeight": 2.10868042436623,
+      "releaseSpeed": 8.267991659808843,
+      "releaseHeight": 2.126477702417584,
       "flightAssistTicks": 0,
       "restReached": true,
-      "minPalmZ": 0.7588190609261729,
-      "readyLead": 0.2579999999993987,
+      "minPalmZ": 0.8021528721595532,
+      "readyLead": 0.5419999999987368,
       "drift": {
         "x": -0.0017220850073162784,
         "y": -0.068682858386826
       },
       "forcedDrift": false,
       "releaseVelocityXY": {
-        "x": -0.008406262808784992,
-        "y": -0.05221014880676508
+        "x": -0.00514244074068322,
+        "y": -0.07044188037671338
       },
       "effectiveDrift": {
-        "x": -0.011255314607366049,
-        "y": -0.046693880054788875
+        "x": -0.0051731984558930615,
+        "y": -0.06372222766894373
       },
-      "bodyTravel": 0.0702421107179951,
+      "bodyTravel": 0.09855727963918927,
       "lost": false,
       "generation": 1,
-      "startTick": 42110,
-      "endTick": 43895,
+      "startTick": 41861,
+      "endTick": 43653,
       "index": 25
     },
     {
       "target": 6.002250523750541,
-      "apex": 6.037637488229472,
-      "apexError": 0.035386964478931304,
-      "contactDuration": 0.076,
-      "gripDuration": 0.076,
-      "assistImpulse": 0.21391466696289774,
-      "peakHandForce": 325.59096681642734,
-      "horizontalError": 0.01052874068509937,
+      "apex": 6.062705415425193,
+      "apexError": 0.060454891674652345,
+      "contactDuration": 0.095,
+      "gripDuration": 0.095,
+      "assistImpulse": 0.2193348067284441,
+      "peakHandForce": 218.0762495491351,
+      "horizontalError": 0.010601936610132274,
       "assisted": true,
-      "releaseSpeed": 8.818897489890496,
-      "releaseHeight": 2.078083852307761,
+      "releaseSpeed": 8.781055250660755,
+      "releaseHeight": 2.137078566083774,
       "flightAssistTicks": 0,
       "restReached": true,
-      "minPalmZ": 0.7568592172864774,
-      "readyLead": 0.25599999999940337,
+      "minPalmZ": 0.7684582307634649,
+      "readyLead": 0.5409999999987392,
       "drift": {
         "x": -0.015152327658024293,
         "y": 0.16303136293480805
       },
       "forcedDrift": false,
       "releaseVelocityXY": {
-        "x": -0.017874368221618794,
-        "y": 0.15597315841294088
+        "x": -0.01881248050625382,
+        "y": 0.15960780162165303
       },
       "effectiveDrift": {
-        "x": -0.02017636003031255,
-        "y": 0.1504020506255395
+        "x": -0.01806627906282448,
+        "y": 0.15408131459297897
       },
-      "bodyTravel": 0.27015244520102694,
+      "bodyTravel": 0.2779301128855943,
       "lost": false,
       "generation": 1,
-      "startTick": 43895,
-      "endTick": 45776,
+      "startTick": 43653,
+      "endTick": 45543,
       "index": 26
     },
     {
       "target": 4.829119861197675,
-      "apex": 4.85823395556487,
-      "apexError": 0.02911409436719481,
-      "contactDuration": 0.081,
-      "gripDuration": 0.081,
-      "assistImpulse": 0.3428161065670695,
-      "peakHandForce": 397.8436162644343,
-      "horizontalError": 0.011093222522523717,
+      "apex": 4.828191434320427,
+      "apexError": -0.0009284268772482562,
+      "contactDuration": 0.108,
+      "gripDuration": 0.108,
+      "assistImpulse": 0.20993122325813482,
+      "peakHandForce": 218.57197174332316,
+      "horizontalError": 0.009290421696176698,
       "assisted": true,
-      "releaseSpeed": 7.345013402147852,
-      "releaseHeight": 2.1121999907582465,
+      "releaseSpeed": 7.275781809894814,
+      "releaseHeight": 2.1337140231883396,
       "flightAssistTicks": 0,
-      "restReached": true,
-      "minPalmZ": 0.7506827433956322,
-      "readyLead": 0.25699999999940104,
+      "restReached": false,
+      "minPalmZ": 1.8209159213088881,
+      "readyLead": 0.5429999999987345,
       "drift": {
         "x": -0.13451852360228042,
         "y": 0.05434787538565724
       },
       "forcedDrift": false,
       "releaseVelocityXY": {
-        "x": -0.13099371739715013,
-        "y": 0.058388503554072546
+        "x": -0.13543061665763972,
+        "y": 0.05024343105573076
       },
       "effectiveDrift": {
-        "x": -0.13350638687363725,
-        "y": 0.06495374175215715
+        "x": -0.1345570991258423,
+        "y": 0.057401815659178235
       },
-      "bodyTravel": 0.22225489444627156,
+      "bodyTravel": 0.2280243365350318,
       "lost": false,
       "generation": 1,
-      "startTick": 45776,
-      "endTick": 47367,
+      "startTick": 45543,
+      "endTick": 47139,
       "index": 27
     },
     {
       "target": 5.559558818423141,
-      "apex": 5.481386884143866,
-      "apexError": -0.0781719342792746,
-      "contactDuration": 0.078,
-      "gripDuration": 0.078,
-      "assistImpulse": 0.1453053029870986,
-      "peakHandForce": 219.00253431933234,
-      "horizontalError": 0.010353891347540212,
+      "apex": 5.666757895550158,
+      "apexError": 0.10719907712701726,
+      "contactDuration": 0.097,
+      "gripDuration": 0.097,
+      "assistImpulse": 0.21417134304198715,
+      "peakHandForce": 195.4052506730192,
+      "horizontalError": 0.011387680302544731,
       "assisted": true,
-      "releaseSpeed": 8.18287849415481,
-      "releaseHeight": 2.072659170018715,
+      "releaseSpeed": 8.32152024316951,
+      "releaseHeight": 2.14147328934237,
       "flightAssistTicks": 0,
       "restReached": true,
-      "minPalmZ": 0.7566348897089502,
-      "readyLead": 0.25699999999940104,
+      "minPalmZ": 0.7662116329623926,
+      "readyLead": 0.5419999999987368,
       "drift": {
         "x": 0.024114772353704652,
         "y": 0.11093842476950137
       },
       "forcedDrift": false,
       "releaseVelocityXY": {
-        "x": 0.014690583951603518,
-        "y": 0.10561256554566287
+        "x": 0.02302462318785035,
+        "y": 0.10910557975601319
       },
       "effectiveDrift": {
-        "x": 0.008677450294403009,
-        "y": 0.10829832063560545
+        "x": 0.017953154911801612,
+        "y": 0.11147347038548913
       },
-      "bodyTravel": 0.17961979664998443,
+      "bodyTravel": 0.18888716752369247,
       "lost": false,
       "generation": 1,
-      "startTick": 47367,
-      "endTick": 49120,
+      "startTick": 47139,
+      "endTick": 48938,
       "index": 28
     },
     {
       "target": 5.657256050001203,
-      "apex": 5.664464856465604,
-      "apexError": 0.007208806464401363,
-      "contactDuration": 0.078,
-      "gripDuration": 0.078,
-      "assistImpulse": 0.21368289757897566,
-      "peakHandForce": 328.47069139765193,
-      "horizontalError": 0.00953999617559083,
+      "apex": 5.5862335161958585,
+      "apexError": -0.07102253380534407,
+      "contactDuration": 0.10300000000000001,
+      "gripDuration": 0.10300000000000001,
+      "assistImpulse": 0.12830150743588864,
+      "peakHandForce": 184.9974135913206,
+      "horizontalError": 0.012062743790299733,
       "assisted": true,
-      "releaseSpeed": 8.367148441631485,
-      "releaseHeight": 2.100392564195536,
+      "releaseSpeed": 8.239313029043657,
+      "releaseHeight": 2.13029768482819,
       "flightAssistTicks": 0,
       "restReached": true,
-      "minPalmZ": 0.758531352296917,
-      "readyLead": 0.2579999999993987,
+      "minPalmZ": 0.803634192086392,
+      "readyLead": 0.5419999999987368,
       "drift": {
         "x": 0.0432866680379506,
         "y": 0.05646805353811232
       },
       "forcedDrift": false,
       "releaseVelocityXY": {
-        "x": 0.036076998458464085,
-        "y": 0.052531510773592645
+        "x": 0.037474890180085436,
+        "y": 0.05099421894727471
       },
       "effectiveDrift": {
-        "x": 0.03506048995621809,
-        "y": 0.0585072802321593
+        "x": 0.03993754056771626,
+        "y": 0.05729166932542061
       },
-      "bodyTravel": 0.11465623314002338,
+      "bodyTravel": 0.11042197764166127,
       "lost": false,
       "generation": 1,
-      "startTick": 49120,
-      "endTick": 50915,
+      "startTick": 48938,
+      "endTick": 50725,
       "index": 29
     },
     {
       "target": 5.094722709906772,
-      "apex": 5.079936242808008,
-      "apexError": -0.01478646709876319,
-      "contactDuration": 0.081,
-      "gripDuration": 0.081,
-      "assistImpulse": 0.2026260233369108,
-      "peakHandForce": 319.27607629919635,
-      "horizontalError": 0.00997945802549106,
+      "apex": 5.045987957771481,
+      "apexError": -0.04873475213529055,
+      "contactDuration": 0.106,
+      "gripDuration": 0.106,
+      "assistImpulse": 0.10847900312652271,
+      "peakHandForce": 170.21942543167881,
+      "horizontalError": 0.011378649622767826,
       "assisted": true,
-      "releaseSpeed": 7.678424607306115,
-      "releaseHeight": 2.07876912989459,
+      "releaseSpeed": 7.565328394674744,
+      "releaseHeight": 2.132634625477222,
       "flightAssistTicks": 0,
-      "restReached": true,
-      "minPalmZ": 0.7586305528281194,
-      "readyLead": 0.25699999999940104,
+      "restReached": false,
+      "minPalmZ": 1.8255389626773473,
+      "readyLead": 0.5419999999987368,
       "drift": {
         "x": 0.06736150876860121,
         "y": 0.08717150600822718
       },
       "forcedDrift": false,
       "releaseVelocityXY": {
-        "x": 0.058769950616938724,
-        "y": 0.08050380982202736
+        "x": 0.05876630800348075,
+        "y": 0.08079590602131258
       },
       "effectiveDrift": {
-        "x": 0.06128886295798035,
-        "y": 0.08603577782632946
+        "x": 0.06426545437620126,
+        "y": 0.08635994106980562
       },
-      "bodyTravel": 0.16271012148619038,
+      "bodyTravel": 0.16092252140993576,
       "lost": false,
       "generation": 1,
-      "startTick": 50915,
-      "endTick": 52569,
+      "startTick": 50725,
+      "endTick": 52377,
       "index": 30
     },
     {
       "target": 5.024372314270774,
-      "apex": 4.9582726449112675,
-      "apexError": -0.06609966935950684,
-      "contactDuration": 0.079,
-      "gripDuration": 0.079,
-      "assistImpulse": 0.14996475999519746,
-      "peakHandForce": 232.89958930818267,
-      "horizontalError": 0.010101847580317796,
+      "apex": 5.04615359229896,
+      "apexError": 0.02178127802818608,
+      "contactDuration": 0.094,
+      "gripDuration": 0.094,
+      "assistImpulse": 0.21078293939578088,
+      "peakHandForce": 230.41073302471452,
+      "horizontalError": 0.009962671676711722,
       "assisted": true,
-      "releaseSpeed": 7.52106264379239,
-      "releaseHeight": 2.0789340697662655,
+      "releaseSpeed": 7.53757296207223,
+      "releaseHeight": 2.154151317427455,
       "flightAssistTicks": 0,
-      "restReached": true,
-      "minPalmZ": 0.752854603739329,
-      "readyLead": 0.2589999999993964,
+      "restReached": false,
+      "minPalmZ": 1.8423577286758623,
+      "readyLead": 0.5429999999987345,
       "drift": {
         "x": -0.01869619905653475,
         "y": 0.09468452566660254
       },
       "forcedDrift": false,
       "releaseVelocityXY": {
-        "x": -0.0254173557065284,
-        "y": 0.08889744880820682
+        "x": -0.024465917702499222,
+        "y": 0.09154184828825561
       },
       "effectiveDrift": {
-        "x": -0.021672375350563995,
-        "y": 0.09413792287300488
+        "x": -0.01922307026614084,
+        "y": 0.09687130853888029
       },
-      "bodyTravel": 0.14500912984954195,
+      "bodyTravel": 0.1510942215527608,
       "lost": false,
       "generation": 1,
-      "startTick": 52569,
-      "endTick": 54191,
+      "startTick": 52377,
+      "endTick": 54015,
       "index": 31
     },
     {
       "target": 5.024324888787042,
-      "apex": 4.986332285414752,
-      "apexError": -0.037992603372289935,
-      "contactDuration": 0.079,
-      "gripDuration": 0.079,
-      "assistImpulse": 0.26067003854006504,
-      "peakHandForce": 278.1895475540905,
-      "horizontalError": 0.009436672958290553,
+      "apex": 5.1051489066310305,
+      "apexError": 0.0808240178439883,
+      "contactDuration": 0.1,
+      "gripDuration": 0.1,
+      "assistImpulse": 0.20012818817967612,
+      "peakHandForce": 202.75140518652208,
+      "horizontalError": 0.011406270939914616,
       "assisted": true,
-      "releaseSpeed": 7.566081363853162,
-      "releaseHeight": 2.072398413883932,
+      "releaseSpeed": 7.628279563998924,
+      "releaseHeight": 2.143077615403835,
       "flightAssistTicks": 0,
-      "restReached": true,
-      "minPalmZ": 0.7584390440772677,
-      "readyLead": 0.25699999999940104,
+      "restReached": false,
+      "minPalmZ": 1.820605765894442,
+      "readyLead": 0.5419999999987368,
       "drift": {
         "x": 0.04811430746201439,
         "y": -0.07838346348559566
       },
       "forcedDrift": false,
       "releaseVelocityXY": {
-        "x": 0.03849071131102988,
-        "y": -0.07622527552101865
+        "x": 0.04422966867001579,
+        "y": -0.07923847507790174
       },
       "effectiveDrift": {
-        "x": 0.03875766493955997,
-        "y": -0.06971862763097503
+        "x": 0.04406517765064573,
+        "y": -0.07269832818733045
       },
-      "bodyTravel": 0.11401632609925882,
+      "bodyTravel": 0.12295166412521756,
       "lost": false,
       "generation": 1,
-      "startTick": 54191,
-      "endTick": 55819,
+      "startTick": 54015,
+      "endTick": 55675,
       "index": 32
     },
     {
       "target": 5.097148542608368,
-      "apex": 5.206540523609217,
-      "apexError": 0.10939198100084901,
-      "contactDuration": 0.085,
-      "gripDuration": 0.085,
-      "assistImpulse": 0.23204553541988387,
-      "peakHandForce": 341.28864697852106,
-      "horizontalError": 0.006181559584571177,
+      "apex": 5.0182124218091415,
+      "apexError": -0.0789361207992263,
+      "contactDuration": 0.093,
+      "gripDuration": 0.093,
+      "assistImpulse": 0.20118816507768672,
+      "peakHandForce": 240.5165583290538,
+      "horizontalError": 0.00892098588681861,
       "assisted": true,
-      "releaseSpeed": 7.784362440382902,
-      "releaseHeight": 2.121935118385538,
+      "releaseSpeed": 7.505045254634278,
+      "releaseHeight": 2.1511337520138873,
       "flightAssistTicks": 0,
-      "restReached": true,
-      "minPalmZ": 0.7532537417549114,
-      "readyLead": 0.2589999999993964,
+      "restReached": false,
+      "minPalmZ": 1.8411233943793757,
+      "readyLead": 0.5429999999987345,
       "drift": {
         "x": -0.08229883684007779,
         "y": -0.016824735099202844
       },
       "forcedDrift": false,
       "releaseVelocityXY": {
-        "x": -0.08712273841160295,
-        "y": -0.012967226744692521
+        "x": -0.08618517591714428,
+        "y": -0.015378429687015834
       },
       "effectiveDrift": {
-        "x": -0.08510874655797251,
-        "y": -0.018638580422529867
+        "x": -0.08135455805542481,
+        "y": -0.020985201442830594
       },
-      "bodyTravel": 0.13708371315755058,
+      "bodyTravel": 0.13021755696919388,
       "lost": false,
       "generation": 1,
-      "startTick": 55819,
-      "endTick": 57506,
+      "startTick": 55675,
+      "endTick": 57305,
       "index": 33
     },
     {
       "target": 5.230522669417263,
-      "apex": 5.257249395049768,
-      "apexError": 0.02672672563250522,
-      "contactDuration": 0.078,
-      "gripDuration": 0.078,
-      "assistImpulse": 0.24702073199390454,
-      "peakHandForce": 300.36398221198573,
-      "horizontalError": 0.011002077396880144,
+      "apex": 5.337080105010365,
+      "apexError": 0.10655743559310249,
+      "contactDuration": 0.099,
+      "gripDuration": 0.099,
+      "assistImpulse": 0.1204891771736771,
+      "peakHandForce": 170.64293768893774,
+      "horizontalError": 0.010862291627565478,
       "assisted": true,
-      "releaseSpeed": 7.9214349586311785,
-      "releaseHeight": 2.062986063434372,
+      "releaseSpeed": 7.919734980488832,
+      "releaseHeight": 2.144188655755842,
       "flightAssistTicks": 0,
       "restReached": true,
-      "minPalmZ": 0.753478271465875,
-      "readyLead": 0.25599999999940337,
+      "minPalmZ": 0.7551287812131273,
+      "readyLead": 0.5419999999987368,
       "drift": {
         "x": -0.11715275629609358,
         "y": -0.23263900734863296
       },
       "forcedDrift": false,
       "releaseVelocityXY": {
-        "x": -0.11674035210609356,
-        "y": -0.2197573616058859
+        "x": -0.113103723822465,
+        "y": -0.22600653406976026
       },
       "effectiveDrift": {
-        "x": -0.12031264082911465,
-        "y": -0.22119899552512437
+        "x": -0.11849756218560428,
+        "y": -0.2277113392626773
       },
-      "bodyTravel": 0.4146872659435581,
+      "bodyTravel": 0.4268986108059619,
       "lost": false,
       "generation": 1,
-      "startTick": 57506,
-      "endTick": 59204,
+      "startTick": 57305,
+      "endTick": 59024,
       "index": 34
     },
     {
       "target": 5.895914422946558,
-      "apex": 5.89208979754285,
-      "apexError": -0.003824625403708204,
-      "contactDuration": 0.075,
-      "gripDuration": 0.075,
-      "assistImpulse": 0.2084243597951933,
-      "peakHandForce": 342.8933790376656,
-      "horizontalError": 0.009299828638156732,
+      "apex": 5.80555590145448,
+      "apexError": -0.09035852149207813,
+      "contactDuration": 0.095,
+      "gripDuration": 0.095,
+      "assistImpulse": 0.21420280277390955,
+      "peakHandForce": 231.51589265261163,
+      "horizontalError": 0.011087022511178813,
       "assisted": true,
-      "releaseSpeed": 8.63341689806023,
-      "releaseHeight": 2.0974313272498013,
+      "releaseSpeed": 8.486419769293622,
+      "releaseHeight": 2.139089251015455,
       "flightAssistTicks": 0,
       "restReached": true,
-      "minPalmZ": 0.7589269872134651,
-      "readyLead": 0.25599999999940337,
+      "minPalmZ": 0.7594117697168419,
+      "readyLead": 0.5409999999987392,
       "drift": {
         "x": 0.031149879394803966,
         "y": -0.11921713560390117
       },
       "forcedDrift": false,
       "releaseVelocityXY": {
-        "x": 0.01912498678239013,
-        "y": -0.12546237996636575
+        "x": 0.02718368094951223,
+        "y": -0.11776517602582648
       },
       "effectiveDrift": {
-        "x": 0.015576198527708876,
-        "y": -0.13059303166589076
+        "x": 0.025208845143353757,
+        "y": -0.12368602770151717
       },
-      "bodyTravel": 0.23419770252390085,
+      "bodyTravel": 0.22057953717753462,
       "lost": false,
       "generation": 1,
-      "startTick": 59204,
-      "endTick": 61048,
+      "startTick": 59024,
+      "endTick": 60854,
       "index": 35
     },
     {
       "target": 4.9424680784699815,
-      "apex": 5.038978136724481,
-      "apexError": 0.09651005825449932,
-      "contactDuration": 0.079,
-      "gripDuration": 0.079,
-      "assistImpulse": 0.29355451131309696,
-      "peakHandForce": 369.6133647906757,
-      "horizontalError": 0.0070882550053157295,
+      "apex": 4.944664449998577,
+      "apexError": 0.002196371528595087,
+      "contactDuration": 0.107,
+      "gripDuration": 0.107,
+      "assistImpulse": 0.20143224944299704,
+      "peakHandForce": 229.23450248987933,
+      "horizontalError": 0.008915422781593456,
       "assisted": true,
-      "releaseSpeed": 7.5919811918709605,
-      "releaseHeight": 2.105047985408194,
+      "releaseSpeed": 7.426514907597133,
+      "releaseHeight": 2.1373110949475143,
       "flightAssistTicks": 0,
-      "restReached": true,
-      "minPalmZ": 0.7582543305970002,
-      "readyLead": 0.2579999999993987,
+      "restReached": false,
+      "minPalmZ": 1.8395250726270465,
+      "readyLead": 0.5429999999987345,
       "drift": {
         "x": -0.02645362394995228,
         "y": 0.04490469052670237
       },
       "forcedDrift": false,
       "releaseVelocityXY": {
-        "x": -0.030057793775569122,
-        "y": 0.036824886578840685
+        "x": -0.0311400982737506,
+        "y": 0.04747298427914252
       },
       "effectiveDrift": {
-        "x": -0.029916111505573002,
-        "y": 0.030738988903692713
+        "x": -0.02802063809911136,
+        "y": 0.040776940857695496
       },
-      "bodyTravel": 0.057497369451640766,
+      "bodyTravel": 0.07151879302501375,
       "lost": false,
       "generation": 1,
-      "startTick": 61048,
-      "endTick": 62687,
+      "startTick": 60854,
+      "endTick": 62480,
       "index": 36
     },
     {
       "target": 5.1973196532750565,
-      "apex": 5.306718340087208,
-      "apexError": 0.1093986868121517,
-      "contactDuration": 0.075,
-      "gripDuration": 0.075,
-      "assistImpulse": 0.3104563210552546,
-      "peakHandForce": 238.6476372376845,
-      "horizontalError": 0.009543538699243969,
+      "apex": 5.303256150838684,
+      "apexError": 0.10593649756362744,
+      "contactDuration": 0.099,
+      "gripDuration": 0.099,
+      "assistImpulse": 0.2017942142287787,
+      "peakHandForce": 209.51922306062886,
+      "horizontalError": 0.012456591863995782,
       "assisted": true,
-      "releaseSpeed": 7.967264077644928,
-      "releaseHeight": 2.07536508903949,
+      "releaseSpeed": 7.8754007078458885,
+      "releaseHeight": 2.146034213146246,
       "flightAssistTicks": 0,
-      "restReached": true,
-      "minPalmZ": 0.7582404094774708,
-      "readyLead": 0.25600000000122236,
+      "restReached": false,
+      "minPalmZ": 1.820874506839878,
+      "readyLead": 0.5420000000000798,
       "drift": {
         "x": 0.11042679187872366,
         "y": 0.08050707526776449
       },
       "forcedDrift": false,
       "releaseVelocityXY": {
-        "x": 0.09888845203177274,
-        "y": 0.0800146350371102
+        "x": 0.1076166597359437,
+        "y": 0.07675326789356707
       },
       "effectiveDrift": {
-        "x": 0.09729389879816457,
-        "y": 0.08416162840388888
+        "x": 0.10486096162773305,
+        "y": 0.08172562564404723
       },
-      "bodyTravel": 0.20111665879592663,
+      "bodyTravel": 0.20723375223405793,
       "lost": false,
       "generation": 1,
-      "startTick": 62687,
-      "endTick": 64393,
+      "startTick": 62480,
+      "endTick": 64190,
       "index": 37
     }
   ]

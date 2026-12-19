@@ -22,6 +22,9 @@
   né biomeccanicamente validata. I piedi però toccano davvero il suolo e il passo li riposiziona
   in modo coerente con la velocità del bacino (vedi gait.ts), quindi geometrie e contatti nel
   solver cambiano realmente con il moto.
+  Palleggio in salto (KDP-72): anche lo stacco, il volo e l'atterraggio sono un riferimento
+  CINEMATICO del bacino inseguito dallo slide root_z (range esteso a -0,30…0,40 m per caricamento
+  ed elevazione): in volo è l'attuatore a sostenere la parabola, non l'impulso dei piedi.
 -->
 <mujoco model="atleta_palleggio">
   <compiler angle="radian" autolimits="true"/>
@@ -64,7 +67,7 @@
       <!-- Ordine: traslazioni nel mondo, poi yaw attorno alla verticale del bacino. -->
       <joint name="root_x" type="slide" axis="1 0 0" range="-5.5 5.5" damping="40"/>
       <joint name="root_y" type="slide" axis="0 1 0" range="-5.5 5.5" damping="40"/>
-      <joint name="root_z" type="slide" axis="0 0 1" range="-0.25 0.10" damping="40"/>
+      <joint name="root_z" type="slide" axis="0 0 1" range="-0.30 0.40" damping="40"/>
       <joint name="root_yaw" type="hinge" axis="0 0 1" limited="false" damping="5"/>
       <geom name="g_bacino" class="segmento" type="capsule" fromto="0 -0.10 0 0 0.10 0" size="0.09" mass="11"/>
 

@@ -5,7 +5,15 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import type { MainModule } from '@mujoco/mujoco';
 import { loadSolver, MODEL_XML } from './helpers';
 import { blendDuration, validateFundamental } from '../src/fundamentals/contract';
-import { derivePalleggio, PALLEGGIO, type PalleggioDefinition, type PalleggioPhase } from '../src/fundamentals/palleggio';
+import {
+  derivePalleggio,
+  PALLEGGIO,
+  palleggioJump,
+  palleggioSulPosto,
+  reachablePhases,
+  type PalleggioDefinition,
+  type PalleggioPhase,
+} from '../src/fundamentals/palleggio';
 import { palleggioInterceptParams, palleggioMachineParams, palleggioPosture } from '../src/fundamentals/adapters';
 import { JuggleController, type ArmMeasure, type ControllerInput } from '../src/controller/controller';
 import { createGestureState } from '../src/controller/gestureState';
@@ -13,7 +21,9 @@ import { createSimMachine, jugglePhase, recoveryPhase, topState, type TickObserv
 import { DEFAULT_CONFIG, type SimulationConfig } from '../src/model/config';
 import { createSimActor, postureFor, Simulation } from '../src/sim/simulation';
 
-const PHASES: PalleggioPhase[] = ['lowering', 'rest', 'raising', 'anticipate', 'contact', 'push', 'release', 'recover'];
+const PHASES: PalleggioPhase[] = ['lowering', 'rest', 'raising', 'load', 'anticipate', 'contact', 'push', 'release', 'land', 'recover'];
+/** Palleggio sul posto (prima di KDP-72): variante dello storyboard senza salto. */
+const SUL_POSTO = palleggioSulPosto();
 
 describe('definizione del palleggio (contratto)', () => {
   it('storyboard completo delle fasi attuali, coerente e valido', () => {
@@ -30,8 +40,9 @@ describe('definizione del palleggio (contratto)', () => {
     // Il valore nominale del rilascio resta coerente con la corsa del colpo.
     const { reception, stroke } = PALLEGGIO.params;
     expect(stroke.releaseHeight).toBeCloseTo(reception.catchHeight - stroke.cushionDepth + stroke.pushStroke, 12);
-    // Nessun valore attribuito al video: la provenienza lo dichiara esplicitamente.
-    expect(PALLEGGIO.source).toMatch(/non ancora eseguita/);
+    // Provenienza: revisione video dichiarata, con distinzione tra stime dai fotogrammi e calibrazione.
+    expect(PALLEGGIO.source).toMatch(/KDP-72/);
+    expect(PALLEGGIO.source).toMatch(/Calibrazione/);
   });
 
   it('immutabile in profondità: la definizione condivisa non può essere alterata', () => {
@@ -67,10 +78,29 @@ describe('adattatori verso statechart, locomozione e inseguimento', () => {
         contactTimeout: 200,
         retractDecay: 50,
         horizontalBlend: 30,
+        loadDuration: 400,
+        airTime: 320,
+        landDuration: 240,
+        highHold: 450,
+        highBlend: 120,
+        legBlend: 300,
       },
       raiseLead: 0.45 + 0.25,
+      jumpLead: 0.4 + 0.32 / 2 - 0.03,
+      restWindow: 0.45 + 0.45 + 0.25,
     });
-    expect(palleggioInterceptParams(PALLEGGIO)).toEqual({ catchHeight: 2.08 });
+    // Quota di contatto in salto: presa da fermi + elevazione del bacino al contatto (g·T²/8 - g·c²/2).
+    const g = 9.81;
+    const j = palleggioJump(PALLEGGIO, g);
+    expect(j.enabled).toBe(true);
+    expect(j.takeoffSpeed).toBeCloseTo((g * 0.32) / 2, 12);
+    expect(j.rise).toBeCloseTo((g * 0.32 * 0.32) / 8, 12);
+    expect(j.contactLift).toBeCloseTo(j.rise - 0.5 * g * 0.03 * 0.03, 12);
+    expect(palleggioInterceptParams(PALLEGGIO, g).catchHeight).toBeCloseTo(2.08 + j.contactLift, 12);
+    // Senza fasi di salto raggiungibili: nessuna elevazione, quota di presa da fermi.
+    expect(reachablePhases(SUL_POSTO)).not.toContain('load');
+    expect(palleggioJump(SUL_POSTO, g).enabled).toBe(false);
+    expect(palleggioInterceptParams(SUL_POSTO, g)).toEqual({ catchHeight: 2.08 });
   });
 
   it('postura di locomozione per fase letta dallo storyboard', () => {
@@ -79,7 +109,9 @@ describe('adattatori verso statechart, locomozione e inseguimento', () => {
       rest: 'run',
       recover: 'run',
       raising: 'receive',
+      load: 'receive',
       anticipate: 'receive',
+      land: 'receive',
       contact: 'hold',
       push: 'hold',
       release: 'hold',
@@ -173,9 +205,20 @@ describe('statechart compilata dallo storyboard (attore)', () => {
     );
     expect(short.tick(FAR, 119)).toBe('raising');
     expect(short.tick(FAR)).toBe('anticipate');
+    // Base (salto): la risalita non ha uscite temporizzate, il caricamento parte con `jumpSoon`.
+    // Impatto non abbastanza lontano per scendere a riposo (restWindow falso): mani alte in attesa.
     const ref = actorFor();
-    expect(ref.tick(FAR, 449)).toBe('raising');
-    expect(ref.tick(FAR)).toBe('anticipate');
+    expect(ref.tick({ timeToCatch: 1.0 }, 2000)).toBe('raising');
+    // Impatto lontano: `restWindow` → le braccia scendono (riposo e corsa per l'inseguimento).
+    const far = actorFor();
+    expect(far.tick(FAR)).toBe('lowering');
+    expect(ref.tick({ timeToCatch: 0.36 })).toBe('load');
+    expect(ref.tick({ timeToCatch: 0.3 }, 399)).toBe('load');
+    expect(ref.tick({ timeToCatch: 0.1 })).toBe('anticipate');
+    // Sul posto (variante): anticipate dopo raiseDuration, come prima di KDP-72.
+    const onPlace = actorFor(SUL_POSTO);
+    expect(onPlace.tick(FAR, 449)).toBe('raising');
+    expect(onPlace.tick(FAR)).toBe('anticipate');
 
     // Avanzamento temporizzato nuovo: dal riposo alla risalita dopo lowerDuration, senza catchSoon.
     const timed = actorFor(
@@ -245,13 +288,31 @@ describe('statechart compilata dallo storyboard (attore)', () => {
     expect(() => derivePalleggio({ phases: { rest: { advance: [{ to: 'contact', when: ev('handBall') }] } } })).toThrow(
       /fase «rest»: transizioni fisiche/,
     );
-    expect(() => derivePalleggio({ phases: { release: { advance: [{ to: 'rest', when: ev('noHandBall') }] } } })).toThrow(
-      /fase «release»: transizioni fisiche/,
+    expect(() => derivePalleggio({ phases: { release: { advance: [{ to: 'push', when: ev('noHandBall') }] } } })).toThrow(
+      /uscita dopo il rilascio verso «push»/,
     );
+    expect(() => derivePalleggio({ phases: { release: { advance: [{ to: 'land', when: ev('catchSoon') }] } } })).toThrow(
+      /fase «release»/,
+    );
+    // Parametri del salto incoerenti.
+    expect(() => derivePalleggio({ params: { jump: { descentFraction: 1.2 } } })).toThrow(/descentFraction/);
+    expect(() => derivePalleggio({ params: { jump: { contactBeforeApex: 0.5 } } })).toThrow(/contactBeforeApex/);
+    expect(() => derivePalleggio({ params: { timing: { airTime: 0 } } })).toThrow(/airTime/);
     // Definizione costruita a mano senza `derivePalleggio`: la statechart la rifiuta comunque.
     const manual = { ...PALLEGGIO, initial: 'push' } as PalleggioDefinition;
     expect(() => createSimMachine(manual)).toThrow(/non supportato dalla statechart/);
     expect(() => createSimActor({ ...DEFAULT_CONFIG, palleggio: manual })).toThrow(/fase iniziale «push»/);
+    // Uscita dopo il rilascio verso una fase libera diversa: supportata e compilata nella statechart.
+    const toRest = actorFor(derivePalleggio({ phases: { release: { advance: [{ to: 'rest', when: ev('noHandBall') }] } } }));
+    toRest.tick({ handBall: true, ballVz: -3 });
+    toRest.tick({ grip: true, ballVz: 0.1 });
+    expect(toRest.tick({ grip: true, ballVz: 8, releaseReady: true })).toBe('release');
+    expect(toRest.tick({ ballVz: 8, timeToCatch: 1.8 })).toBe('rest');
+    const toLand = actorFor();
+    toLand.tick({ handBall: true, ballVz: -3 });
+    toLand.tick({ grip: true, ballVz: 0.1 });
+    toLand.tick({ grip: true, ballVz: 8, releaseReady: true });
+    expect(toLand.tick({ ballVz: 8, timeToCatch: 1.8 })).toBe('land');
     // La base resta valida e la statechart di riferimento è unica per definizione.
     expect(createSimMachine(PALLEGGIO)).toBe(createSimMachine(PALLEGGIO));
   });
@@ -284,10 +345,16 @@ describe('consumo della definizione da parte del controllore', () => {
   it('postura del tronco e quota della posa di ricezione seguono i parametri del gesto', () => {
     const base = controller();
     expect(base.gesture).toBe(DEFAULT_CONFIG.palleggio);
+    // Salto: tronco prevalentemente verticale (aerialLean), molto meno inclinato della ricezione a terra.
     const outBase = base.compute(syntheticInput('anticipate'));
-    expect(outBase.command.jointTargets['a_lombare_flex']).toBeCloseTo(-PALLEGGIO.params.posture.backLean, 12);
+    expect(outBase.command.jointTargets['a_lombare_flex']).toBeCloseTo(-PALLEGGIO.params.posture.aerialLean, 12);
+    expect(PALLEGGIO.params.posture.aerialLean).toBeLessThan(PALLEGGIO.params.posture.backLean / 3);
+    expect(controller(SUL_POSTO).compute(syntheticInput('anticipate')).command.jointTargets['a_lombare_flex']).toBeCloseTo(
+      -PALLEGGIO.params.posture.backLean,
+      12,
+    );
 
-    const variant = derivePalleggio({ params: { posture: { backLean: 0.3 }, reception: { readyDrop: 0.1 } } });
+    const variant = derivePalleggio({ params: { posture: { aerialLean: 0.3 }, reception: { readyDrop: 0.1 } } });
     const ctl = controller(variant);
     expect(ctl.compute(syntheticInput('anticipate')).command.jointTargets['a_lombare_flex']).toBeCloseTo(-0.3, 12);
 
@@ -358,7 +425,8 @@ describe('consumo della definizione da parte del controllore', () => {
     // Riposo con blend (tronco eretto) raggiunto direttamente dall'anticipazione (tronco inclinato),
     // es. avanzamento `standDown` → rest: l'ultima acquisizione toRest/toReady (risalita, tronco eretto)
     // è obsoleta e prima della correzione il tronco saltava subito a 0.
-    const restBlend = derivePalleggio({
+    const restBlend = derivePalleggio(
+      {
       phases: {
         rest: { blend: 'lowerDuration' },
         anticipate: {
@@ -368,7 +436,9 @@ describe('consumo della definizione da parte del controllore', () => {
           ],
         },
       },
-    });
+      },
+      SUL_POSTO,
+    );
     const c = controller(restBlend);
     for (let t = 0; t <= 450; t++) lean(c, 'raising', t, 0);
     for (let t = 451; t <= 500; t++) expect(lean(c, 'anticipate', t, 451)).toBeCloseTo(1, 12);
@@ -384,7 +454,7 @@ describe('consumo della definizione da parte del controllore', () => {
     expect(prev).toBeCloseTo(0, 12);
 
     // Contatto con blend verso il tronco eretto, entrato da una risalita interrotta a metà.
-    const contactBlend = derivePalleggio({ phases: { contact: { blend: 'contactGoal', body: { trunk: 'upright' } } } });
+    const contactBlend = derivePalleggio({ phases: { contact: { blend: 'contactGoal', body: { trunk: 'upright' } } } }, SUL_POSTO);
     const k = controller(contactBlend);
     let mid = 0;
     for (let t = 0; t <= 225; t++) mid = lean(k, 'raising', t, 0);
@@ -429,16 +499,19 @@ describe('simulazione con il solver', () => {
       const samples: number[] = [];
       for (let i = 0; i < 3000; i++) {
         sim.tick();
-        if (sim.status().phase === 'anticipate') samples.push(sim.engine.qpos()[adr]);
+        if (sim.status().phase === 'contact') samples.push(sim.engine.qpos()[adr]);
       }
       expect(sim.status().losses).toBe(0);
       sim.dispose();
       return samples.reduce((a, b) => a + b, 0) / samples.length;
     };
+    // Salto (base): tronco quasi verticale al contatto; sul posto: inclinato di backLean (0,18 rad).
     const base = leanAt(DEFAULT_CONFIG);
-    const deeper = leanAt({ ...DEFAULT_CONFIG, palleggio: derivePalleggio({ params: { posture: { backLean: 0.28 } } }) });
-    expect(base).toBeCloseTo(-0.18, 1);
-    expect(deeper).toBeCloseTo(-0.28, 1);
+    const onPlace = leanAt({ ...DEFAULT_CONFIG, palleggio: SUL_POSTO });
+    const deeper = leanAt({ ...DEFAULT_CONFIG, palleggio: derivePalleggio({ params: { posture: { aerialLean: 0.15 } } }) });
+    expect(Math.abs(base)).toBeLessThan(0.07);
+    expect(onPlace).toBeCloseTo(-0.18, 1);
+    expect(deeper).toBeCloseTo(-0.15, 1);
   });
 
   it('variante dei tempi: la risalita più breve cambia l\'esecuzione senza perdere il pallone', () => {

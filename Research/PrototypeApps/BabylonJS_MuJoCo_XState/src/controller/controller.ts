@@ -1,10 +1,12 @@
 import { releaseSpeed, type SimulationConfig } from '../model/config';
 import { blendDuration } from '../fundamentals/contract';
-import type { PalleggioDefinition, PalleggioPhase } from '../fundamentals/palleggio';
+import { palleggioJump, type PalleggioDefinition, type PalleggioJump, type PalleggioPhase } from '../fundamentals/palleggio';
+import { jumpAt, jumpDuration, type JumpStage } from './jump';
 import { abandonCycle, createGestureState, type ArmPose, type ContactPlan, type GestureState } from './gestureState';
 import type { ActuationCommand, ContactObservation, Vec3 } from '../physics/engine';
 import { bodyPointToWorld, type PlanarPose, type PlanarVector } from '../locomotion/planarMotion';
-import { gaitAt, type GaitMotion } from './gait';
+import { ANKLE_HEIGHT, gaitAt, HIP_HEIGHT0, legUnderHip, legVerticalExtent, type GaitMotion, type LegTargets } from './gait';
+import { descendingRootTime } from './intercept';
 import { armIKSwivel, clamp, feasibleSwivel, HAND_PALM, HAND_PALM_INWARD, toBodyFrame, wristForVerticalHand } from './kinematics';
 import { DriftSampler, TargetSampler } from './targets';
 
@@ -86,6 +88,10 @@ export interface ControllerOutput {
   releaseReady: boolean;
   /** Accelerazione verticale pianificata per il pallone in presa [m/s²]. */
   planAcceleration: number;
+  /** Elevazione comandata del bacino rispetto all'appoggio (salto; 0 nella corsa) [m]. */
+  bodyLift: number;
+  /** Stadio del salto in corso (null = corsa). */
+  jumpStage: JumpStage | null;
   /**
    * Assistenza orizzontale (forza sul pallone, mondo) richiesta per la presa in corso.
    * Il simulatore la applica solo se la presa è attiva in contact/push; z è sempre 0.
@@ -169,6 +175,10 @@ export class JuggleController {
   private forcedDrifts = 0;
   /** Esito dell'ultima volontà di sguardo (null se non richiesta in questo tick). */
   gazeFeasible: boolean | null = null;
+  /** Grandezze derivate del salto della definizione (elevazione, velocità di stacco, anticipo). */
+  readonly jump: PalleggioJump;
+  /** Stadio del salto all'ultimo calcolo (null = gambe in corsa). */
+  jumpStage: JumpStage | null = null;
   /**
    * Squadra: punto di ricezione (mondo) del destinatario del prossimo rilancio, fissato dal
    * coordinatore al primo contatto del ciclo. Il riferimento orizzontale del rilancio converge lì
@@ -199,6 +209,140 @@ export class JuggleController {
     this.zTarget = this.nominalTarget;
     this.drift = new DriftSampler(d.sigma, d.max, d.seed);
     this.axis = { ...idealOffset };
+    this.jump = palleggioJump(gesture, cfg.gravity);
+  }
+
+  /** Il corpo è in volo (stacco avvenuto, atterraggio non ancora iniziato): nessuna traslazione. */
+  get airborne(): boolean {
+    return this.jumpStage === 'air';
+  }
+
+  /** Gambe in transizione tra corsa e salto/appoggio bipodale (miscela dei riferimenti). */
+  get legsInTransition(): boolean {
+    return this.s.legsFrom !== null;
+  }
+
+  /** Salto in corso (caricamento, volo o ammortizzazione). */
+  get jumping(): boolean {
+    return this.jumpStage !== null && this.jumpStage !== 'stand';
+  }
+
+  /**
+   * Gambe e bacino: corsa saltellata oppure salto a piedi pari (storyboard `body.legs`). I cambi di
+   * modo sono interpolati dagli ultimi riferimenti (nessun salto di riferimento); il volo non si
+   * interrompe mai: con `legs: 'run'` si completa l'atterraggio e poi si torna alla corsa.
+   */
+  private legsAndBody(
+    targets: Record<string, number>,
+    inp: ControllerInput,
+    legs: 'run' | 'load' | 'air',
+    phaseChanged: boolean,
+    gait0: ReturnType<typeof gaitAt>,
+    gait1: ReturnType<typeof gaitAt>,
+    h: number,
+  ): { lift: number; liftVel: number } {
+    const s = this.s;
+    const tm = this.gesture.params.timing;
+    const ath = this.cfg.athlete;
+    const g = this.cfg.gravity;
+    const t = inp.time;
+    const total = jumpDuration(this.gesture);
+    let restart = false;
+    let skip = 0;
+    if (phaseChanged && legs === 'load') {
+      // Sincronizzazione con l'impatto previsto alla quota di contatto in volo: se il caricamento parte
+      // in ritardo (es. pallone tornato raggiungibile tardi) si accorcia la discesa, al più per intero,
+      // così il contatto resta nella fase ascendente del volo invece che nell'accosciata.
+      const tc = descendingRootTime(inp.ballPosition.z, inp.ballVelocity.z, this.gesture.params.reception.catchHeight + this.jump.contactLift, g);
+      const L1 = tm.loadDuration * this.gesture.params.jump.descentFraction;
+      skip = Number.isFinite(tc) ? clamp(this.jump.lead - tc, 0, L1) : 0;
+      s.jumpStart = t - skip;
+      restart = true;
+    }
+    const jt = s.jumpStart === null ? null : t - s.jumpStart;
+    const flying = jt !== null && jt < total;
+    let mode: 'gait' | 'jump';
+    if (flying) mode = 'jump';
+    else if (legs === 'run') {
+      mode = 'gait';
+      s.jumpStart = null;
+    } else mode = jt !== null || legs === 'air' || legs === 'load' ? 'jump' : 'gait';
+    // Nessun salto avviato e fase `air`: appoggio bipodale fermo (stadio finale del profilo).
+    const tj = jt ?? total;
+    if ((mode !== s.legsMode || restart) && s.lastLegs) {
+      const L1 = tm.loadDuration * this.gesture.params.jump.descentFraction;
+      s.legsFrom = { q: { ...s.lastLegs }, start: t, duration: restart ? Math.max(L1 - skip, 0.05) : tm.legBlend };
+    }
+    s.legsMode = mode;
+    const goal0: Record<string, number> = {};
+    const goal1: Record<string, number> = {};
+    const fill = (out: Record<string, number>, gt: { left: LegTargets; right: LegTargets; rootZ: number }, lift: number) => {
+      for (const [side, l] of [
+        ['sx', gt.left],
+        ['dx', gt.right],
+      ] as const) {
+        out[`a_anca_flex_${side}`] = l.hip;
+        out[`a_ginocchio_${side}`] = l.knee;
+        out[`a_caviglia_flex_${side}`] = l.ankle;
+        out[`a_anca_abd_${side}`] = l.abd;
+        out[`a_anca_rot_${side}`] = l.rot;
+        out[`a_caviglia_inv_${side}`] = l.inv;
+      }
+      out['a_root_z'] = gt.rootZ;
+      out['lift'] = lift;
+    };
+    if (mode === 'jump') {
+      const j0 = jumpAt(tj, this.gesture, ath, g);
+      const j1 = jumpAt(tj + h, this.gesture, ath, g);
+      fill(goal0, j0, j0.profile.lift);
+      fill(goal1, j1, j1.profile.lift);
+      this.jumpStage = j0.profile.stage;
+    } else {
+      fill(goal0, gait0, 0);
+      fill(goal1, gait1, 0);
+      this.jumpStage = null;
+    }
+    const from = s.legsFrom;
+    let w = 1;
+    let wRate = 0;
+    if (from) {
+      const x = (t - from.start) / from.duration;
+      if (x >= 1) s.legsFrom = null;
+      else {
+        w = smoothstep(x);
+        wRate = smoothstepRate(x) / from.duration;
+      }
+    }
+    const q: Record<string, number> = {};
+    let liftVel = 0;
+    for (const k of Object.keys(goal0)) {
+      const rate = (goal1[k] - goal0[k]) / h;
+      const f = s.legsFrom ? s.legsFrom.q[k] : goal0[k];
+      q[k] = f + (goal0[k] - f) * w;
+      const qd = rate * w + (goal0[k] - f) * wRate;
+      if (k === 'lift') liftVel = qd;
+      else this.ref(targets, k, q[k], qd);
+    }
+    if (s.legsFrom) {
+      // Transizione tra corsa e salto: la miscela lineare degli angoli non è una soluzione IK e può
+      // allungare la gamba oltre la quota dell'anca (il suolo iperestenderebbe il ginocchio). Vincolo:
+      // la gamba non scende sotto il suolo; se serve si accorcia con la caviglia sotto l'anca.
+      const hipH = q['a_root_z'] + HIP_HEIGHT0;
+      for (const side of ['sx', 'dx'] as const) {
+        const leg = { hip: q[`a_anca_flex_${side}`], knee: q[`a_ginocchio_${side}`] } as LegTargets;
+        if (legVerticalExtent(leg) > hipH + 0.004) {
+          const l = legUnderHip(hipH - ANKLE_HEIGHT + 0.004);
+          q[`a_anca_flex_${side}`] = l.hip;
+          q[`a_ginocchio_${side}`] = l.knee;
+          q[`a_caviglia_flex_${side}`] = l.knee - l.hip;
+          targets[`a_anca_flex_${side}`] = l.hip;
+          targets[`a_ginocchio_${side}`] = l.knee;
+          targets[`a_caviglia_flex_${side}`] = l.knee - l.hip;
+        }
+      }
+    }
+    s.lastLegs = q;
+    return { lift: q['lift'], liftVel };
   }
 
   /** Aggiorna punto ideale e asse laterale dalla posa del corpo. */
@@ -239,6 +383,7 @@ export class JuggleController {
     this.axis.y = this.idealOffset.y;
     this.lateral = { x: 0, y: 1 };
     this.throwTarget = null;
+    this.jumpStage = null;
   }
 
   /** Copia dello stato del gesto (diagnostica e test di isolamento/reset). */
@@ -261,7 +406,7 @@ export class JuggleController {
     // pallone: la differenza è assorbita dall'urto e dalla presa, senza strappi del riferimento.
     const vStart = Math.max(Math.min(v0, 0), Math.min(this.s.antV, 0));
     // Tempo fino al prossimo contatto: volo balistico dal rilascio al target e ritorno alla quota di presa.
-    const flight = (z: number) => releaseSpeed(g, z, zRel) / g + Math.sqrt((2 * Math.max(z - reception.catchHeight, 0.1)) / g);
+    const flight = (z: number) => releaseSpeed(g, z, zRel) / g + Math.sqrt((2 * Math.max(z - reception.catchHeight - this.jump.contactLift, 0.1)) / g);
     let tNext = flight(this.zTarget);
     // Passaggio a un altro uomo (squadra): se il volo alla quota estratta richiede una velocità orizzontale
     // oltre `maxPassSpeed` il rilancio viene alzato (al più fino a `maxPassApex`) per allungare il volo;
@@ -425,7 +570,10 @@ export class JuggleController {
     const phaseChanged = phase !== this.s.prevPhase;
     // Ingresso in QUALUNQUE fase: la transizione del tronco (se la fase ha un blend) parte dall'ultima
     // inclinazione comandata, indipendentemente dall'intenzione delle mani (es. blend in rest/contact).
-    if (phaseChanged) this.s.fromLean = this.s.lastLean;
+    if (phaseChanged) {
+      this.s.fromLean = this.s.lastLean;
+      this.s.fromTrunk = this.s.lastTrunk;
+    }
     // Ingresso in una fase di transizione delle braccia: la posa di partenza è l'ultimo riferimento.
     if (phaseChanged && (lowering || raising)) {
       const measured = (m: ArmMeasure): ArmPose => ({ ...m, wristFlex: 0, wristDev: 0 });
@@ -468,30 +616,29 @@ export class JuggleController {
     const h = 0.004;
     const g0 = gaitAt(inp.time, ath, inp.gaitMotion);
     const g1 = gaitAt(inp.time + h, ath, inp.gaitMotion);
-    this.ref(targets, 'a_root_z', g0.rootZ, g0.rootZVel);
-    for (const [side, l0, l1] of [
-      ['sx', g0.left, g1.left],
-      ['dx', g0.right, g1.right],
-    ] as const) {
-      this.ref(targets, `a_anca_flex_${side}`, l0.hip, (l1.hip - l0.hip) / h);
-      this.ref(targets, `a_ginocchio_${side}`, l0.knee, (l1.knee - l0.knee) / h);
-      this.ref(targets, `a_caviglia_flex_${side}`, l0.ankle, (l1.ankle - l0.ankle) / h);
-      this.ref(targets, `a_anca_abd_${side}`, l0.abd, (l1.abd - l0.abd) / h);
-      this.ref(targets, `a_anca_rot_${side}`, l0.rot, (l1.rot - l0.rot) / h);
-      this.ref(targets, `a_caviglia_inv_${side}`, l0.inv, (l1.inv - l0.inv) / h);
-    }
+    // Corsa sul posto o salto (quota verticale del corpo integrata con mani e inseguimento).
+    const body = this.legsAndBody(targets, inp, step.body.legs, phaseChanged, g0, g1, h);
+    const lift = body.lift;
+    const liftVel = body.liftVel;
     // --- Schiena e sguardo: inclinazione all'indietro in ricezione/rilancio -------------
     // Peso 0 con le braccia a riposo, 1 in ricezione; la transizione segue quella delle braccia.
     let lean: number;
     let leanRate = 0;
-    const leanGoal = step.body.trunk === 'receive' ? 1 : 0;
+    // Peso dello sguardo (0 eretto, 1 verso il pallone) e inclinazione del tronco [rad] per intenzione.
+    const leanGoal = step.body.trunk === 'upright' ? 0 : 1;
+    const trunkGoal = step.body.trunk === 'receive' ? ps.backLean : step.body.trunk === 'aerial' ? ps.aerialLean : 0;
+    let trunk = trunkGoal;
+    let trunkRate = 0;
     if (dur > 0) {
       lean = this.s.fromLean + (leanGoal - this.s.fromLean) * sArm;
       leanRate = (leanGoal - this.s.fromLean) * sArmRate;
+      trunk = this.s.fromTrunk + (trunkGoal - this.s.fromTrunk) * sArm;
+      trunkRate = (trunkGoal - this.s.fromTrunk) * sArmRate;
     } else lean = leanGoal;
     this.s.lastLean = lean;
+    this.s.lastTrunk = trunk;
     // lombare_flex negativo = tronco inclinato all'indietro (asse +Y, il corpo guarda verso +X).
-    this.ref(targets, 'a_lombare_flex', -ps.backLean * lean, -ps.backLean * leanRate);
+    this.ref(targets, 'a_lombare_flex', -trunk, -trunkRate);
     targets['a_lombare_lat'] = 0;
     const neckSpan = ps.neckExtension - ps.neckRest;
     let neckQ = -(ps.neckRest + neckSpan * lean);
@@ -573,16 +720,32 @@ export class JuggleController {
       case 'toRest':
       case 'rest':
       case 'toReady':
-        // Posa di ricezione (davanti alla fronte), raggiunta alla fine della risalita.
-        palmZ = rc.catchHeight - below - rc.readyDrop;
+        // Posa di ricezione (davanti alla fronte), raggiunta alla fine della risalita; solidale con la
+        // quota del corpo (caricamento e salto): le mani salgono e scendono con il bacino.
+        palmZ = rc.catchHeight - below - rc.readyDrop + lift;
+        palmVz = liftVel;
         break;
+      case 'high': {
+        // Mani alte sopra la fronte, solidali con il corpo (atterraggio, ripetizioni ravvicinate):
+        // dalla quota relativa d'ingresso alla posa di ricezione con la transizione della fase.
+        const goalRel = rc.catchHeight - below - rc.readyDrop;
+        if (phaseChanged || this.s.highFromRel === null) this.s.highFromRel = (this.s.palmL?.z ?? goalRel + lift) - lift;
+        const from = this.s.highFromRel;
+        palmZ = from + (goalRel - from) * sArm + lift;
+        palmVz = liftVel + (goalRel - from) * sArmRate;
+        break;
+      }
       case 'sync': {
         // Sincronizzazione: le mani accelerano verso il basso (aSync) fino a `syncRatio`·v del pallone
         // e la discesa parte alla distanza residua per cui raggiungono quella velocità all'impatto:
         // con accelerazione a da ferme, t1 = vs/a e il pallone chiude g* = t1·(|v| - vs/2).
-        const palmCatch = rc.catchHeight - below;
+        const palmCatch = rc.catchHeight - below + lift;
         if (this.s.antZ === null || recompute) {
           this.s.antZ ??= this.s.palmL?.z ?? palmCatch;
+        }
+        if (!recompute && !this.s.syncStarted && liftVel !== 0) {
+          // Prima della discesa sincronizzata le mani salgono con il corpo in volo.
+          this.s.antZ += liftVel * dt;
         }
         if (!recompute) {
           const aSync = st.syncAcceleration;
@@ -622,6 +785,7 @@ export class JuggleController {
         break;
     }
     if (step.hands !== 'separate') this.s.releasePalmZ = null;
+    if (step.hands !== 'high') this.s.highFromRel = null;
     if (step.hands !== 'sync') {
       this.s.antZ = null;
       this.s.antV = 0;
@@ -709,6 +873,8 @@ export class JuggleController {
       requiredSpeed,
       releaseReady,
       planAcceleration: planAcc,
+      bodyLift: lift,
+      jumpStage: this.jumpStage,
     };
   }
 }

@@ -77,6 +77,22 @@ export interface GestureState {
   retractPose: [ArmPose, ArmPose] | null;
   /** Peso dell'inclinazione all'ultimo tick (0 = eretto, 1 = ricezione). */
   lastLean: number;
+  /** Inclinazione all'indietro del tronco comandata all'ingresso della fase e all'ultimo tick [rad]. */
+  fromTrunk: number;
+  lastTrunk: number;
+  /**
+   * Salto in corso: tempo simulato d'avvio del caricamento [s] (null = nessun salto avviato o salto
+   * concluso con ritorno alla corsa). Il volo non si interrompe: si conclude sempre con l'atterraggio.
+   */
+  jumpStart: number | null;
+  /** Chi guida le gambe: corsa (`gait`) o salto/appoggio bipodale (`jump`). */
+  legsMode: 'gait' | 'jump';
+  /** Riferimenti delle gambe (e del bacino, chiave `lift`) all'ultimo tick, senza feedforward. */
+  lastLegs: Record<string, number> | null;
+  /** Transizione delle gambe in corso: riferimenti di partenza, inizio [s] e durata [s]. */
+  legsFrom: { q: Record<string, number>; start: number; duration: number } | null;
+  /** Quota dei palmi rispetto al corpo all'ingresso nella posa alta (mani sopra la fronte) [m]. */
+  highFromRel: number | null;
 }
 
 const zero = (): Vec3 => ({ x: 0, y: 0, z: 0 });
@@ -104,6 +120,13 @@ export function createGestureState(): GestureState {
     fromLean: 0,
     retractPose: null,
     lastLean: 0,
+    fromTrunk: 0,
+    lastTrunk: 0,
+    jumpStart: null,
+    legsMode: 'gait',
+    lastLegs: null,
+    legsFrom: null,
+    highFromRel: null,
   };
 }
 

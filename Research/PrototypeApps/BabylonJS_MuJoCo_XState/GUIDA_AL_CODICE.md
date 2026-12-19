@@ -1100,7 +1100,9 @@ sim
 │   ├─ juggle
 │   │   ├─ free  ∥ (parallelo)
 │   │   │   ├─ ball: falling (iniziale) | rising
-│   │   │   └─ arms: raising (iniziale) → anticipate | lowering → rest → raising
+│   │   │   └─ arms: raising (iniziale) → load → anticipate | land | lowering → rest → raising
+│   │   │        (KDP-72, palleggio in salto: vedi PALLEGGIO.md; il racconto seguente descrive la
+│   │   │         variante sul posto `palleggioSulPosto()`, raising → anticipate dopo 450 tick)
 │   │   └─ handling: contact → push → release
 │   └─ hist (history profonda)
 ├─ paused ─── START ───► running.hist   RESET ──► ready

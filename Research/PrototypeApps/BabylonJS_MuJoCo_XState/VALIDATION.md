@@ -228,7 +228,13 @@ Unità:
   `vRilascio` (8,404 m/s da 1,80 m); ring buffer; accumulatore a passo fisso;
 - macchina XState:
   - corsa: appoggio sx con ammortizzazione → spinta, volo, appoggio dx, volo;
-  - palleggio: raising → anticipate → contact → push → release → lowering → rest → raising;
+  - palleggio in salto (KDP-72): raising → load → anticipate → contact → push → release → land →
+    raising → lowering → rest → raising; ripetizione ravvicinata a mani alte (land → raising → load,
+    land → load); sul posto (variante) raising → anticipate dopo raiseDuration;
+  - salto nel solver (`tests/jump.test.ts`): profilo continuo, contatti reali in volo con piedi
+    staccati e bacino elevato, tronco quasi verticale, nessun teletrasporto né presa fuori fase,
+    varianti (volo più lungo, sul posto), reset a metà volo, squadra (salta solo il ricevitore),
+    palla irraggiungibile recuperata;
   - pallone: in mano → salita → discesa; volo breve in cui la risalita interrompe la discesa;
   - pallone destinato a essere irraggiungibile: le braccia restano in `rest` (niente risalita) finché
     il piano non torna raggiungibile;

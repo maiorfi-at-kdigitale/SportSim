@@ -16,7 +16,7 @@ import {
 } from '../locomotion/planarMotion';
 import type { MujocoPlanarRoot } from '../locomotion/mujocoRoot';
 import type { MotionPosture } from '../model/config';
-import { palleggioInterceptParams, palleggioMachineParams, palleggioPosture } from '../fundamentals/adapters';
+import { palleggioContactHeight, palleggioInterceptParams, palleggioMachineParams, palleggioPosture } from '../fundamentals/adapters';
 import { PALLEGGIO, type PalleggioDefinition } from '../fundamentals/palleggio';
 import { DEFAULT_CONFIG, releaseSpeed, type SimulationConfig } from '../model/config';
 import { athletePrefix, buildTeamXml } from '../model/team';
@@ -655,9 +655,9 @@ export class Simulation {
    * il punto di ricezione in formazione di un destinatario estratto. Atleti, tempo globale e storico non cambiano.
    */
   private respawnBall(): void {
-    const j = this.config.palleggio.params.reception;
+    // Caduta di `respawnFallTime` fino alla quota di contatto (in salto: più alta della presa da fermi).
     const t = this.config.ball.respawnFallTime;
-    const z = j.catchHeight + 0.5 * this.config.gravity * t * t;
+    const z = palleggioContactHeight(this.config.palleggio, this.config.gravity) + 0.5 * this.config.gravity * t * t;
     const retiredAs = this.engineRef.retireBall(this.generation);
     this.recordBallEvent('retired', retiredAs ?? undefined);
     let at: PlanarVector;
@@ -711,7 +711,7 @@ export class Simulation {
       this.landing = null;
       return;
     }
-    const t = descendingRootTime(p.z, v.z, palleggioInterceptParams(cfg.palleggio).catchHeight, cfg.gravity);
+    const t = descendingRootTime(p.z, v.z, palleggioInterceptParams(cfg.palleggio, cfg.gravity).catchHeight, cfg.gravity);
     this.landing = Number.isFinite(t) ? { x: p.x + v.x * t, y: p.y + v.y * t } : null;
     if (handler >= 0) {
       this.interceptorId = this.team[handler].id;
@@ -719,7 +719,7 @@ export class Simulation {
     }
     if (!this.landing) return;
     const cur = this.byId(this.interceptorId);
-    const locked = cur && (cur.phase === 'raising' || cur.phase === 'anticipate');
+    const locked = cur && (cur.phase === 'raising' || cur.phase === 'load' || cur.phase === 'anticipate');
     if (locked) return;
     this.interceptorId = selectInterceptor(
       this.team.map((pl) => ({ id: pl.id, point: this.idealPointOf(pl) })),
@@ -742,7 +742,7 @@ export class Simulation {
     this.lastContacts.push(...contacts.samples);
     let p = e.ballPosition();
     let v = e.ballVelocity();
-    this.timeToCatch = ballisticTimeTo(p.z, v.z, palleggioInterceptParams(cfg.palleggio).catchHeight, cfg.gravity);
+    this.timeToCatch = ballisticTimeTo(p.z, v.z, palleggioInterceptParams(cfg.palleggio, cfg.gravity).catchHeight, cfg.gravity);
     const gait = gaitAt(e.time, cfg.athlete);
 
     // Ruoli all'inizio del tick (dallo stato del tick precedente).
@@ -782,6 +782,9 @@ export class Simulation {
           // Piano d'inseguimento del tick precedente (1 passo di ritardo): con pallone destinato a essere
           // irraggiungibile le braccia non risalgono e restano nell'oscillazione della corsa.
           catchUnreachable: pl.interceptPlan?.status === 'unreachable',
+          ballFar:
+            pl.interceptPlan?.status === 'unreachable' &&
+            pl.interceptPlan.distance > pl.controller.gesture.params.reception.trackRange,
           gait: { support: gait.support, stanceProgress: gait.stanceProgress },
           ...(n > 1 ? { ballHeld: heldByOther(i), standDown: i !== interceptorIdx && i !== handlerBefore } : {}),
         },
@@ -814,7 +817,7 @@ export class Simulation {
       this.respawnBall();
       p = e.ballPosition();
       v = e.ballVelocity();
-      this.timeToCatch = ballisticTimeTo(p.z, v.z, palleggioInterceptParams(cfg.palleggio).catchHeight, cfg.gravity);
+      this.timeToCatch = ballisticTimeTo(p.z, v.z, palleggioInterceptParams(cfg.palleggio, cfg.gravity).catchHeight, cfg.gravity);
       if (n > 1) this.updateInterceptor(p, v, -1);
     }
     const phases = team.map((pl) => pl.phase ?? 'raising');
@@ -848,7 +851,10 @@ export class Simulation {
     const slots = n > 1 ? formationSlots(n) : null;
     team.forEach((pl, i) => {
       const phase = phases[i];
-      pl.posture = postureFor(phase, pl.controller.gesture);
+      // In volo (dallo stacco all'atterraggio) il corpo non trasla né ruota, qualunque sia la fase (es.
+      // palla persa in volo) e anche in modalità manuale: nessun moto del bacino senza appoggio.
+      const phasePosture = postureFor(phase, pl.controller.gesture);
+      pl.posture = pl.controller.airborne ? 'hold' : phasePosture;
       const base = cfg.locomotion.policies[pl.posture];
       const free = isFreePhase(phase) && !handBall[i];
       const chasing = n === 1 || (i === interceptNow && !lost);
@@ -857,11 +863,12 @@ export class Simulation {
           ? planIntercept({
               ballPosition: p,
               ballVelocity: v,
-              ...palleggioInterceptParams(pl.controller.gesture),
+              ...palleggioInterceptParams(pl.controller.gesture, cfg.gravity),
               gravity: cfg.gravity,
               pose: pl.motion.reference,
               idealOffset: this.idealOffset,
-              limits: base.limits,
+              // Raggiungibilità con la politica della fase: il blocco del salto è temporaneo (fino all'appoggio).
+              limits: cfg.locomotion.policies[phasePosture].limits,
               arriveRadius: cfg.locomotion.arriveRadius,
             })
           : null;
@@ -1080,7 +1087,8 @@ export class Simulation {
       if (grip) c.flightAssistTicks++;
       if (throwerPhase === 'rest') c.restReached = true;
       const ri = n === 1 ? 0 : team.findIndex((pl) => pl.id === this.interceptorId);
-      if (ri >= 0 && phases[ri] === 'anticipate' && Number.isNaN(c.readyAt)) c.readyAt = this.engineRef.time;
+      // Preparazione al contatto avviata: caricamento del salto (mani in salita) o, senza salto, posa pronta.
+      if (ri >= 0 && (phases[ri] === 'load' || phases[ri] === 'anticipate') && Number.isNaN(c.readyAt)) c.readyAt = this.engineRef.time;
       if (thrower) for (const s of thrower.palmSites) c.minPalmZ = Math.min(c.minPalmZ, this.engineRef.sitePosition(s).z);
     }
   }
@@ -1298,7 +1306,7 @@ export function createSimActor(config: SimulationConfig): Actor<typeof simMachin
   // Struttura (fase iniziale, avanzamenti nominali) dalla stessa definizione: varianti non supportate rifiutate.
   const actor = createActor(createSimMachine(config.palleggio), {
     input: {
-      ...palleggioMachineParams(config.palleggio, config.dt),
+      ...palleggioMachineParams(config.palleggio, config.dt, config.gravity),
       groundTicks: Math.round(config.ball.groundDwell / config.dt),
     },
   });

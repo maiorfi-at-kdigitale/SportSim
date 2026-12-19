@@ -176,7 +176,7 @@ export interface CycleInProgress {
   target: number;
   restReached: boolean;
   minPalmZ: number;
-  /** Tempo d'ingresso in `anticipate` durante il volo (NaN se non raggiunto). */
+  /** Tempo d'ingresso in `load` (o `anticipate` senza salto) durante il volo (NaN se non raggiunto). */
   readyAt: number;
   /** Squadra: lanciatore, destinatario e posa di tutti gli uomini al rilascio. */
   thrower?: number;

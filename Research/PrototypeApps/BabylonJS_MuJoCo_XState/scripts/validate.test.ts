@@ -39,6 +39,12 @@ test('validazione 60 s simulati dopo riscaldamento', async () => {
   const gait = { pelvisMin: Infinity, pelvisMax: -Infinity, footMin: [Infinity, Infinity], footMax: [-Infinity, -Infinity] };
   // Appoggi misurati dai contatti piede-suolo del solver: volo (0 piedi), singolo (1), doppio (2).
   const support = { flight: 0, single: 0, double: 0, switches: 0, last: '' as string };
+  /** Tick per stadio del salto e tick con entrambi i piedi staccati (contatti del solver). */
+  const jumpTicks: Record<string, number> = {};
+  const jumpFeetOff: Record<string, number> = {};
+  /** Ingressi in `contact` con il corpo in volo / totali. */
+  const jumpContacts = { airborne: 0, total: 0 };
+  let prevPhaseForJump: string | null = null;
   // Postura all'impatto: sguardo (asse +X della testa) verso il pallone, mani davanti alla fronte.
   const head = e.bodyId('testa');
   const torso = e.bodyId('tronco');
@@ -76,6 +82,14 @@ test('validazione 60 s simulati dopo riscaldamento', async () => {
       stoppedAt = e.time;
       break;
     }
+    {
+      const ph = sim.players[0].phase;
+      if (ph === 'contact' && prevPhaseForJump !== 'contact') {
+        jumpContacts.total++;
+        if (sim.players[0].controller.airborne) jumpContacts.airborne++;
+      }
+      prevPhaseForJump = ph;
+    }
     if (i < warmTicks) continue;
     const pz = e.bodyPosition(pelvis).z;
     gait.pelvisMin = Math.min(gait.pelvisMin, pz);
@@ -88,7 +102,13 @@ test('validazione 60 s simulati dopo riscaldamento', async () => {
     const onFloor = (['piede_sx', 'piede_dx'] as const).filter((f) =>
       sim.lastContacts.some((c) => (c.bodyA === f && c.bodyB === 'world') || (c.bodyB === f && c.bodyA === 'world')),
     );
-    if (onFloor.length === 0) support.flight++;
+    // Corsa saltellata: solo i tick in cui le gambe sono in corsa (il salto a piedi pari, KDP-72, è
+    // contato a parte: appoggio bipodale voluto nel caricamento e nell'ammortizzazione).
+    const jumpStage = sim.players[0].controller.legsInTransition ? 'transition' : sim.players[0].controller.jumpStage;
+    if (jumpStage !== null) {
+      jumpTicks[jumpStage] = (jumpTicks[jumpStage] ?? 0) + 1;
+      if (onFloor.length === 0) jumpFeetOff[jumpStage] = (jumpFeetOff[jumpStage] ?? 0) + 1;
+    } else if (onFloor.length === 0) support.flight++;
     else if (onFloor.length === 1) {
       support.single++;
       if (support.last && support.last !== onFloor[0]) support.switches++;
@@ -217,18 +237,27 @@ test('validazione 60 s simulati dopo riscaldamento', async () => {
     ballistic: maxBallisticAccErr < 1e-6,
     // Corsa saltellata: fasi di volo presenti, appoggi alternati, nessun doppio appoggio prolungato.
     joggingFlightPhase: support.flight / (support.flight + support.single + support.double) > 0.15,
-    joggingAlternation: support.switches >= MEASURED * 2,
+    // Almeno 2 cambi d'appoggio per secondo di CORSA (il tempo in salto e nelle transizioni è escluso).
+    joggingAlternation: support.switches >= (support.flight + support.single + support.double) * dt * 2,
     joggingNoDoubleSupport: support.double / (support.flight + support.single + support.double) < 0.02,
     // Target gaussiano per rilancio: entro ±1 m (3σ) dal nominale e realmente variabile.
     targetsWithin1m: cycles.every((c) => Math.abs(c.target - sim.nominalTargetZ) <= sim.config.palleggio.params.target.maxDeviation),
     targetsVary: stat(cycles.map((c) => c.target)).max - stat(cycles.map((c) => c.target)).min > 0.5,
     // Braccia a riposo lungo i fianchi in ogni volo, pronte in ricezione con il margine configurato.
-    armsRestEveryFlight: cycles.every((c) => c.restReached && c.minPalmZ < 1.0),
+    // In ogni volo le braccia vanno a riposo lungo i fianchi oppure, se il volo non lo consente
+    // (`restWindow`, ripetizione ravvicinata), restano alte sopra la fronte: mai a metà (KDP-72).
+    armsRestOrHighEveryFlight: cycles.every((c) => (c.restReached ? c.minPalmZ < 1.0 : c.minPalmZ > 1.7)),
     armsReadyWithMargin: cycles.every((c) => c.readyLead >= sim.config.palleggio.params.timing.prepMargin),
-    // Schiena inclinata indietro e mani davanti alla fronte, sguardo verso il pallone all'impatto.
-    backLeanAtImpact: impact.every((x) => x.torsoBackLeanDeg > 5),
+    // Palleggio in salto (KDP-72): tronco prevalentemente verticale all'impatto (prima: schiena
+    // inclinata > 5°), mani davanti e sopra la fronte, sguardo verso il pallone. Con il tronco
+    // verticale il collo del modello è al limite di estensione (-0,90 rad): soglia dello sguardo 20°.
+    trunkNearVerticalAtImpact: impact.every((x) => x.torsoBackLeanDeg >= 0 && x.torsoBackLeanDeg < 5),
     handsAboveAndAheadOfForehead: impact.every((x) => x.palmsAheadOfForeheadM > 0.05 && x.palmsAboveForeheadM > 0.1),
-    gazeTowardsBall: impact.every((x) => x.gazeToBallDeg < 15),
+    gazeTowardsBall: impact.every((x) => x.gazeToBallDeg < 20),
+    // Ogni contatto reale avviene in volo; durante caricamento e ammortizzazione i piedi sono a terra.
+    contactsInAir: jumpContacts.total >= 10 && jumpContacts.airborne === jumpContacts.total,
+    feetDownInPushAndLanding:
+      (jumpFeetOff.push ?? 0) / Math.max(1, jumpTicks.push ?? 0) < 0.05 && (jumpFeetOff.land ?? 0) / Math.max(1, jumpTicks.land ?? 0) < 0.1,
     // Collisioni tra segmenti attive nel solver: compenetrazione limitata alla cedevolezza dei contatti morbidi.
     noSelfPenetration: selfContact.worstPenetrationM < 0.03,
     // Tutti gli stati foglia di corsa e gestione del pallone visitati.
@@ -309,6 +338,9 @@ test('validazione 60 s simulati dopo riscaldamento', async () => {
         flightFraction: support.flight / (support.flight + support.single + support.double),
         singleSupportFraction: support.single / (support.flight + support.single + support.double),
         doubleSupportFraction: support.double / (support.flight + support.single + support.double),
+        jumpTicksByStage: jumpTicks,
+        jumpFeetOffByStage: jumpFeetOff,
+        jumpContacts,
         supportSwitches: support.switches,
         stepFrequencyHz: sim.config.athlete.stepFrequency,
       },

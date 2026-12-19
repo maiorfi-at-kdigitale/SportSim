@@ -16,8 +16,10 @@ import {
 const INPUT = {
   timeoutTicks: 200,
   missHeight: 1.6,
-  durationTicks: { lowerDuration: 450, raiseDuration: 450 },
+  durationTicks: { lowerDuration: 450, raiseDuration: 450, loadDuration: 240, highHold: 450 },
   raiseLead: 0.7,
+  jumpLead: 0.37,
+  restWindow: 1.15,
   groundTicks: 300,
 };
 
@@ -88,36 +90,64 @@ describe('macchina XState', () => {
     ]);
   });
 
-  it('palleggio: raising -> anticipate -> contact -> push -> release -> lowering -> rest -> raising', () => {
+  it('palleggio in salto: raising -> load -> anticipate -> contact -> push -> release -> land -> raising -> lowering -> rest -> raising', () => {
     const a = running();
     const seq: (string | null)[] = [];
     const send = (o: Partial<TickObservation>) => {
       tick(a, o);
       seq.push(phase(a));
     };
-    send({ tick: 449, ballVz: -3 }); // risalita non ancora completa
-    send({ tick: 450, ballVz: -3 }); // braccia in posa di ricezione
-    send({ tick: 451, handBall: true, ballVz: -5 }); // contatto reale
-    send({ tick: 452, grip: true, ballVz: 0.1 }); // inversione
-    send({ tick: 453, grip: true, ballVz: 8, releaseReady: true });
-    send({ tick: 454, ballVz: 8, timeToCatch: 1.8 }); // nessun contatto né presa: volo, braccia giù
-    send({ tick: 903, ballVz: 4, timeToCatch: 1.4 }); // discesa non ancora completa
-    send({ tick: 904, ballVz: 4, timeToCatch: 1.4 }); // 450 tick dopo: braccia a riposo
-    send({ tick: 1000, ballVz: -1, timeToCatch: 0.71 });
-    send({ tick: 1001, ballVz: -1, timeToCatch: 0.7 }); // impatto previsto entro raiseLead: risalita
+    send({ tick: 100, ballVz: -3, timeToCatch: 0.5 }); // impatto non ancora entro jumpLead
+    send({ tick: 101, ballVz: -3, timeToCatch: 0.37 }); // jumpSoon: caricamento delle gambe
+    send({ tick: 340, ballVz: -4, timeToCatch: 0.13 }); // caricamento non ancora concluso
+    send({ tick: 341, ballVz: -4, timeToCatch: 0.13 }); // 240 tick dopo: stacco, volo
+    send({ tick: 342, handBall: true, ballVz: -5 }); // contatto reale (in volo)
+    send({ tick: 343, grip: true, ballVz: 0.1 }); // inversione
+    send({ tick: 344, grip: true, ballVz: 8, releaseReady: true });
+    send({ tick: 345, ballVz: 8, timeToCatch: 1.8 }); // nessun contatto né presa: atterraggio a mani alte
+    send({ tick: 794, ballVz: 4, timeToCatch: 1.4 }); // mani alte per highHold
+    send({ tick: 795, ballVz: 4, timeToCatch: 1.4 }); // fine atterraggio: attesa a mani alte
+    send({ tick: 796, ballVz: 4, timeToCatch: 1.4 }); // restWindow: c'è tempo per scendere a riposo
+    send({ tick: 1246, ballVz: 1, timeToCatch: 1.0 }); // 450 tick dopo: braccia a riposo
+    send({ tick: 1300, ballVz: -1, timeToCatch: 0.7 }); // impatto entro raiseLead: risalita
     expect(seq).toEqual([
       'raising',
+      'load',
+      'load',
       'anticipate',
       'contact',
       'push',
       'release',
+      'land',
+      'land',
+      'raising',
       'lowering',
-      'lowering',
-      'rest',
       'rest',
       'raising',
     ]);
-    expect(a.getSnapshot().context.armStartTick).toBe(1001);
+    expect(a.getSnapshot().context.armStartTick).toBe(1300);
+  });
+
+  it('ripetizione ravvicinata: dopo l\'atterraggio le mani restano alte fino al nuovo caricamento', () => {
+    const a = running();
+    tick(a, { tick: 1, handBall: true });
+    tick(a, { tick: 2, grip: true, ballVz: 1 });
+    tick(a, { tick: 3, ballVz: 3, timeToCatch: 0.9 });
+    expect(phase(a)).toBe('land');
+    tick(a, { tick: 453, ballVz: 0.5, timeToCatch: 0.6 }); // fine atterraggio, impatto vicino
+    expect(phase(a)).toBe('raising');
+    tick(a, { tick: 454, ballVz: 0.4, timeToCatch: 0.6 }); // restWindow falso: nessuna discesa
+    expect(phase(a)).toBe('raising');
+    tick(a, { tick: 600, ballVz: -1, timeToCatch: 0.36 });
+    expect(phase(a)).toBe('load');
+    // Ripetizione ancora più ravvicinata: il caricamento parte direttamente dall'atterraggio.
+    const b = running();
+    tick(b, { tick: 1, handBall: true });
+    tick(b, { tick: 2, grip: true, ballVz: 1 });
+    tick(b, { tick: 3, ballVz: 2, timeToCatch: 0.5 });
+    expect(phase(b)).toBe('land');
+    tick(b, { tick: 150, ballVz: -0.5, timeToCatch: 0.37 });
+    expect(phase(b)).toBe('load');
   });
 
   it('regione balistica del pallone: in mano -> salita -> apice -> discesa', () => {
@@ -128,38 +158,41 @@ describe('macchina XState', () => {
     tick(a, { tick: 2, grip: true, ballVz: 1 });
     tick(a, { tick: 3, ballVz: 7 }); // fine presa senza rilascio pianificato: volo
     expect(ballPhase(a.getSnapshot().value)).toBe('rising');
-    expect(regionStates(a.getSnapshot().value).arms).toBe('lowering');
+    expect(regionStates(a.getSnapshot().value).arms).toBe('land');
     tick(a, { tick: 4, ballVz: -0.01, timeToCatch: 2 });
     expect(ballPhase(a.getSnapshot().value)).toBe('falling');
   });
 
-  it('volo breve: la risalita delle braccia interrompe la discesa', () => {
+  it('volo breve dopo la discesa: la risalita delle braccia interrompe la discesa', () => {
     const a = running();
-    tick(a, { tick: 450 });
-    tick(a, { tick: 451, handBall: true });
-    tick(a, { tick: 452, grip: true, ballVz: 1 });
-    tick(a, { tick: 453, ballVz: 5, timeToCatch: 0.9 });
+    tick(a, { tick: 1, handBall: true });
+    tick(a, { tick: 2, grip: true, ballVz: 1 });
+    tick(a, { tick: 3, ballVz: 5, timeToCatch: 1.6 });
+    tick(a, { tick: 453, ballVz: 3, timeToCatch: 1.6 });
+    tick(a, { tick: 454, ballVz: 3, timeToCatch: 1.6 });
     expect(phase(a)).toBe('lowering');
     tick(a, { tick: 600, ballVz: 2, timeToCatch: 0.65 });
     expect(phase(a)).toBe('raising');
   });
 
-  it('pallone destinato a essere irraggiungibile: le braccia restano a riposo (oscillazione della corsa)', () => {
+  it('pallone destinato a essere irraggiungibile: braccia giù e corsa, nessuna risalita', () => {
     const a = running();
-    tick(a, { tick: 450 });
-    tick(a, { tick: 451, handBall: true });
-    tick(a, { tick: 452, grip: true, ballVz: 1 });
-    tick(a, { tick: 453, ballVz: 5, timeToCatch: 1.5 });
+    tick(a, { tick: 1, handBall: true });
+    tick(a, { tick: 2, grip: true, ballVz: 1 });
+    tick(a, { tick: 3, ballVz: 5, timeToCatch: 1.5 });
+    expect(phase(a)).toBe('land');
+    // L'inseguimento lo prevede irraggiungibile: le mani non restano alte, si corre (chase).
+    tick(a, { tick: 4, ballVz: 5, timeToCatch: 1.5, catchUnreachable: true });
     expect(phase(a)).toBe('lowering');
     // Impatto entro raiseLead ma irraggiungibile: la discesa si completa e le braccia non risalgono.
-    tick(a, { tick: 600, ballVz: -2, timeToCatch: 0.65, catchUnreachable: true });
+    tick(a, { tick: 300, ballVz: -2, timeToCatch: 0.65, catchUnreachable: true });
     expect(phase(a)).toBe('lowering');
-    tick(a, { tick: 903, ballVz: -4, timeToCatch: 0.4, catchUnreachable: true });
+    tick(a, { tick: 454, ballVz: -4, timeToCatch: 0.4, catchUnreachable: true });
     expect(phase(a)).toBe('rest');
-    tick(a, { tick: 904, ballVz: -5, timeToCatch: 0.3, catchUnreachable: true });
+    tick(a, { tick: 455, ballVz: -5, timeToCatch: 0.3, catchUnreachable: true });
     expect(phase(a)).toBe('rest');
     // Se l'inseguimento torna a prevederlo raggiungibile, la risalita riparte.
-    tick(a, { tick: 905, ballVz: -5, timeToCatch: 0.3, catchUnreachable: false });
+    tick(a, { tick: 456, ballVz: -5, timeToCatch: 0.3, catchUnreachable: false });
     expect(phase(a)).toBe('raising');
   });
 
@@ -341,7 +374,9 @@ describe('macchina XState', () => {
       'lowering',
       'rest',
       'raising',
+      'load',
       'anticipate',
+      'land',
     ]);
     const all: string[] = [];
     const walk = (n: typeof tree) => {
@@ -365,9 +400,9 @@ describe('macchina XState: osservazioni di squadra (assenti nella modalità sing
     expect(phase(a)).toBe('rest');
     tick(a, { tick: 462, timeToCatch: 0.3 }); // diventa ricevitore: risalita
     expect(phase(a)).toBe('raising');
-    tick(a, { tick: 912, timeToCatch: 0.3 });
-    expect(phase(a)).toBe('anticipate');
-    tick(a, { tick: 913, standDown: true, timeToCatch: 0.3 }); // ricevitore cambiato: braccia giù
+    tick(a, { tick: 463, timeToCatch: 0.3 });
+    expect(phase(a)).toBe('load');
+    tick(a, { tick: 464, standDown: true, timeToCatch: 0.3 }); // ricevitore cambiato: braccia giù
     expect(phase(a)).toBe('lowering');
   });
 
@@ -383,8 +418,10 @@ describe('macchina XState: osservazioni di squadra (assenti nella modalità sing
   it('senza i campi di squadra il comportamento è quello della modalità singola', () => {
     const a = running();
     tick(a, { tick: 450, timeToCatch: 0.3 });
+    expect(phase(a)).toBe('load');
+    tick(a, { tick: 690, timeToCatch: 0.1 });
     expect(phase(a)).toBe('anticipate');
-    tick(a, { tick: 451, timeToCatch: 0.3 });
+    tick(a, { tick: 691, timeToCatch: 0.1 });
     expect(phase(a)).toBe('anticipate');
   });
 });

@@ -208,7 +208,7 @@ sim
    └─ juggle (gestione del pallone)
       ├─ free                                 ∥ pallone libero
       │  ├─ ball: rising → falling            balistica (apice: vz < 0)
-      │  └─ arms: lowering → rest → raising → anticipate
+      │  └─ arms: lowering → rest → raising → load → anticipate … land   (palleggio in salto, PALLEGGIO.md)
       ├─ handling: contact → push → release   pallone nelle mani
       └─ recovery: dropping → grounded → respawn   pallone perso (vedi LOCOMOZIONE.md)
 ```
@@ -216,6 +216,13 @@ sim
 - **Corsa**: guidata dalla fase del passo di riferimento (`gaitAt`): appoggio → `pushOff` dal
   punto più basso dell'avvallamento (metà appoggio) → volo all'inizio della fase di volo →
   appoggio dell'altro piede. I piedi al suolo misurati dal solver sono registrati a parte.
+- **Palleggio in salto (KDP-72)**: con l'impatto vicino (`jumpSoon`) l'atleta carica le gambe
+  (`load`), stacca e riceve il pallone in volo (`anticipate` → `contact` → `push` → `release`),
+  atterra ammortizzando con le mani alte (`land`) e, se il volo successivo è breve, ricarica senza
+  abbassarle; con un volo lungo (`restWindow`) le braccia scendono e l'atleta torna a correre. Quota
+  verticale del corpo cinematica (slide `root_z`), integrata con mani, inseguimento e tempi
+  d'impatto; dettagli, mappatura dal video e limiti in PALLEGGIO.md. La descrizione seguente delle
+  braccia vale per la variante sul posto (`palleggioSulPosto()`).
 - **Braccia**: dopo il rilascio (`release` → `free`) le braccia scendono a riposo
   (`lowering`, 0,45 s) e restano lungo i fianchi (`rest`). Quando il tempo balistico previsto
   fino alla quota di presa scende sotto `raiseDuration + prepMargin` = 0,45 + 0,25 s, salgono in

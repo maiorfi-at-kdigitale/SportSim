@@ -146,6 +146,85 @@ try {
   result.checks.contactScreenshot = contactShot;
   result.checks.pausedHudKeepsPhases = contactShot && result.contactPhase !== '—' && result.contactLocomotionHudWhilePaused !== '—';
 
+  // Palleggio in salto (KDP-72): preparazione (caricamento), contatto-spinta in volo, atterraggio a mani
+  // alte. La condizione è valutata dentro il passo della simulazione (pausa nello stesso tick): a pochi
+  // fps in SwiftShader un controllo per frame perderebbe fasi di pochi centesimi di secondo.
+  const jumpShot = async (key, file, condition) => {
+    await page.evaluate(
+      ([k, cond]) => {
+        const rt = window.__runtime;
+        const sim = rt.sim;
+        const tick = sim.tick.bind(sim);
+        const test = new Function('sim', 'e', 'pl', 'rz', `return (${cond});`);
+        const e = sim.engine;
+        const adr = e.model.jnt_qposadr[e.jointId('root_z')];
+        window.__jumpHit = null;
+        sim.tick = () => {
+          const r = tick();
+          const pl = sim.players[0];
+          if (!window.__jumpHit && test(sim, e, pl, e.qpos()[adr])) {
+            const lb = e.qpos()[e.model.jnt_qposadr[e.jointId('lombare_flex')]];
+            const palms = ['palmo_sx', 'palmo_dx'].map((n) => e.sitePosition(e.siteId(n)).z);
+            window.__jumpHit = {
+              key: k,
+              time: +e.time.toFixed(3),
+              phase: pl.phase,
+              jumpStage: pl.controller.jumpStage,
+              feet: pl.feet,
+              rootZ: +e.qpos()[adr].toFixed(4),
+              lumbar: +lb.toFixed(4),
+              palmZ: palms.map((z) => +z.toFixed(3)),
+              headTopZ: +e.headTop(0).z.toFixed(3),
+              ballZ: +e.ballPosition().z.toFixed(3),
+            };
+            sim.tick = tick;
+            rt.pause();
+          }
+          return r;
+        };
+      },
+      [key, condition],
+    );
+    const t = Date.now();
+    while (Date.now() - t < 60000) {
+      const hit = await page.evaluate(() => window.__jumpHit);
+      if (hit) {
+        await page.getByTestId('hud-state').filter({ hasText: 'In pausa' }).waitFor();
+        hit.hudPhase = await hud('hud-phase');
+        await page.evaluate(() => {
+          const v = window.__runtime.view;
+          v.userData = v.cameraView();
+          const b = window.__runtime.sim.root.measuredPose();
+          v.setCameraView({ x: b.x + 0.4, y: b.y - 3.4, z: 1.5 }, { x: b.x, y: b.y, z: 1.3 });
+        });
+        await sleep(600);
+        await page.screenshot({ path: new URL(file, OUT).pathname });
+        await page.evaluate(() => {
+          const v = window.__runtime.view;
+          v.setCameraView(v.userData.position, v.userData.target);
+        });
+        await page.getByTestId('btn-run').click();
+        await page.getByTestId('hud-state').filter({ hasText: 'In esecuzione' }).waitFor();
+        return hit;
+      }
+      await sleep(50);
+    }
+    await page.evaluate(() => {
+      const sim = window.__runtime.sim;
+      delete sim.tick;
+    });
+    return null;
+  };
+  result.jump = {};
+  result.jump.preparazione = await jumpShot('preparazione', 'screenshot-salto-preparazione.png', "pl.phase === 'load' && pl.controller.jumpStage === 'descent' && rz < -0.11");
+  result.jump.contattoSpinta = await jumpShot('contattoSpinta', 'screenshot-salto-contatto-spinta.png', "pl.phase === 'push' && pl.controller.jumpStage === 'air'");
+  result.jump.atterraggio = await jumpShot('atterraggio', 'screenshot-salto-atterraggio.png', "pl.phase === 'land' && pl.controller.jumpStage === 'land' && rz < -0.05");
+  const j = result.jump;
+  result.checks.jumpPreparationShot = !!j.preparazione && j.preparazione.rootZ < -0.1;
+  result.checks.jumpContactInAirShot = !!j.contattoSpinta && j.contattoSpinta.feet === 'none' && j.contattoSpinta.rootZ > 0.05;
+  result.checks.jumpLandingHandsHighShot =
+    !!j.atterraggio && j.atterraggio.feet !== 'none' && Math.min(...j.atterraggio.palmZ) > j.atterraggio.headTopZ;
+
   // FPS osservato su 5 s di esecuzione; dopo 20 s di tempo reale si leggono i rilanci.
   await sleep(5000);
   result.fpsObserved = await page.evaluate(() => window.__runtime.sim && Number(document.querySelector('[data-testid=hud-fps]').textContent));

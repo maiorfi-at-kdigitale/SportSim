@@ -262,17 +262,22 @@ describe('simulazione completa con solver reale', () => {
     const targets = cycles.map((c) => c.target);
     expect(new Set(targets.map((t) => t.toFixed(3))).size).toBeGreaterThan(cycles.length / 2);
     for (const t of targets) expect(Math.abs(t - sim.nominalTargetZ)).toBeLessThanOrEqual(1);
-    // Braccia a riposo lungo i fianchi in ogni volo e pronte in ricezione con margine.
+    // In ogni volo le braccia vanno a riposo lungo i fianchi oppure, se il volo non lo consente
+    // (`restWindow`), restano alte sopra la fronte: mai a metà. Preparazione avviata con margine.
+    let rested = 0;
     for (const c of cycles) {
-      expect(c.restReached).toBe(true);
-      expect(c.minPalmZ).toBeLessThan(1.0);
+      if (c.restReached) {
+        rested++;
+        expect(c.minPalmZ).toBeLessThan(1.0);
+      } else expect(c.minPalmZ).toBeGreaterThan(1.7);
       expect(c.readyLead).toBeGreaterThanOrEqual(sim.config.palleggio.params.timing.prepMargin);
     }
+    expect(rested).toBeGreaterThan(cycles.length / 2);
     // Registro delle transizioni: corsa e braccia attraversano tutti i propri stati.
     const entered = new Set(sim.telemetry.transitions.toArray().map((t) => `${t.region}:${t.to}`));
     for (const s of ['leftStance.absorb', 'leftStance.pushOff', 'flightAfterLeft', 'rightStance.absorb', 'rightStance.pushOff', 'flightAfterRight'])
       expect(entered).toContain(`locomotion:${s}`);
-    for (const s of ['lowering', 'rest', 'raising', 'anticipate', 'handling.contact', 'handling.push', 'handling.release'])
+    for (const s of ['lowering', 'rest', 'raising', 'load', 'anticipate', 'handling.contact', 'handling.push', 'handling.release', 'land'])
       expect(entered).toContain(`arms:${s}`);
     for (const s of ['rising', 'falling', 'held']) expect(entered).toContain(`ball:${s}`);
     // Penetrazione nei limiti articolari (vincoli soft): al più qualche centesimo di radiante.

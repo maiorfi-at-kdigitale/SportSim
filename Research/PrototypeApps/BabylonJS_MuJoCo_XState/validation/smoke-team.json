@@ -1,6 +1,6 @@
 {
   "url": "http://127.0.0.1:4175/",
-  "startedAt": "2026-12-19T11:37:30.171Z",
+  "startedAt": "2026-12-19T16:03:48.551Z",
   "checks": {
     "firstTabFocusIsStart": true,
     "fourRows": true,
@@ -33,60 +33,54 @@
   "realTime": {
     "simTime": 0.4000000000000003,
     "fps": "1",
-    "tick": 0.7000002861022949
+    "tick": 0.7999997138977051
   },
   "passes": {
-    "simTime": 9.700000000000063,
-    "wallMs": 30701.599999904633,
+    "simTime": 6.700000000000572,
+    "wallMs": 25392.400000095367,
     "receptions": [
-      {
-        "thrower": 2,
-        "destination": 4,
-        "receiver": 4,
-        "tick": 4473
-      },
-      {
-        "thrower": 4,
-        "destination": 4,
-        "receiver": 4,
-        "tick": 6225
-      },
-      {
-        "thrower": 4,
-        "destination": 3,
-        "receiver": 3,
-        "tick": 7906
-      },
       {
         "thrower": 3,
         "destination": 1,
         "receiver": 1,
-        "tick": 9635
+        "tick": 2403
+      },
+      {
+        "thrower": 1,
+        "destination": 2,
+        "receiver": 2,
+        "tick": 4067
+      },
+      {
+        "thrower": 2,
+        "destination": 4,
+        "receiver": 4,
+        "tick": 6045
       }
     ],
-    "passes": 6,
-    "toOthers": 5,
-    "receivedByDestination": 4,
+    "passes": 4,
+    "toOthers": 3,
+    "receivedByDestination": 3,
     "exclusivityViolations": 0,
     "gripRefusals": 0,
     "flightAssistViolations": 0,
     "losses": {
-      "missed": 1,
+      "missed": 0,
       "floor": 0,
       "contactTimeout": 0
     },
     "state": "running"
   },
   "passShot": {
-    "thrower": 1,
+    "thrower": 4,
     "destination": 3,
     "receiver": 3,
-    "ballZ": 4.500251935802189
+    "ballZ": 4.503227318220321
   },
   "hudDuringPass": {
-    "lastPass": "Uomo 1 → Uomo 3",
+    "lastPass": "Uomo 4 → Uomo 3",
     "receiver": "Uomo 3",
-    "passes": "6 / 5 / 4"
+    "passes": "5 / 4 / 4"
   },
   "pausedStates": [
     "paused",
@@ -130,5 +124,5 @@
     "slot": 0
   },
   "ok": true,
-  "finishedAt": "2026-12-19T11:39:37.930Z"
+  "finishedAt": "2026-12-19T16:06:07.595Z"
 }
