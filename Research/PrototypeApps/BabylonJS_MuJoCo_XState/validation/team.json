@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-19T16:14:13.463Z",
+  "generatedAt": "2026-12-19T16:35:02.618Z",
   "node": "v24.24.0",
   "seconds": 60,
   "runs": {
@@ -29,10 +29,10 @@
       "flightAssistViolations": 0,
       "lostBallForceViolations": 0,
       "horizontalErrorAtReception": {
-        "max": 0.04282833585898807,
-        "p95": 0.03693875463155422
+        "max": 0.04278768809111033,
+        "p95": 0.035314179132715756
       },
-      "apexMax": 6.142854965948774,
+      "apexMax": 6.138183855177538,
       "passPairs": [
         "2→1",
         "1→2",
@@ -52,20 +52,20 @@
         "1→2"
       ],
       "tickDurationMs": {
-        "p50": 0.33867100000134087,
-        "p95": 0.46325200000137556,
+        "p50": 0.33331100000214064,
+        "p95": 0.48270100000081584,
         "n": 4096
       },
       "formationDistanceAtEnd": [
         {
           "id": 1,
-          "distance": 0.009109233492695311,
-          "role": "formazione"
+          "distance": 0.08777624440585215,
+          "role": "ricevitore"
         },
         {
           "id": 2,
-          "distance": 0.38716745093509247,
-          "role": "palla"
+          "distance": 0.2617204835562764,
+          "role": "formazione"
         }
       ]
     },
@@ -95,10 +95,10 @@
       "flightAssistViolations": 0,
       "lostBallForceViolations": 0,
       "horizontalErrorAtReception": {
-        "max": 0.04507604224082646,
-        "p95": 0.03992650309685376
+        "max": 0.04427463850019227,
+        "p95": 0.03992650309682341
       },
-      "apexMax": 6.098681453626883,
+      "apexMax": 6.069605767547003,
       "passPairs": [
         "3→1",
         "1→2",
@@ -120,24 +120,24 @@
         "2→3"
       ],
       "tickDurationMs": {
-        "p50": 0.40291099999740254,
-        "p95": 0.5521410000001197,
+        "p50": 0.39958100000512786,
+        "p95": 0.5616809999992256,
         "n": 4096
       },
       "formationDistanceAtEnd": [
         {
           "id": 1,
-          "distance": 0.12760107182096558,
+          "distance": 0.25316567705654724,
           "role": "ricevitore"
         },
         {
           "id": 2,
-          "distance": 0.0111108261249005,
+          "distance": 0.010994186611934636,
           "role": "formazione"
         },
         {
           "id": 3,
-          "distance": 0.01106704214334473,
+          "distance": 0.026624694484088343,
           "role": "formazione"
         }
       ]
@@ -152,26 +152,26 @@
       "error": null,
       "passes": 34,
       "passesToOthers": 23,
-      "receptions": 31,
-      "receptionsBetweenDifferentPlayers": 20,
-      "receivedByDestination": 31,
+      "receptions": 32,
+      "receptionsBetweenDifferentPlayers": 21,
+      "receivedByDestination": 32,
       "destinationHitRate": 1,
       "losses": {
         "missed": 1,
         "floor": 0,
-        "contactTimeout": 1
+        "contactTimeout": 0
       },
-      "ballGenerations": 3,
+      "ballGenerations": 2,
       "gripForceLimitHits": 1,
       "exclusivityViolations": 0,
       "gripRefusals": 0,
       "flightAssistViolations": 0,
       "lostBallForceViolations": 0,
       "horizontalErrorAtReception": {
-        "max": 0.052683487731100924,
-        "p95": 0.04240074060516046
+        "max": 0.051507453822265625,
+        "p95": 0.04204125504590164
       },
-      "apexMax": 6.510799612921275,
+      "apexMax": 6.510799612921756,
       "passPairs": [
         "3→1",
         "1→2",
@@ -188,36 +188,37 @@
         "4→1",
         "1→3",
         "2→4",
+        "4→2",
+        "2→3",
         "3→4",
         "4→1",
         "1→2",
-        "2→4",
-        "4→1"
+        "2→4"
       ],
       "tickDurationMs": {
-        "p50": 0.499842000004719,
-        "p95": 0.6302319999958854,
+        "p50": 0.47862099998747,
+        "p95": 0.6108119999989867,
         "n": 4096
       },
       "formationDistanceAtEnd": [
         {
           "id": 1,
-          "distance": 0.010275099326813161,
-          "role": "formazione"
-        },
-        {
-          "id": 2,
-          "distance": 0.17834066181506614,
+          "distance": 0.10563704903804992,
           "role": "ricevitore"
         },
         {
+          "id": 2,
+          "distance": 0.011247022766988383,
+          "role": "formazione"
+        },
+        {
           "id": 3,
-          "distance": 0.008288822357957618,
+          "distance": 0.00831022680043373,
           "role": "formazione"
         },
         {
           "id": 4,
-          "distance": 0.007867361897015014,
+          "distance": 0.007713359817346957,
           "role": "formazione"
         }
       ]
@@ -248,10 +249,10 @@
       "flightAssistViolations": 0,
       "lostBallForceViolations": 0,
       "horizontalErrorAtReception": {
-        "max": 0.044110166684117984,
-        "p95": 0.04034041948706005
+        "max": 0.044110166684105334,
+        "p95": 0.04242309050975704
       },
-      "apexMax": 6.673187701692279,
+      "apexMax": 6.6118863910724475,
       "passPairs": [
         "4→1",
         "1→3",
@@ -277,34 +278,34 @@
         "5→1"
       ],
       "tickDurationMs": {
-        "p50": 0.5799609999958193,
-        "p95": 0.8019420000055106,
+        "p50": 0.5777319999906467,
+        "p95": 0.744351999994251,
         "n": 4096
       },
       "formationDistanceAtEnd": [
         {
           "id": 1,
-          "distance": 0.011428118298621153,
+          "distance": 0.011323440096631452,
           "role": "formazione"
         },
         {
           "id": 2,
-          "distance": 0.36690385043483126,
+          "distance": 0.3909528537353318,
           "role": "ricevitore"
         },
         {
           "id": 3,
-          "distance": 0.007637896763358203,
+          "distance": 0.007640817638935626,
           "role": "formazione"
         },
         {
           "id": 4,
-          "distance": 0.008198278135254259,
+          "distance": 0.008179896454388842,
           "role": "formazione"
         },
         {
           "id": 5,
-          "distance": 0.011043197210015869,
+          "distance": 0.01103391531145144,
           "role": "formazione"
         }
       ]
@@ -318,25 +319,25 @@
       "state": "running",
       "error": null,
       "passes": 30,
-      "passesToOthers": 24,
-      "receptions": 26,
-      "receptionsBetweenDifferentPlayers": 20,
-      "receivedByDestination": 26,
+      "passesToOthers": 25,
+      "receptions": 27,
+      "receptionsBetweenDifferentPlayers": 22,
+      "receivedByDestination": 27,
       "destinationHitRate": 1,
       "losses": {
         "missed": 3,
         "floor": 0,
-        "contactTimeout": 1
+        "contactTimeout": 0
       },
-      "ballGenerations": 5,
-      "gripForceLimitHits": 0,
+      "ballGenerations": 4,
+      "gripForceLimitHits": 1,
       "exclusivityViolations": 0,
       "gripRefusals": 0,
       "flightAssistViolations": 0,
       "lostBallForceViolations": 0,
       "horizontalErrorAtReception": {
-        "max": 0.03725769870514833,
-        "p95": 0.035938339915845
+        "max": 0.4168683588051512,
+        "p95": 0.0373475707342157
       },
       "apexMax": 6.641584920674254,
       "passPairs": [
@@ -356,45 +357,47 @@
         "4→5",
         "5→1",
         "1→2",
+        "2→6",
+        "6→5",
         "5→6",
+        "6→3",
         "4→6",
-        "6→1",
-        "1→3"
+        "6→1"
       ],
       "tickDurationMs": {
-        "p50": 0.6658920000190847,
-        "p95": 0.8725629999826197,
+        "p50": 0.6849219999858178,
+        "p95": 1.0106729999824893,
         "n": 4096
       },
       "formationDistanceAtEnd": [
         {
           "id": 1,
-          "distance": 0.010200511827347158,
+          "distance": 0.011761498682097839,
           "role": "formazione"
         },
         {
           "id": 2,
-          "distance": 0.008688642214502454,
+          "distance": 0.008692648847305678,
           "role": "formazione"
         },
         {
           "id": 3,
-          "distance": 1.8103180892047765,
-          "role": "palla"
+          "distance": 1.9995883406040538,
+          "role": "ricevitore"
         },
         {
           "id": 4,
-          "distance": 0.010658706260728939,
+          "distance": 0.009826192759552339,
           "role": "formazione"
         },
         {
           "id": 5,
-          "distance": 0.011077627287268351,
+          "distance": 0.010876196512123147,
           "role": "formazione"
         },
         {
           "id": 6,
-          "distance": 0.011053655886474136,
+          "distance": 0.011210920630418562,
           "role": "formazione"
         }
       ]
@@ -437,28 +440,28 @@
     "simulatedSeconds": 59.999999999950866,
     "state": "running",
     "error": null,
-    "passes": 32,
-    "passesToOthers": 20,
+    "passes": 31,
+    "passesToOthers": 18,
     "receptions": 26,
     "receptionsBetweenDifferentPlayers": 15,
-    "receivedByDestination": 25,
-    "destinationHitRate": 0.9615384615384616,
+    "receivedByDestination": 26,
+    "destinationHitRate": 1,
     "losses": {
       "missed": 4,
       "floor": 0,
-      "contactTimeout": 2
+      "contactTimeout": 0
     },
-    "ballGenerations": 7,
+    "ballGenerations": 5,
     "gripForceLimitHits": 1,
     "exclusivityViolations": 0,
     "gripRefusals": 0,
     "flightAssistViolations": 0,
     "lostBallForceViolations": 0,
     "horizontalErrorAtReception": {
-      "max": 0.27508960442883396,
-      "p95": 0.04439509022330556
+      "max": 0.2952785981890383,
+      "p95": 0.04276747300449548
     },
-    "apexMax": 6.4193553983825,
+    "apexMax": 6.3954329282180495,
     "passPairs": [
       "2→1",
       "1→2",
@@ -469,33 +472,33 @@
       "3→2",
       "2→4",
       "4→1",
-      "1→3",
-      "undefined→1",
-      "1→2",
+      "1→6",
       "2→3",
       "3→1",
-      "1→2",
+      "undefined→1",
+      "1→3",
+      "3→2",
       "2→3"
     ],
     "tickDurationMs": {
-      "p50": 0.4443310000060592,
-      "p95": 0.6723020000208635,
+      "p50": 0.49322200001915917,
+      "p95": 0.6878620000206865,
       "n": 4096
     },
     "formationDistanceAtEnd": [
       {
         "id": 1,
-        "distance": 0.433210883245676,
+        "distance": 0.1950760812396474,
         "role": "ricevitore"
       },
       {
         "id": 2,
-        "distance": 0.009391127112843612,
+        "distance": 0.008431014560706239,
         "role": "formazione"
       },
       {
         "id": 3,
-        "distance": 0.11901918806650755,
+        "distance": 0.07336928213092787,
         "role": "formazione"
       }
     ]

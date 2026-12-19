@@ -17,9 +17,11 @@ export type MotionPosture = 'run' | 'receive' | 'hold';
  * - `sync`: discesa sincronizzata con il pallone in arrivo (velocità relativa ridotta all'impatto);
  * - `carry`: pallone in presa, le mani seguono il riferimento integrato (frenata → spinta);
  * - `separate`: presa disattivata, le mani frenano e il pallone, più veloce, si separa;
- * - `high`: mani alte sopra la fronte, solidali con la quota del corpo (atterraggio e ripetizioni ravvicinate).
+ * - `high`: mani alte sopra la fronte, solidali con la quota del corpo (atterraggio e ripetizioni ravvicinate);
+ * - `follow`: accompagnamento dopo il rilascio: dalla posa di rilascio le braccia si estendono sopra la
+ *   testa (posa di estensione solidale con la quota del corpo), mai oltre la quota del pallone in uscita.
  */
-export type HandsIntent = 'toRest' | 'rest' | 'toReady' | 'sync' | 'carry' | 'separate' | 'high';
+export type HandsIntent = 'toRest' | 'rest' | 'toReady' | 'sync' | 'carry' | 'separate' | 'high' | 'follow';
 
 /**
  * Intenzione del tronco: eretto (sguardo a riposo), inclinato all'indietro in ricezione (schiena e

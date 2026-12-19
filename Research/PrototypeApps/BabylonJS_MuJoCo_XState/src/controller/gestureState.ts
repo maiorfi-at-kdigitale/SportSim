@@ -93,6 +93,12 @@ export interface GestureState {
   legsFrom: { q: Record<string, number>; start: number; duration: number } | null;
   /** Quota dei palmi rispetto al corpo all'ingresso nella posa alta (mani sopra la fronte) [m]. */
   highFromRel: number | null;
+  /**
+   * Accompagnamento in corso (`follow`): quote dei palmi rispetto al corpo all'avvio (posa di rilascio)
+   * e della posa di estensione sopra la testa [m], tempo d'avvio [s]. Prosegue tra fasi consecutive
+   * con la stessa intenzione (rilascio → atterraggio).
+   */
+  follow: { fromRel: number; goalRel: number; start: number } | null;
 }
 
 const zero = (): Vec3 => ({ x: 0, y: 0, z: 0 });
@@ -127,6 +133,7 @@ export function createGestureState(): GestureState {
     lastLegs: null,
     legsFrom: null,
     highFromRel: null,
+    follow: null,
   };
 }
 

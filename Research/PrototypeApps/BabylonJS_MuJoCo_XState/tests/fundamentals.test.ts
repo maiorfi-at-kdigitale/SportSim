@@ -83,6 +83,7 @@ describe('adattatori verso statechart, locomozione e inseguimento', () => {
         landDuration: 240,
         highHold: 450,
         highBlend: 120,
+        followDuration: 100,
         legBlend: 300,
       },
       raiseLead: 0.45 + 0.25,

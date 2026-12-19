@@ -146,8 +146,8 @@ try {
   result.checks.contactScreenshot = contactShot;
   result.checks.pausedHudKeepsPhases = contactShot && result.contactPhase !== '—' && result.contactLocomotionHudWhilePaused !== '—';
 
-  // Palleggio in salto (KDP-72): preparazione (caricamento), contatto-spinta in volo, atterraggio a mani
-  // alte. La condizione è valutata dentro il passo della simulazione (pausa nello stesso tick): a pochi
+  // Palleggio in salto (KDP-72/KDP-73): preparazione (caricamento), contatto-spinta in volo, fine spinta e
+  // accompagnamento con le braccia estese sopra la testa, atterraggio a braccia alte. La condizione è valutata dentro il passo della simulazione (pausa nello stesso tick): a pochi
   // fps in SwiftShader un controllo per frame perderebbe fasi di pochi centesimi di secondo.
   const jumpShot = async (key, file, condition) => {
     await page.evaluate(
@@ -155,14 +155,16 @@ try {
         const rt = window.__runtime;
         const sim = rt.sim;
         const tick = sim.tick.bind(sim);
-        const test = new Function('sim', 'e', 'pl', 'rz', `return (${cond});`);
+        const test = new Function('sim', 'e', 'pl', 'rz', 'el', `return (${cond});`);
         const e = sim.engine;
         const adr = e.model.jnt_qposadr[e.jointId('root_z')];
+        const elbows = () => ['gomito_sx', 'gomito_dx'].map((n) => e.qpos()[e.model.jnt_qposadr[e.jointId(n)]]);
         window.__jumpHit = null;
         sim.tick = () => {
           const r = tick();
           const pl = sim.players[0];
-          if (!window.__jumpHit && test(sim, e, pl, e.qpos()[adr])) {
+          const el = elbows();
+          if (!window.__jumpHit && test(sim, e, pl, e.qpos()[adr], (el[0] + el[1]) / 2)) {
             const lb = e.qpos()[e.model.jnt_qposadr[e.jointId('lombare_flex')]];
             const palms = ['palmo_sx', 'palmo_dx'].map((n) => e.sitePosition(e.siteId(n)).z);
             window.__jumpHit = {
@@ -174,6 +176,7 @@ try {
               rootZ: +e.qpos()[adr].toFixed(4),
               lumbar: +lb.toFixed(4),
               palmZ: palms.map((z) => +z.toFixed(3)),
+              elbow: el.map((a) => +a.toFixed(3)),
               headTopZ: +e.headTop(0).z.toFixed(3),
               ballZ: +e.ballPosition().z.toFixed(3),
             };
@@ -195,10 +198,11 @@ try {
           const v = window.__runtime.view;
           v.userData = v.cameraView();
           const b = window.__runtime.sim.root.measuredPose();
-          v.setCameraView({ x: b.x + 0.4, y: b.y - 3.4, z: 1.5 }, { x: b.x, y: b.y, z: 1.3 });
+          // Vista laterale a distanza sufficiente per mani sopra la testa e piedi interi.
+          v.setCameraView({ x: b.x + 0.3, y: b.y - 5.2, z: 1.25 }, { x: b.x, y: b.y, z: 1.15 });
         });
         await sleep(600);
-        await page.screenshot({ path: new URL(file, OUT).pathname });
+        await page.getByTestId('scene').screenshot({ path: new URL(file, OUT).pathname });
         await page.evaluate(() => {
           const v = window.__runtime.view;
           v.setCameraView(v.userData.position, v.userData.target);
@@ -218,12 +222,25 @@ try {
   result.jump = {};
   result.jump.preparazione = await jumpShot('preparazione', 'screenshot-salto-preparazione.png', "pl.phase === 'load' && pl.controller.jumpStage === 'descent' && rz < -0.11");
   result.jump.contattoSpinta = await jumpShot('contattoSpinta', 'screenshot-salto-contatto-spinta.png', "pl.phase === 'push' && pl.controller.jumpStage === 'air'");
+  result.jump.fineSpintaAccompagnamento = await jumpShot(
+    'fineSpintaAccompagnamento',
+    'screenshot-salto-fine-spinta-accompagnamento.png',
+    "pl.phase === 'land' && pl.controller.jumpStage === 'air' && el < 1.0",
+  );
   result.jump.atterraggio = await jumpShot('atterraggio', 'screenshot-salto-atterraggio.png', "pl.phase === 'land' && pl.controller.jumpStage === 'land' && rz < -0.05");
   const j = result.jump;
   result.checks.jumpPreparationShot = !!j.preparazione && j.preparazione.rootZ < -0.1;
   result.checks.jumpContactInAirShot = !!j.contattoSpinta && j.contattoSpinta.feet === 'none' && j.contattoSpinta.rootZ > 0.05;
   result.checks.jumpLandingHandsHighShot =
     !!j.atterraggio && j.atterraggio.feet !== 'none' && Math.min(...j.atterraggio.palmZ) > j.atterraggio.headTopZ;
+  // Estensione (KDP-73): gomiti meno flessi dopo la spinta che in preparazione, mani sopra la testa, in volo.
+  const meanElbow = (h) => (h.elbow[0] + h.elbow[1]) / 2;
+  result.checks.jumpArmsExtendedAfterPushShot =
+    !!j.fineSpintaAccompagnamento &&
+    !!j.preparazione &&
+    j.fineSpintaAccompagnamento.feet === 'none' &&
+    Math.min(...j.fineSpintaAccompagnamento.palmZ) > j.fineSpintaAccompagnamento.headTopZ + 0.15 &&
+    meanElbow(j.fineSpintaAccompagnamento) < meanElbow(j.preparazione) - 0.3;
 
   // FPS osservato su 5 s di esecuzione; dopo 20 s di tempo reale si leggono i rilanci.
   await sleep(5000);

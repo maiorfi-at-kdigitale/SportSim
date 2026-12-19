@@ -7,7 +7,7 @@ import type { ActuationCommand, ContactObservation, Vec3 } from '../physics/engi
 import { bodyPointToWorld, type PlanarPose, type PlanarVector } from '../locomotion/planarMotion';
 import { ANKLE_HEIGHT, gaitAt, HIP_HEIGHT0, legUnderHip, legVerticalExtent, type GaitMotion, type LegTargets } from './gait';
 import { descendingRootTime } from './intercept';
-import { armIKSwivel, clamp, feasibleSwivel, HAND_PALM, HAND_PALM_INWARD, toBodyFrame, wristForVerticalHand } from './kinematics';
+import { armIKSwivel, clamp, feasibleSwivel, FOREARM, HAND_PALM, HAND_PALM_INWARD, toBodyFrame, UPPER_ARM, wristForVerticalHand } from './kinematics';
 import { DriftSampler, TargetSampler } from './targets';
 
 /** Fase che guida il controllore: fase dello storyboard del palleggio. */
@@ -584,8 +584,27 @@ export class JuggleController {
       // ritrazione alla quota di presa, che le farebbe risalire verso il pallone; si prosegue verso il
       // riposo (oscillazione della corsa) dalla posa corrente.
       const armsDown = prevStep !== null && (prevStep.hands === 'rest' || prevStep.hands === 'toRest');
+      const follow = prevStep?.hands === 'follow' ? this.s.follow : null;
       if (lowering && armsDown) {
         this.s.retractPose = [{ ...this.s.fromPose[0] }, { ...this.s.fromPose[1] }];
+      } else if (lowering && follow) {
+        // Discesa durante l'accompagnamento (es. passaggio a un altro uomo, pallone da inseguire): il
+        // pallone è già separato, nessuna ritrazione sotto la quota di presa; le braccia completano
+        // l'estensione sopra la testa (scarto che decade in `retractDecay`) e poi scendono a riposo.
+        const zero = { x: 0, y: 0, z: 0 };
+        const z = follow.goalRel + (this.s.lastLegs?.['lift'] ?? 0);
+        const sp = rc.palmHalfSpacing;
+        const [l, r] = this.armsTowards(
+          inp.tick,
+          { x: this.axis.x + sp * lat.x, y: this.axis.y + sp * lat.y, z },
+          { x: this.axis.x - sp * lat.x, y: this.axis.y - sp * lat.y, z },
+          0,
+          0,
+          inp,
+          [zero, zero],
+          R,
+        );
+        this.s.retractPose = [l.q, r.q];
       } else if (lowering) {
         // Ritrazione subito dopo il rilascio: le mani scendono sotto la quota di presa (come un
         // bersaglio filtrato a 50 ms) per separarsi dal pallone, poi proseguono verso il riposo.
@@ -674,11 +693,14 @@ export class JuggleController {
     const inContactPhase = step.hands === 'carry';
     // Il riferimento orizzontale parte dalla velocità dei palmi prima dell'urto (non da quella del pallone,
     // già deviata dal primo impatto): le mani proseguono senza strappi verso la velocità del rilancio.
+    // Nuovo ciclo all'ingresso in presa da una fase con pallone libero: il piano del ciclo precedente
+    // (conservato durante rilascio e accompagnamento per la telemetria) non si riusa.
+    if (inContactPhase && phaseChanged && prevStep?.hands !== 'carry') this.s.plan = null;
     if (inContactPhase && this.s.plan === null) {
       const aim = this.throwTarget ?? this.axis;
       this.s.plan = this.makePlan(p.z, v.z, p.x, p.y, aim.x, aim.y, this.s.palmVxyPrev);
     }
-    if (!inContactPhase && step.hands !== 'separate') this.s.plan = null;
+    if (!inContactPhase && step.hands !== 'separate' && step.hands !== 'follow') this.s.plan = null;
     const requiredSpeed = releaseSpeed(cfg.gravity, this.zTarget, p.z);
     const pl = this.s.plan;
     if (pl && inContactPhase && !recompute) {
@@ -783,8 +805,49 @@ export class JuggleController {
         palmVx = 0;
         palmVy = 0;
         break;
+      case 'follow': {
+        // Accompagnamento dopo il rilascio: dalla posa di rilascio (`releaseDrop` sotto l'ultima quota
+        // dei palmi, velocità iniziale nulla: il pallone, più veloce, si separa) le braccia si estendono
+        // sopra la testa fino alla distanza spalla-polso `followReach`·(omero + avambraccio), con le mani
+        // sull'asse di palleggio. Quote relative al corpo (solidali con volo e atterraggio).
+        if (this.s.follow === null) {
+          const fromRel = (this.s.palmL?.z ?? p.z - below) - ps.releaseDrop - lift;
+          // Polso: palmo spostato verso l'esterno di HAND_PALM_INWARD (vedi `armTowards`).
+          const wristOut = rc.palmHalfSpacing + HAND_PALM_INWARD;
+          let dh = 0;
+          let shZ = 0;
+          for (const [sh, sgn] of [
+            [inp.shoulderLeft, 1],
+            [inp.shoulderRight, -1],
+          ] as const) {
+            dh = Math.max(dh, Math.hypot(axis.x + sgn * wristOut * lat.x - sh.x, axis.y + sgn * wristOut * lat.y - sh.y));
+            shZ += sh.z / 2;
+          }
+          const r = ps.followReach * (UPPER_ARM + FOREARM);
+          const goalRel = shZ - lift + HAND_PALM + Math.sqrt(Math.max(r * r - dh * dh, 0));
+          // Mai verso il basso: l'accompagnamento non riporta le mani sotto la posa di rilascio.
+          this.s.follow = { fromRel, goalRel: Math.max(goalRel, fromRel), start: inp.time };
+        }
+        const f = this.s.follow;
+        const x = (inp.time - f.start) / tm.followDuration;
+        palmZ = f.fromRel + (f.goalRel - f.fromRel) * smoothstep(x) + lift;
+        palmVz = liftVel + ((f.goalRel - f.fromRel) * smoothstepRate(x)) / tm.followDuration;
+        // Mai contro il pallone in uscita: palmi sotto la sua superficie inferiore di `followClearance`
+        // (quota e velocità misurate), così l'estensione non lo colpisce di nuovo.
+        const cap = p.z - below - ps.followClearance;
+        if (palmZ > cap) {
+          palmZ = cap;
+          palmVz = Math.min(palmVz, v.z);
+        }
+        cx = axis.x;
+        cy = axis.y;
+        palmVx = 0;
+        palmVy = 0;
+        break;
+      }
     }
     if (step.hands !== 'separate') this.s.releasePalmZ = null;
+    if (step.hands !== 'follow') this.s.follow = null;
     if (step.hands !== 'high') this.s.highFromRel = null;
     if (step.hands !== 'sync') {
       this.s.antZ = null;

@@ -28,9 +28,11 @@ export type PalleggioPhase =
   | 'recover';
 
 /**
- * Parametri del gesto (unità SI). Valori del prototipo (KDP-69) più quelli del salto (KDP-72): i tempi
- * del salto sono stime da fotogrammi a 25 fps (risoluzione 0,04 s); profondità, angoli e quote sono
- * calibrazione dell'avatar, non misure (vedi `PALLEGGIO.source` e PALLEGGIO.md).
+ * Parametri del gesto (unità SI). Valori del prototipo (KDP-69) più quelli del salto (KDP-72) e
+ * dell'accompagnamento (KDP-73): `airTime` e `landDuration` sono stime da fotogrammi a 25 fps (0,04 s è
+ * la risoluzione del campionamento, non una precisione biomeccanica); `loadDuration`, profondità,
+ * angoli, quote ed estensione delle braccia sono calibrazione dell'avatar, non misure (vedi
+ * `PALLEGGIO.source` e PALLEGGIO.md).
  */
 export interface PalleggioParams {
   /** Ricezione: dove e a che quota le mani attendono il pallone (riferimento del corpo). */
@@ -67,6 +69,14 @@ export interface PalleggioParams {
     retractDrop: number;
     /** Rilascio: le mani si fermano sotto l'ultima quota dei palmi di questo margine [m]. */
     releaseDrop: number;
+    /**
+     * Accompagnamento (`follow`): distanza spalla-polso della posa di estensione sopra la testa, in
+     * frazione della lunghezza del braccio (1 = gomito bloccato). Calibrazione dell'avatar, non misura:
+     * il video mostra braccia estese sopra la testa, non un angolo del gomito.
+     */
+    followReach: number;
+    /** Accompagnamento: distanza minima dei palmi sotto la superficie del pallone in uscita [m]. */
+    followClearance: number;
   };
   /** Tempi nominali [s] (gli eventi del solver hanno sempre precedenza). */
   timing: {
@@ -84,7 +94,7 @@ export interface PalleggioParams {
     retractDecay: number;
     /** Costante di tempo della transizione della velocità orizzontale del riferimento in presa. */
     horizontalBlend: number;
-    /** Caricamento del salto: dall'inizio della flessione allo stacco (discesa + spinta). */
+    /** Caricamento del salto: dall'inizio della flessione allo stacco (discesa + spinta). Calibrazione. */
     loadDuration: number;
     /** Durata del volo dallo stacco all'atterraggio (determina l'elevazione: g·t²/8). */
     airTime: number;
@@ -94,6 +104,8 @@ export interface PalleggioParams {
     highHold: number;
     /** Transizione dei palmi verso la posa alta (mani sopra la fronte) dopo il rilascio. */
     highBlend: number;
+    /** Accompagnamento: durata dell'estensione dalla posa di rilascio alla posa estesa sopra la testa. */
+    followDuration: number;
     /** Transizione delle gambe dall'appoggio bipodale del salto alla corsa. */
     legBlend: number;
   };
@@ -265,19 +277,22 @@ const phases: FundamentalDefinition<PalleggioPhase, PalleggioParams>['phases'] =
   },
   release: {
     id: 'release',
-    label: 'Rilascio',
+    label: 'Rilascio e inizio dell\'accompagnamento',
+    // Video 54,3–54,5: dopo il rilascio le braccia proseguono in estensione sopra la testa.
     body: { trunk: 'aerial', locomotion: 'hold', legs: 'air' },
-    hands: 'separate',
+    hands: 'follow',
     interaction: NO_INTERACTION,
     advance: [{ to: 'land', when: { kind: 'event', event: 'noHandBall' } }],
   },
   land: {
     id: 'land',
-    label: 'Atterraggio ammortizzato a mani alte',
-    // Video 54,52–54,76: atterraggio ammortizzato con le mani ancora alte; 54,84: nuova ripetizione.
-    // Dopo l'ammortizzazione l'atleta torna alla corsa e può correggere la posizione (inseguimento).
+    label: 'Accompagnamento e atterraggio ammortizzato a braccia alte',
+    // Video 54,52–54,76: atterraggio ammortizzato con le braccia ancora alte (accompagnamento che
+    // prosegue dal rilascio); 54,84: nuova ripetizione. Dopo l'ammortizzazione l'atleta torna alla
+    // corsa e può correggere la posizione (inseguimento); le braccia tornano alla posa di ricezione
+    // con l'interpolazione di `raising`/`load` (`toReady`).
     body: { trunk: 'aerial', locomotion: 'receive', legs: 'run' },
-    hands: 'high',
+    hands: 'follow',
     blend: 'highBlend',
     interaction: NO_INTERACTION,
     advance: [
@@ -305,10 +320,14 @@ const definition: FundamentalDefinition<PalleggioPhase, PalleggioParams> & { sou
   id: 'palleggio',
   name: 'Palleggio',
   source:
-    'Prototipo KDP-69/KDP-70 + revisione video KDP-72 (palleggio in salto, fotogrammi 53,92–55,16 s a 25 fps). ' +
-    'Dal video: sequenza caricamento → stacco → volo con braccia in estensione → atterraggio ammortizzato a ' +
-    'mani alte → ripetizione; tempi loadDuration/airTime/landDuration stimati entro ±0,04 s. Calibrazione ' +
-    "dell'avatar (non misure): profondità del caricamento, inclinazioni, quote, anticipo del contatto.",
+    'Prototipo KDP-69/KDP-70 + revisione video KDP-72/KDP-73 (palleggio in salto, fotogrammi 53,92–55,16 s a ' +
+    '25 fps, risoluzione 0,04 s). Dal video (osservazione qualitativa): sequenza caricamento → stacco → volo ' +
+    'con braccia che si estendono sopra la testa nella spinta e nel rilascio → accompagnamento → atterraggio ' +
+    'ammortizzato a braccia alte → ripetizione. Finestre stimate dai fotogrammi (risoluzione 0,04 s, non ' +
+    'precisione biomeccanica): airTime ≈ fase aerea 54,12–54,44 s, landDuration ≈ 54,52–54,76 s. Calibrazione ' +
+    "dell'avatar (non misure): loadDuration (inizio della discesa non osservato; vincolata dalla fisica), " +
+    "profondità del caricamento, inclinazioni, quote, anticipo del contatto, estensione dell'accompagnamento " +
+    '(followReach, followDuration, followClearance).',
   initial: 'raising',
   sequence: ['lowering', 'rest', 'raising', 'load', 'anticipate', 'contact', 'push', 'release', 'land', 'recover'],
   phases,
@@ -329,6 +348,8 @@ const definition: FundamentalDefinition<PalleggioPhase, PalleggioParams> & { sou
       elbowSwivel: 0.4,
       retractDrop: 0.12,
       releaseDrop: 0.02,
+      followReach: 0.95,
+      followClearance: 0.03,
     },
     timing: {
       lowerDuration: 0.45,
@@ -343,6 +364,7 @@ const definition: FundamentalDefinition<PalleggioPhase, PalleggioParams> & { sou
       landDuration: 0.24,
       highHold: 0.45,
       highBlend: 0.12,
+      followDuration: 0.1,
       legBlend: 0.3,
     },
     stroke: {
@@ -432,7 +454,13 @@ export function validatePalleggioStoryboard(def: FundamentalShape): string[] {
       );
     }
   }
-  const { timing, jump } = def.params as unknown as PalleggioParams;
+  const { timing, jump, posture } = def.params as unknown as PalleggioParams;
+  const follows = Object.values(def.phases).some((p) => (p as unknown as PalleggioStep).hands === 'follow');
+  if (follows) {
+    if (!(posture.followReach > 0 && posture.followReach <= 1)) errors.push(`accompagnamento: followReach fuori da (0, 1] (${posture.followReach})`);
+    if (!(posture.followClearance >= 0)) errors.push(`accompagnamento: followClearance non valida (${posture.followClearance})`);
+    if (!(timing.followDuration > 0)) errors.push(`accompagnamento: followDuration deve essere positiva (${timing.followDuration})`);
+  }
   if (jump) {
     if (!(jump.descentFraction > 0 && jump.descentFraction < 1)) errors.push(`salto: descentFraction fuori da (0, 1) (${jump.descentFraction})`);
     if (!(jump.loadDepth >= 0)) errors.push(`salto: loadDepth non valida (${jump.loadDepth})`);
@@ -552,7 +580,8 @@ export function palleggioSulPosto(base: PalleggioDefinition = PALLEGGIO): Palleg
             { to: 'lowering', when: { kind: 'event', event: 'noHandBall' } },
           ],
         },
-        release: { body: receive('hold'), advance: [{ to: 'lowering', when: { kind: 'event', event: 'noHandBall' } }] },
+        // Rilascio del prototipo: mani ferme sotto l'ultima quota (nessun accompagnamento in estensione).
+        release: { body: receive('hold'), hands: 'separate', advance: [{ to: 'lowering', when: { kind: 'event', event: 'noHandBall' } }] },
       },
     },
     base,

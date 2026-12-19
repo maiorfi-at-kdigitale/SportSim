@@ -1,4 +1,4 @@
-# Fondamentale palleggio: storyboard modulare (KDP-69 / KDP-70) e palleggio in salto (KDP-72)
+# Fondamentale palleggio: storyboard modulare (KDP-69 / KDP-70), palleggio in salto (KDP-72) ed estensione delle braccia (KDP-73)
 
 La descrizione del gesto (fasi, posture, posizionamento atleta/palla, meccanica del colpo, tempi)
 non è più distribuita tra `SimulationConfig.juggle`, `SimulationConfig.athlete`, `JuggleController`,
@@ -31,8 +31,8 @@ La statechart non è più la fonte del tipo di fase: `JugglePhase = PalleggioPha
 | `anticipate` | in salto | `receive`* | `air` | `sync` | — | no | `standDown` → lowering; `handBall` → contact |
 | `contact` | in salto | `hold` | `air` | `carry` | — | sì / sì | `ballRisingNoContact` → land; `ballRising` → push |
 | `push` | in salto | `hold` | `air` | `carry` | — | sì / sì, rilascio sulla velocità | `releaseReady` → release; `noHandBall` → land |
-| `release` | in salto | `hold` | `air` | `separate` | — | no | `noHandBall` → land |
-| `land` | in salto | `receive`* | `run` | `high` | `highBlend` | no | `standDown` → lowering; `chase` → lowering; `jumpSoon` → load; durata `highHold` → raising |
+| `release` | in salto | `hold` | `air` | `follow` | — | no | `noHandBall` → land |
+| `land` | in salto | `receive`* | `run` | `follow` | `highBlend` | no | `standDown` → lowering; `chase` → lowering; `jumpSoon` → load; durata `highHold` → raising |
 | `recover` | eretto | `run` | `run` | `toRest` | `lowerDuration` | no | `ballRespawned` → rest |
 
 \* In volo (dallo stacco all'atterraggio) la locomozione è sempre `hold`, anche in modalità manuale:
@@ -54,8 +54,9 @@ Eventi nuovi (nominali, compilati nella regione `arms`):
   `unreachable` e distanza dal bersaglio del corpo > `trackRange`): braccia giù e corsa.
 
 Intenzioni nuove: tronco `aerial` (inclinazione `posture.aerialLean`, sguardo verso il pallone),
-mani `high` (posa di ricezione sopra la fronte solidale con la quota del corpo), gambe `run` / `load`
-/ `air` (vedi `contract.ts`). Le uscite dalla gestione verso il pallone libero (`noHandBall`,
+mani `high` (posa di ricezione sopra la fronte solidale con la quota del corpo; nella base non più
+usata, disponibile alle varianti) e `follow` (accompagnamento in estensione, KDP-73, vedi sotto),
+gambe `run` / `load` / `air` (vedi `contract.ts`). Le uscite dalla gestione verso il pallone libero (`noHandBall`,
 `ballRisingNoContact`) hanno destinazione configurabile tra le fasi libere (base: `land`).
 
 Le perdite del pallone (`ballLost`: a terra, mancato, contatto oltre `contactTimeout`) valgono in
@@ -81,7 +82,7 @@ transizione temporizzata.
   completa l'atterraggio e poi le gambe tornano alla corsa (transizione `legBlend`). Nelle
   transizioni corsa ↔ salto la miscela degli angoli è vincolata: la gamba non è mai più lunga della
   quota dell'anca (altrimenti il suolo iperestenderebbe il ginocchio).
-- **Mani solidali con il corpo**: `toReady`, `high` e la discesa sincronizzata (`sync`, prima
+- **Mani solidali con il corpo**: `toReady`, `high`, `follow` e la discesa sincronizzata (`sync`, prima
   dell'avvio) aggiungono l'elevazione comandata del bacino ai bersagli dei palmi; in presa (`carry`)
   il riferimento resta nel mondo (riferimento integrato del pallone), l'IK usa le spalle misurate.
 - **Inseguimento e statechart**: tempo d'impatto (`catchSoon`, `jumpSoon`, `restWindow`), punto di
@@ -95,6 +96,40 @@ transizione temporizzata.
   contatto reale rilevato dal solver e solo in `contact`/`push`; l'assistenza orizzontale solo in
   presa. Il pallone non viene mai riposizionato (test: spostamento per passo coerente con la velocità).
 
+### Estensione delle braccia e accompagnamento (KDP-73)
+
+Prima di KDP-73 dopo il rilascio le mani si fermavano 2 cm sotto l'ultima quota (`separate`) e in
+atterraggio tornavano alla posa di ricezione (`high`): gomiti flessi (~1,4–1,7 rad misurati nel
+solver) anche dove il riferimento mostra braccia estese sopra la testa (54,12–54,44 s, 54,84–55,12 s).
+Ora la sequenza delle braccia è: flessione preparatoria (`toReady`/`sync`, invariata) → frenata del
+contatto (`carry`, il gomito si flette ancora: ammortizzazione invariata) → spinta (`carry`, il gomito
+si estende già) → **accompagnamento** (`follow`, in `release` e `land`).
+
+- **Intenzione `follow`** (`JuggleController`, caso `follow`): all'avvio fissa la quota di partenza
+  (`posture.releaseDrop` sotto l'ultimo bersaglio dei palmi, velocità nulla: il pallone, più veloce,
+  si separa come prima) e la **posa di estensione**: polso alla distanza
+  `posture.followReach`·(omero + avambraccio) dalle spalle misurate, mani sull'asse di palleggio
+  (stessa apertura `palmHalfSpacing`). Interpolazione smoothstep in `timing.followDuration`; quote
+  relative al corpo (solidali con volo e ammortizzazione). Prosegue da `release` a `land` senza
+  ripartire (stato `GestureState.follow`).
+- **Mai contro il pallone in uscita**: a ogni tick il bersaglio dei palmi resta sotto la superficie
+  inferiore del pallone misurato di `posture.followClearance` (e la velocità non supera la sua).
+- **Limiti articolari**: `followReach` 0,95 < 1 (nessun gomito bloccato); flessione di spalla
+  misurata ~2,8 rad (< 3,10 del modello); nessun nuovo contatto mano↔testa nella validate.
+- **Uscita anticipata** (`standDown`, `chase` in `land`, es. chi passa a un altro uomo): la discesa a
+  riposo parte dalla posa di estensione senza la ritrazione sotto la quota di presa (il pallone è già
+  separato): le braccia completano l'accompagnamento e poi scendono. Precedenze della statechart
+  invariate.
+- **Ritorno alla ricezione**: `raising`/`load` (`toReady`) interpolano in spazio giunti dalla posa
+  estesa, come da qualunque posa d'ingresso.
+- **Variante sul posto**: `release` torna a `separate` (comportamento del prototipo).
+
+| Parametro | Valore | Natura |
+| --- | --- | --- |
+| `posture.followReach` | 0,95 | calibrazione dell'avatar (gomito ~0,5–0,65 rad misurato nel solver); **non** un angolo misurato dal video, che mostra solo braccia estese sopra la testa |
+| `timing.followDuration` | 0,10 s | calibrazione: estensione in larga parte prima dell'atterraggio (volo 0,32 s; il rilascio avviene ~0,1 s dopo lo stacco) |
+| `posture.followClearance` | 0,03 m | margine di sicurezza, non osservabile nel video |
+
 ### Palleggio sul posto (variante)
 
 `palleggioSulPosto()` deriva dalla base la versione precedente a KDP-72 (nessuna fase di salto
@@ -107,15 +142,21 @@ salto vive nello storyboard.
 `createSimMachine(def)` (usata da `createSimActor` con `config.palleggio`) compila dalla definizione:
 
 - **fase iniziale**: `def.initial` è lo stato iniziale della regione `juggle.free.arms`;
-- **avanzamenti nominali**: per ogni fase con pallone libero (`lowering`, `rest`, `raising`,
-  `anticipate`) gli avanzamenti `catchSoon`, `standDown` e `elapsed` (qualunque chiave di
-  `timing`, convertita in tick da `palleggioMachineParams().durationTicks`) diventano le transizioni
-  `TICK` della fase, nello stesso ordine di precedenza. Un `advance: []` toglie davvero l'uscita.
+- **avanzamenti nominali**: per ogni fase con pallone libero (KDP-71: `lowering`, `rest`, `raising`,
+  `anticipate`; da KDP-72 anche `load` e `land`, vedi `PALLEGGIO_FREE_PHASES`) gli avanzamenti
+  nominali (KDP-71: `catchSoon`, `standDown`; da KDP-72 anche `jumpSoon`, `chase`, `restWindow`,
+  vedi `PALLEGGIO_NOMINAL_EVENTS`) e `elapsed` (qualunque chiave di `timing`, convertita in tick da
+  `palleggioMachineParams().durationTicks`) diventano le transizioni `TICK` della fase, nello stesso
+  ordine di precedenza. Un `advance: []` toglie davvero l'uscita.
 
 Restano **strutturali e prioritari** gli avanzamenti fisici: `handBall` → contact (regione `free`,
 qualunque fase libera), `ballRising`/`ballRisingNoContact`, `releaseReady`, `noHandBall`,
 `ballRespawned`, più le perdite (a terra, mancato, timeout di contatto). Ogni guard nominale include
 `calm`, quindi un contatto o una perdita nello stesso tick vincono sulla durata o su `catchSoon`.
+Da KDP-72 le **uscite verso il pallone libero** (`noHandBall` da `push`/`release`,
+`ballRisingNoContact` da `contact`, `PALLEGGIO_THROW_EXITS`) hanno evento e ordine fissi ma
+**destinazione configurabile** tra le fasi con pallone libero (base: `land`; sul posto: `lowering`;
+es. `release` → `rest` è ammessa).
 
 Varianti **rifiutate** (errore esplicito in `derivePalleggio` e, per definizioni costruite a mano,
 in `createSimMachine`/`createSimActor`; mai ignorate):
@@ -123,8 +164,10 @@ in `createSimMachine`/`createSimActor`; mai ignorate):
 - `initial` diversa da una fase con pallone libero (es. `contact`, `push`, `recover`);
 - avanzamento nominale da una fase di gestione o di recupero, verso una fase non libera, o verso
   sé stessa;
-- avanzamenti fisici diversi da quelli di riferimento della fase (rimossi, aggiunti, deviati o
-  riordinati), es. `anticipate.advance` senza `handBall` → contact, `release` → `rest`.
+- avanzamenti fisici diversi da quelli di riferimento della fase (rimossi, aggiunti o riordinati;
+  per le altre transizioni fisiche anche deviati), es. `anticipate.advance` senza `handBall` →
+  contact; un'uscita verso il pallone libero diretta a una fase non libera (es. `release` →
+  `contact` o `recover`).
 
 `armStartTick` è il tick d'ingresso nella fase corrente dello storyboard: aggiornato a ogni
 transizione nominale e anche all'ingresso in `contact`, `push` e `release` (prima solo per discesa e
@@ -136,7 +179,9 @@ quota di presa, poi riposo con decadimento `timing.retractDecay`), `rest` oscill
 `toReady` interpolazione in spazio giunti verso la posa di ricezione (`reception.readyDrop` sotto la
 quota di presa), `sync` discesa sincronizzata (`stroke.syncRatio`, `syncDepth`, `syncAcceleration`),
 `carry` riferimento integrato di frenata (`cushionDepth`) e spinta (`pushStroke`, `pushTaper`),
-`separate` mani ferme `posture.releaseDrop` sotto l'ultima quota dei palmi.
+`separate` mani ferme `posture.releaseDrop` sotto l'ultima quota dei palmi, `follow` (KDP-73)
+accompagnamento in estensione sopra la testa (`posture.followReach`, `followClearance`,
+`timing.followDuration`).
 
 ## Chi consuma cosa
 
@@ -189,6 +234,22 @@ controllore; `reset()` lo sostituisce con uno nuovo (`createGestureState()`). Co
 prima del refactoring il reset non azzerava la velocità stimata delle spalle; ora il reset è
 completo e il test verifica che la simulazione dopo un reset ripeta esattamente una partita nuova.
 
+## Verifica dell'estensione delle braccia (KDP-73)
+
+- `tests/jump.test.ts`, blocco «estensione delle braccia» (5 test): controllore (bersaglio dei palmi
+  mai sopra il pallone in uscita meno `followClearance`, posa d'estensione raggiunta, reset durante
+  l'accompagnamento = stato iniziale); validazione dei parametri e variante sul posto (`separate`);
+  nel solver, per ogni ciclo: gomito in frenata > preparazione + 0,2 rad (ammortizzazione), al
+  rilascio < frenata − 0,2 rad (estensione nella spinta), nell'accompagnamento sopra la testa <
+  preparazione − 0,6 rad e < rilascio − 0,6 rad (confronti relativi, nessun angolo «misurato»),
+  palmi > sommità della testa + 0,15 m, estensione già in volo; nessun contatto mani-pallone con il
+  pallone in salita dopo la separazione (anche in squadra di 3 e con palla persa e recuperata);
+  rilanci sul target; varianti consumate (`followReach` 0,82 → gomiti più flessi; senza `follow` →
+  nessuna estensione).
+- `npm run smoke`: sequenza di immagini (vista laterale, mani e piedi interi) preparazione →
+  contatto-spinta → fine spinta/accompagnamento → atterraggio con angoli dei gomiti registrati in
+  `validation/smoke.json` (controllo `jumpArmsExtendedAfterPushShot`).
+
 ## Verifica del palleggio in salto (KDP-72)
 
 - `tests/jump.test.ts` (13 test): profilo continuo (quota/velocità ai raccordi, stacco a `v0`, apice
@@ -236,13 +297,17 @@ Video (KDP-72): https://drive.google.com/uc?export=download&id=19m79GfxtKtSQrf60
 | Osservazione (fotogrammi, ±0,04 s) | Implementazione | Natura del valore |
 | --- | --- | --- |
 | 53,92–54,08: ginocchia flesse, mani che salgono sopra la fronte | fase `load`: gambe `load` (discesa a `-loadDepth`), mani `toReady` solidali con il corpo, avviata da `jumpSoon` | stacco ~54,12 osservato; l'accosciata è già presente a 53,92, quindi l'inizio della discesa non è osservato: `loadDuration` 0,40 s e `loadDepth` 0,10 m sono **calibrazione** vincolata dalla fisica (discesa con accelerazione < g) |
-| 54,12–54,44: fase aerea, tronco prevalentemente verticale, braccia alte in estensione | stacco a fine `load`; `anticipate`/`contact`/`push`/`release` con gambe `air`, tronco `aerial`; contatto prima dell'apice | `airTime` 0,32 s ≈ finestra osservata; `aerialLean` 0,04 rad e `contactBeforeApex` 0,03 s **calibrazione** |
+| 54,12–54,44: fase aerea, tronco prevalentemente verticale, braccia alte in estensione | stacco a fine `load`; `anticipate`/`contact`/`push`/`release` con gambe `air`, tronco `aerial`; contatto prima dell'apice; spinta con gomito che si estende e accompagnamento `follow` sopra la testa (KDP-73) | `airTime` 0,32 s ≈ finestra osservata (stima da fotogrammi, risoluzione 0,04 s, non precisione biomeccanica); `aerialLean` 0,04 rad, `contactBeforeApex` 0,03 s, `followReach` 0,95, `followDuration` 0,10 s **calibrazione** |
 | ~54,3–54,4: pallone sulle mani, poi in salita | contatto reale nel solver in volo (presa solo dopo contatto), spinta, rilascio sulla velocità | durata del contatto **non misurata** (nel modello ~0,09–0,11 s, da `stroke`) |
-| 54,52–54,76: atterraggio ammortizzato, mani ancora alte | fase `land`: mani `high`, profilo di ammortizzazione con velocità continua | `landDuration` 0,24 s ≈ finestra osservata; profondità derivata (~0,06 m) **non misurata** |
-| 54,84–55,12: nuova ripetizione in salto (palla bassa) | `land → raising → load` o `land → load` senza abbassare le braccia (`restWindow` falso) | dipende dall'altezza del rilancio: con il target di default (~1,8 s di volo) le braccia scendono; con una variante a palla bassa (`target.headMultiple` 0,7, ~1 s tra i contatti) restano alte |
+| 54,52–54,76: atterraggio ammortizzato, braccia ancora alte | fase `land`: mani `follow` (accompagnamento che prosegue, braccia estese sopra la testa), profilo di ammortizzazione con velocità continua | `landDuration` 0,24 s ≈ finestra osservata (risoluzione 0,04 s); profondità derivata (~0,06 m) **non misurata** |
+| 54,84–55,12: nuova ripetizione in salto (palla bassa), braccia che si estendono di nuovo nella spinta | `land → raising → load` o `land → load` senza abbassare le braccia (`restWindow` falso); a ogni ripetizione flessione in preparazione → estensione in spinta e accompagnamento | dipende dall'altezza del rilancio: con il target di default (~1,8 s di volo) le braccia scendono; con una variante a palla bassa (`target.headMultiple` 0,7, ~1 s tra i contatti) restano alte |
 | Riduzione dell'inclinazione del tronco | `aerialLean` 0,04 rad al posto di `backLean` 0,18 rad (sul posto) | misurato nel solver al contatto: \|lombare\| < 0,07 rad (test); validate: inclinazione all'impatto ~2,7° (prima > 5° per criterio) |
 
-Non misurati e non dichiarati come fedeli: angoli articolari, altezza del salto (l'elevazione deriva
+Le finestre temporali sono stime dai fotogrammi (risoluzione 0,04 s = un fotogramma a 25 fps): è
+la risoluzione del campionamento, non una garanzia di precisione biomeccanica. Solo `airTime` e
+`landDuration` derivano da finestre osservate; `loadDuration` è calibrazione (vedi sopra).
+
+Non misurati e non dichiarati come fedeli: angoli articolari (anche il gomito dell'accompagnamento), altezza del salto (l'elevazione deriva
 dal tempo di volo stimato con `g·T²/8` ≈ 0,13 m), quota e velocità del pallone, durata del contatto,
 periodo delle ripetizioni (nel video ~0,7 s; nel modello ≥ ~1 s perché caricamento + volo +
 ammortizzazione durano ~0,96 s e il rilancio deve avere un volo compatibile). Il target del rilancio di
@@ -254,8 +319,14 @@ passaggi di squadra e validazioni.
 - Corpo cinematico assistito: lo slide `root_z` sostiene il bacino in volo (nessuna conservazione
   della quantità di moto del corpo, nessuna reazione dei piedi allo stacco); la traslazione
   orizzontale in volo è nulla per scelta (salto verticale osservato), non per balistica.
-- Nel modello le braccia non si estendono completamente sopra la testa come nel video: la posa resta
-  quella di ricezione del prototipo (`catchHeight`, `readyDrop`) traslata con il corpo.
+- Estensione delle braccia (KDP-73): il gomito si estende nella spinta e nell'accompagnamento
+  (~2,1 rad in frenata → ~1,0 rad a fine volo → ~0,5–0,65 rad in atterraggio, misurati nel solver)
+  ma non si blocca (`followReach` 0,95, calibrazione). Gran parte dell'estensione avviene dopo il
+  rilascio: durante la spinta il pallone in presa impone la traiettoria delle mani (`pushStroke`,
+  quota di rilascio invariata, nessun effetto su rilanci e validate). I bracci seguono il riferimento
+  con ~40 ms di ritardo (attuatori PD), quindi l'estensione completa arriva all'atterraggio.
+- In squadra chi passa a un altro uomo riceve `standDown` all'atterraggio: l'accompagnamento
+  prosegue dentro la discesa a riposo (`lowering` dalla posa estesa) invece che nella fase `land`.
 - Transitori d'impatto all'atterraggio: oscillazioni del bacino di pochi millimetri (velocità
   orizzontali di picco ~0,4 m/s per pochi millisecondi), assorbite dagli attuatori PD.
 - Sguardo: con il tronco verticale il collo del modello lavora al limite di estensione

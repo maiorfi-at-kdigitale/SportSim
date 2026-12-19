@@ -141,7 +141,7 @@ export const it = {
     raising: 'Mani sopra la fronte',
     load: 'Caricamento e stacco',
     anticipate: 'Volo, estensione verso il pallone',
-    land: 'Atterraggio a mani alte',
+    land: 'Accompagnamento e atterraggio a braccia alte',
     recover: 'Verso il riposo (palla persa)',
     contact: 'Contatto (frenata)',
     push: 'Spinta',

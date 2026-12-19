@@ -378,3 +378,201 @@ describe('palleggio in salto nel solver', () => {
     sim.dispose();
   });
 });
+
+// --- Estensione delle braccia e accompagnamento (KDP-73) ----------------------------------------
+
+interface ArmCycle {
+  /** Gomito medio (sx/dx) all'ingresso in `contact`: flessione preparatoria [rad]. */
+  prep: number;
+  /** Gomito medio massimo in presa (frenata del contatto) [rad]. */
+  cushion: number;
+  /** Gomito medio all'ingresso in `release` (fine spinta) [rad]. */
+  release: number;
+  /** Gomito medio minimo nell'accompagnamento con entrambi i palmi sopra la testa [rad]. */
+  follow: number;
+  /** Quota massima dei palmi nell'accompagnamento [m] e quota della sommità della testa [m]. */
+  palmTop: number;
+  headTop: number;
+  /** Il corpo era ancora in volo quando il gomito, sopra la testa, si era esteso di oltre 0,4 rad dal rilascio. */
+  extendedInAir: boolean;
+  /** Tempo trascorso nell'accompagnamento (rilascio + atterraggio) prima di un'altra intenzione [s]. */
+  followTime: number;
+  /** Tempo osservato nella discesa a riposo iniziata durante l'accompagnamento (al più 0,2 s) [s]. */
+  lowering: number;
+}
+
+/** Gomiti, palmi e distanza mani-pallone per ciclo (uomo `who`); conta i contatti mani-pallone dopo il rilascio. */
+function observeArms(sim: Simulation, seconds: number, who = 0) {
+  const e = sim.engine;
+  const pl = sim.players[who];
+  const pre = pl.prefix;
+  const adr = (n: string) => e.model.jnt_qposadr[e.jointId(pre + n)];
+  const elL = adr('gomito_sx');
+  const elR = adr('gomito_dx');
+  const palms = ['palmo_sx', 'palmo_dx'].map((n) => e.siteId(pre + n));
+  const head = e.siteId(`${pre}sommita_testa`);
+  const cycles: ArmCycle[] = [];
+  let cur: ArmCycle | null = null;
+  let prev = pl.phase;
+  /** Contatti mani-pallone con il pallone in salita dopo la separazione (nuovo colpo dopo il rilascio). */
+  let rehits = 0;
+  let separated = false;
+  let following = false;
+  let minClearance = Infinity;
+  const n = Math.round(seconds / sim.config.dt);
+  for (let i = 0; i < n; i++) {
+    expect(sim.tick()).toBe(true);
+    const ph = pl.phase;
+    const q = e.qpos();
+    const el = (q[elL] + q[elR]) / 2;
+    if (ph === 'contact' && prev !== 'contact') {
+      cur = { prep: el, cushion: el, release: NaN, follow: Infinity, palmTop: -Infinity, headTop: 0, extendedInAir: false, followTime: 0, lowering: 0 };
+      cycles.push(cur);
+      separated = false;
+    }
+    if (cur && (ph === 'contact' || ph === 'push')) cur.cushion = Math.max(cur.cushion, el);
+    if (cur && ph === 'release' && prev !== 'release') cur.release = el;
+    // Dopo la separazione, fino al contatto successivo (accompagnamento, discesa, corsa): nessun
+    // contatto mani-pallone con il pallone in salita.
+    if (cur && ph !== 'contact' && ph !== 'push' && !Number.isNaN(cur.release)) {
+      const c = e.handBallClearance(sim.players.length > 1 ? who : undefined);
+      if (c > 0.005) separated = true;
+      if (separated && e.ballVelocity().z > 0) {
+        minClearance = Math.min(minClearance, c);
+        if (c <= 0) rehits++;
+      }
+    }
+    // Accompagnamento: rilascio, atterraggio e i primi 0,2 s di una discesa a riposo iniziata da `land`.
+    if (ph === 'release') following = true;
+    else if (!(ph === 'land' || (ph === 'lowering' && (prev === 'land' || prev === 'lowering') && (cur?.lowering ?? 1) < 0.2))) following = false;
+    if (cur && following) {
+      if (ph === 'lowering') cur.lowering += sim.config.dt;
+      else cur.followTime += sim.config.dt;
+      const hz = e.sitePosition(head).z;
+      const palmLow = Math.min(...palms.map((s) => e.sitePosition(s).z));
+      // Estensione SOPRA LA TESTA (entrambi i palmi oltre la sommità di 10 cm): la discesa a riposo, che
+      // apre anch'essa il gomito con le braccia lungo i fianchi, non conta.
+      if (palmLow > hz + 0.1 && el < cur.follow) cur.follow = el;
+      if (!cur.extendedInAir && palmLow > hz + 0.1 && cur.release - el > 0.4) cur.extendedInAir = pl.controller.airborne;
+      for (const s of palms) cur.palmTop = Math.max(cur.palmTop, e.sitePosition(s).z);
+      cur.headTop = Math.max(cur.headTop, hz);
+    }
+    prev = ph;
+  }
+  return { cycles: cycles.filter((c) => Number.isFinite(c.release)), rehits, minClearance };
+}
+
+describe('estensione delle braccia nel palleggio in salto (KDP-73)', () => {
+  it('controllore: l\'accompagnamento estende le braccia senza mai portare i palmi contro il pallone in uscita', () => {
+    const c = ctl();
+    const ps = PALLEGGIO.params.posture;
+    const below = PALLEGGIO.params.reception.palmBelowBall;
+    // Pallone appena rilasciato, vicino ai palmi e in salita: il bersaglio resta sotto la sua superficie.
+    const ballAt = (t: number) => ({ z: 2.1 + 6 * (t - 10) * 0.001, vz: 6 });
+    for (let t = 0; t < 10; t++) c.compute(input('push', t, { z: 2.05, vz: 2 }));
+    let top = -Infinity;
+    for (let t = 10; t < 400; t++) {
+      const b = ballAt(t);
+      c.compute({ ...input(t < 11 ? 'release' : 'land', t, b), armPhaseStart: 0.01 });
+      const palm = c.gestureState.palmL!.z;
+      expect(palm).toBeLessThanOrEqual(b.z - below - ps.followClearance + 1e-9);
+      top = Math.max(top, palm);
+    }
+    // Posa d'estensione: polso a followReach·(omero + avambraccio) dalla spalla (sintetica a 1,45 m).
+    expect(top).toBeGreaterThan(1.45 + 0.4);
+    // Reset durante l'accompagnamento: stato del gesto iniziale (nessuna posa d'estensione residua).
+    expect(c.gestureState.follow).not.toBeNull();
+    c.reset();
+    expect(c.gestureState).toEqual(createGestureState());
+  });
+
+  it('variante: parametri dell\'accompagnamento validati; sul posto conserva il rilascio senza estensione', () => {
+    expect(() => derivePalleggio({ params: { posture: { followReach: 1.2 } } })).toThrow(/followReach/);
+    expect(() => derivePalleggio({ params: { timing: { followDuration: 0 } } })).toThrow(/followDuration/);
+    expect(PALLEGGIO.phases.release.hands).toBe('follow');
+    expect(PALLEGGIO.phases.land.hands).toBe('follow');
+    expect(palleggioSulPosto().phases.release.hands).toBe('separate');
+  });
+
+  it('solver: gomiti flessi in preparazione e frenata, estesi sopra la testa a fine spinta e nell\'accompagnamento, senza ricolpire il pallone', () => {
+    const sim = new Simulation(mj, MODEL_XML);
+    sim.start();
+    const o = observeArms(sim, 12);
+    expect(sim.status().losses).toBe(0);
+    expect(o.cycles.length).toBeGreaterThanOrEqual(6);
+    for (const c of o.cycles) {
+      // Flessione preparatoria conservata e ammortizzazione: il gomito si flette ancora in frenata.
+      expect(c.cushion).toBeGreaterThan(c.prep + 0.2);
+      // Spinta: il gomito si estende già prima del rilascio.
+      expect(c.release).toBeLessThan(c.cushion - 0.2);
+      // Accompagnamento: la flessione diminuisce nettamente rispetto a preparazione e fine spinta
+      // (confronto relativo, nessun angolo «misurato» dal video).
+      expect(c.follow).toBeLessThan(c.prep - 0.6);
+      expect(c.follow).toBeLessThan(c.release - 0.6);
+      // Braccia sopra la testa, estese in larga parte già in volo.
+      expect(c.palmTop).toBeGreaterThan(c.headTop + 0.15);
+      expect(c.extendedInAir).toBe(true);
+    }
+    // L'estensione non colpisce di nuovo il pallone in uscita; rilanci sul target preservati.
+    expect(o.rehits).toBe(0);
+    expect(o.minClearance).toBeGreaterThan(0);
+    for (const c of sim.telemetry.cycles.toArray()) {
+      expect(c.contactDuration).toBeLessThan(0.15);
+      expect(Math.abs(c.apexError)).toBeLessThan(0.25);
+    }
+    expect(sim.flightAssistViolations).toBe(0);
+    sim.dispose();
+  });
+
+  it('solver: l\'estensione è consumata dai parametri (followReach minore → gomiti più flessi; senza `follow` → nessuna estensione)', () => {
+    const run = (def: PalleggioDefinition) => {
+      const sim = new Simulation(mj, MODEL_XML, { ...DEFAULT_CONFIG, palleggio: def });
+      sim.start();
+      const o = observeArms(sim, 6);
+      expect(sim.status().losses).toBe(0);
+      expect(o.rehits).toBe(0);
+      sim.dispose();
+      const mean = (k: 'follow' | 'release') => o.cycles.reduce((a, c) => a + c[k], 0) / o.cycles.length;
+      return { follow: mean('follow'), release: mean('release'), n: o.cycles.length };
+    };
+    const base = run(PALLEGGIO);
+    const shorter = run(derivePalleggio({ params: { posture: { followReach: 0.82 } } }));
+    const none = run(derivePalleggio({ phases: { release: { hands: 'separate' }, land: { hands: 'high' } } }));
+    for (const r of [base, shorter, none]) {
+      expect(r.n).toBeGreaterThanOrEqual(3);
+      expect(Number.isFinite(r.follow)).toBe(true);
+    }
+    expect(shorter.follow).toBeGreaterThan(base.follow + 0.3);
+    // Senza accompagnamento (posa di ricezione del prototipo) i gomiti restano flessi dopo il rilascio.
+    expect(none.follow).toBeGreaterThan(base.follow + 0.5);
+  });
+
+  it('solver: squadra e palla persa/recuperata con l\'accompagnamento, nessun nuovo colpo dopo il rilascio', () => {
+    // Squadra di 3 (run deterministici identici, osservati per uomo): nessuno ricolpisce i propri
+    // rilanci (anche i passaggi) con le mani in estensione; passaggi e ricezioni preservati.
+    let cycles = 0;
+    for (const who of [0, 1, 2]) {
+      const team = new Simulation(mj, MODEL_XML, DEFAULT_CONFIG, undefined, { players: 3 });
+      team.start();
+      const o = observeArms(team, 9, who);
+      expect(team.status().losses).toBe(0);
+      expect(team.passesToOthers).toBeGreaterThanOrEqual(2);
+      expect(o.rehits).toBe(0);
+      // Chi passa a un altro uomo riceve `standDown` all'atterraggio (precedenza invariata): la discesa
+      // a riposo parte dalla posa estesa, quindi anche il passaggio ha il suo accompagnamento.
+      const full = o.cycles.filter((c) => c.followTime + c.lowering > PALLEGGIO.params.timing.followDuration + 0.05);
+      for (const c of full) expect(c.follow).toBeLessThan(c.prep - 0.6);
+      cycles += full.length;
+      team.dispose();
+    }
+    expect(cycles).toBeGreaterThanOrEqual(5);
+    const lost = new Simulation(mj, MODEL_XML);
+    lost.start();
+    lost.forceUnreachable(1);
+    const l = observeArms(lost, 9);
+    expect(lost.status().losses).toBe(1);
+    expect(l.rehits).toBe(0);
+    expect(l.cycles.length).toBeGreaterThanOrEqual(3);
+    lost.dispose();
+  });
+});

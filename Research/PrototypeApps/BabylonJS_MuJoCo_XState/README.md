@@ -218,7 +218,8 @@ sim
   appoggio dell'altro piede. I piedi al suolo misurati dal solver sono registrati a parte.
 - **Palleggio in salto (KDP-72)**: con l'impatto vicino (`jumpSoon`) l'atleta carica le gambe
   (`load`), stacca e riceve il pallone in volo (`anticipate` → `contact` → `push` → `release`),
-  atterra ammortizzando con le mani alte (`land`) e, se il volo successivo è breve, ricarica senza
+  accompagna il rilascio estendendo le braccia sopra la testa (`follow`, KDP-73), atterra
+  ammortizzando a braccia alte (`land`) e, se il volo successivo è breve, ricarica senza
   abbassarle; con un volo lungo (`restWindow`) le braccia scendono e l'atleta torna a correre. Quota
   verticale del corpo cinematica (slide `root_z`), integrata con mani, inseguimento e tempi
   d'impatto; dettagli, mappatura dal video e limiti in PALLEGGIO.md. La descrizione seguente delle

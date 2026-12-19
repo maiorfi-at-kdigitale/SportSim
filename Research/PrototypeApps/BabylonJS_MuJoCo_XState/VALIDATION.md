@@ -235,6 +235,10 @@ Unità:
     staccati e bacino elevato, tronco quasi verticale, nessun teletrasporto né presa fuori fase,
     varianti (volo più lungo, sul posto), reset a metà volo, squadra (salta solo il ricevitore),
     palla irraggiungibile recuperata;
+  - estensione delle braccia (KDP-73, `tests/jump.test.ts`): gomito flesso in preparazione e
+    frenata, esteso nella spinta e nell'accompagnamento sopra la testa (confronti relativi per
+    ciclo), nessun nuovo contatto mani-pallone dopo il rilascio (singolo, squadra, palla persa),
+    varianti `followReach` e senza `follow` consumate;
   - pallone: in mano → salita → discesa; volo breve in cui la risalita interrompe la discesa;
   - pallone destinato a essere irraggiungibile: le braccia restano in `rest` (niente risalita) finché
     il piano non torna raggiungibile;
