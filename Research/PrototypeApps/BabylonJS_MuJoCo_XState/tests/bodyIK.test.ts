@@ -229,7 +229,7 @@ describe('cinematica inversa generica del corpo (solver reale)', () => {
   it('braccia come volontà sui palmi (modalità sperimentale): pose realizzabili e senza compenetrazioni', () => {
     freshPose();
     const arms = new BodyIKArmSolver(ik, { clearance: 0.01, preferredArm: DEFAULT_CONFIG.ik.preferredArm });
-    const z = DEFAULT_CONFIG.juggle.catchHeight - DEFAULT_CONFIG.juggle.palmBelowBall;
+    const z = DEFAULT_CONFIG.palleggio.params.reception.catchHeight - DEFAULT_CONFIG.palleggio.params.reception.palmBelowBall;
     const [l, r] = arms.solve(0, [{ x: 0.03, y: 0.1, z }, { x: 0.03, y: -0.1, z }], 0, 0);
     expect(arms.last?.feasible).toBe(true);
     expect(arms.last?.minClearance).toBeGreaterThan(0.005);

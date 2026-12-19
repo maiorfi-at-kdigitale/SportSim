@@ -172,7 +172,7 @@ a 1,5 m/s in manuale. Senza riposizionamento il piede striscerebbe alla velocit�
 
 ## 6. Deriva orizzontale del rilancio
 
-- `juggle.drift`: componenti x/y gaussiane indipendenti con σ = 0,12 m/s, modulo troncato a
+- `palleggio.params.drift`: componenti x/y gaussiane indipendenti con σ = 0,12 m/s, modulo troncato a
   0,30 m/s, seme 20261216. Generatore separato da quello delle quote target: entrambi vengono
   re-inizializzati al reset.
 - Campionata **una volta per rilancio** al primo contatto (`makePlan`) e sommata alla velocità

@@ -1,4 +1,5 @@
 import { assign, setup, type AnyStateMachine } from 'xstate';
+import { PALLEGGIO_FREE_PHASES, type PalleggioPhase } from '../fundamentals/palleggio';
 
 /** Fasi delle braccia con il pallone libero (sottomacchina `juggle.free.arms`). */
 export type ArmPhase = 'lowering' | 'rest' | 'raising' | 'anticipate';
@@ -7,10 +8,11 @@ export type HandlingPhase = 'contact' | 'push' | 'release';
 /** Recupero della palla persa (sottomacchina `juggle.recovery`). */
 export type RecoveryPhase = 'dropping' | 'grounded' | 'respawn';
 /**
- * Fase che guida il controllore delle braccia. `recover` = palla persa: braccia verso il riposo,
- * nessuna presa e nessuna forza sul pallone, finché non compare una nuova palla.
+ * Fase che guida il controllore delle braccia: fase dello storyboard del palleggio
+ * (`src/fundamentals/palleggio.ts`). `recover` = palla persa: braccia verso il riposo, nessuna presa e
+ * nessuna forza sul pallone, finché non compare una nuova palla.
  */
-export type JugglePhase = ArmPhase | HandlingPhase | 'recover';
+export type JugglePhase = PalleggioPhase;
 /** Stato balistico del pallone libero (sottomacchina `juggle.free.ball`). */
 export type BallPhase = 'rising' | 'falling';
 /** Stato della corsa sul posto (sottomacchina `locomotion`): appoggio sx/dx con sottofasi, voli. */
@@ -22,7 +24,7 @@ export type LocomotionPhase =
   | 'rightStance.pushOff'
   | 'flightAfterRight';
 
-export const FREE_PHASES: readonly JugglePhase[] = ['lowering', 'rest', 'raising', 'anticipate'];
+export const FREE_PHASES: readonly JugglePhase[] = PALLEGGIO_FREE_PHASES;
 export const isFreePhase = (p: JugglePhase | null): boolean => p !== null && FREE_PHASES.includes(p);
 
 /** Fase della corsa di riferimento nel tick, calcolata dal generatore di passo. */

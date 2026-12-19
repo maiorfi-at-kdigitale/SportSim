@@ -267,11 +267,13 @@ la build.
 src/
   model/athlete.xml         MJCF: corpo, pallone, presa, attuatori
   model/config.ts           SimulationConfig tipizzata + releaseSpeed()
+  fundamentals/*            contratto dei fondamentali, definizione del palleggio, adattatori (PALLEGGIO.md)
   physics/engine.ts         PhysicsEngine: unico punto di contatto con l'API MuJoCo
   controller/gait.ts        traiettorie di riferimento della corsa (funzione pura del tempo)
   controller/kinematics.ts  IK/FK analitica del braccio (funzioni pure)
   controller/targets.ts     PRNG + gaussiana troncata per il target di ogni rilancio
-  controller/controller.ts  JuggleController: tutti i riferimenti articolari, presa, assistenza
+  controller/controller.ts  JuggleController: esegue lo storyboard (riferimenti articolari, presa, assistenza)
+  controller/gestureState.ts stato del gesto per atleta, sostituito al reset
   ik/bodyIK.ts              BodyIK: cinematica inversa generica (volontà sui nodi → ctrl)
   ik/bodyIntents.ts         volontà del palleggio con BodyIK: sguardo, braccia (sperimentale)
   machine/simMachine.ts     statechart XState + funzioni di lettura dello stato
@@ -476,19 +478,22 @@ l'unità. `DEFAULT_CONFIG` è l'unica istanza usata. Alcuni gruppi:
 - **Passo e loop**: `dt` (deve coincidere con `timestep` dell'XML: `Simulation` lancia un errore
   se differiscono), `maxSubstepsPerFrame = 100`, `maxFrameDelta = 0,1 s`.
 - **`athlete`**: parametri della corsa (`stepFrequency` 2,7 passi/s, `stanceFraction` 0,65,
-  ampiezze di anca/ginocchio/caviglia), apertura dei gomiti `elbowSwivel`, inclinazione della
-  schiena `backLean` (0,18 rad ≈ 10°), estensione del collo, posa di riposo delle braccia.
-- **`juggle`**: tutto il palleggio.
-  - Target: `targetHeadMultiple = 2` (target = sommità testa + 2·H), `targetSigma = 1/3`,
-    `targetMaxDeviation = 1`, `targetSeed`.
-  - Geometria della presa: `catchHeight = 2,08 m` (quota del centro pallone dove le mani lo
+  ampiezze di anca/ginocchio/caviglia), posa di riposo delle braccia.
+- **`palleggio`**: la definizione del fondamentale (`src/fundamentals/palleggio.ts`, immutabile;
+  dettagli in PALLEGGIO.md). Storyboard delle fasi e parametri del gesto:
+  - `target`: `headMultiple = 2` (target = sommità testa + 2·H), `sigma = 1/3`,
+    `maxDeviation = 1`, `seed`.
+  - `reception`: `catchHeight = 2,08 m` (quota del centro pallone dove le mani lo
     aspettano), `palmBelowBall = 0,112 m`, `palmHalfSpacing = 0,10 m`, `contactForward = 0,03 m`
-    (asse di palleggio davanti alla testa eretta).
-  - Profilo del contatto: `cushionDepth = 0,10 m` (frenata), `pushStroke = 0,16 m` (spinta),
-    `maxPlanAcceleration`, `pushTaper`, `syncRatio`, `syncDepth`.
-  - Tempi delle braccia: `lowerDuration`, `raiseDuration` (0,45 s) e `prepMargin` (0,25 s).
-  - Sicurezza: `contactGoal = 0,12 s`, `contactTimeout = 0,2 s`, `maxReleaseSpeed = 12 m/s`,
-    `gripForceLimit = 400 N`, `assistMaxHorizontal = 40 N`.
+    (asse di palleggio davanti alla testa eretta), `readyDrop`, `trackRange`.
+  - `posture`: apertura dei gomiti `elbowSwivel`, inclinazione della schiena `backLean`
+    (0,18 rad ≈ 10°), estensione del collo, ritrazione dopo il rilascio.
+  - `stroke`: `cushionDepth = 0,10 m` (frenata), `pushStroke = 0,16 m` (spinta),
+    `maxPlanAcceleration`, `pushTaper`, `syncRatio`, `syncDepth`, `syncAcceleration`.
+  - `timing`: `lowerDuration`, `raiseDuration` (0,45 s), `prepMargin` (0,25 s),
+    `contactGoal = 0,12 s`, `contactTimeout = 0,2 s`.
+  - `interaction`: `gripForceLimit = 400 N`, `assistMaxHorizontal = 40 N`, guadagni PD;
+    `stroke.maxReleaseSpeed = 12 m/s`.
 - **`ik`**: `armSolver` (`'analytic'` di default; `'generic'` sperimentale, §11.5), `gaze`
   (sguardo verso il pallone con l'IK generica), `clearance` (0,01 m) e `preferredArm` (postura
   preferita del braccio per l'IK generica).

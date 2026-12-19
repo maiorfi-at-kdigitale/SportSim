@@ -1,0 +1,122 @@
+import type { PalleggioPhase } from '../fundamentals/palleggio';
+import type { PlanarVector } from '../locomotion/planarMotion';
+import type { Vec3 } from '../physics/engine';
+
+/** Riferimenti di un braccio (q* o q̇*): spalla (3), gomito, polso (2). */
+export interface ArmPose {
+  abd: number;
+  flex: number;
+  rot: number;
+  elbow: number;
+  wristFlex: number;
+  wristDev: number;
+}
+
+/** Riferimenti verticali del contatto, fissati al primo contatto del ciclo. */
+export interface ContactPlan {
+  zLow: number;
+  zRel: number;
+  vRel: number;
+  /** La spinta è iniziata: zRel/vRel sono stati ricalcolati dal punto più basso del riferimento. */
+  pushStarted: boolean;
+  /** Stato del riferimento verticale integrato dal controllore (non dal pallone misurato). */
+  zr: number;
+  vr: number;
+  ar: number;
+  aBrake: number;
+  aPush: number;
+  /**
+   * Riferimento orizzontale: si muove a velocità costante (vxr, vyr) = ricentraggio verso il punto
+   * ideale di ricezione corrente (dopo un volo completo) + deriva casuale del rilancio.
+   */
+  xr: number;
+  yr: number;
+  vxr: number;
+  vyr: number;
+  /**
+   * Velocità orizzontale corrente del riferimento [m/s]: parte dalla velocità del pallone in arrivo e
+   * converge su (vxr, vyr) con la costante `timing.horizontalBlend`, così le mani non invertono di colpo il moto.
+   */
+  vxc: number;
+  vyc: number;
+  /** Deriva orizzontale estratta per questo rilancio [m/s] (inclusa in vxr, vyr). */
+  drift: PlanarVector;
+  /** Deriva imposta dallo scenario «palla irraggiungibile». */
+  forced: boolean;
+}
+
+/**
+ * Stato dell'esecuzione del gesto di UN atleta (mai condiviso): memoria tra tick di piano di contatto,
+ * sincronizzazione, pose di transizione e stime misurate. Il reset lo sostituisce con uno nuovo.
+ */
+export interface GestureState {
+  /** Stima dell'accelerazione verticale del pallone (velocità e tick precedenti). */
+  prevVz: number;
+  prevTick: number;
+  lastAcc: number;
+  /** Bersagli dei palmi all'ultimo tick. */
+  palmL: Vec3 | null;
+  palmR: Vec3 | null;
+  plan: ContactPlan | null;
+  releasePalmZ: number | null;
+  prevShoulder: [Vec3, Vec3] | null;
+  shoulderVel: [Vec3, Vec3];
+  /** Riferimento verticale dei palmi in anticipazione (discesa sincronizzata con il pallone). */
+  antZ: number | null;
+  antV: number;
+  syncStarted: boolean;
+  /** Velocità orizzontale dei palmi richiesta al tick precedente (prima dell'urto) [m/s]. */
+  palmVxy: PlanarVector;
+  /** `palmVxy` all'inizio del tick corrente (il calcolo preliminare del tick lo sovrascrive). */
+  palmVxyPrev: PlanarVector;
+  prevPhase: PalleggioPhase | null;
+  lastPose: [ArmPose, ArmPose] | null;
+  fromPose: [ArmPose, ArmPose] | null;
+  fromLean: number;
+  retractPose: [ArmPose, ArmPose] | null;
+  /** Peso dell'inclinazione all'ultimo tick (0 = eretto, 1 = ricezione). */
+  lastLean: number;
+}
+
+const zero = (): Vec3 => ({ x: 0, y: 0, z: 0 });
+
+/** Stato iniziale (deterministico) dell'esecuzione del gesto. */
+export function createGestureState(): GestureState {
+  return {
+    prevVz: 0,
+    prevTick: -1,
+    lastAcc: 0,
+    palmL: null,
+    palmR: null,
+    plan: null,
+    releasePalmZ: null,
+    prevShoulder: null,
+    shoulderVel: [zero(), zero()],
+    antZ: null,
+    antV: 0,
+    syncStarted: false,
+    palmVxy: { x: 0, y: 0 },
+    palmVxyPrev: { x: 0, y: 0 },
+    prevPhase: null,
+    lastPose: null,
+    fromPose: null,
+    fromLean: 0,
+    retractPose: null,
+    lastLean: 0,
+  };
+}
+
+/**
+ * Palla persa: abbandona piano di presa, sincronizzazione e riferimenti del ciclo in corso, conservando
+ * pose e stime del corpo (le braccia proseguono senza salti).
+ */
+export function abandonCycle(s: GestureState): void {
+  s.plan = null;
+  s.releasePalmZ = null;
+  s.antZ = null;
+  s.antV = 0;
+  s.syncStarted = false;
+  s.prevVz = 0;
+  s.prevTick = -1;
+  s.lastAcc = 0;
+}

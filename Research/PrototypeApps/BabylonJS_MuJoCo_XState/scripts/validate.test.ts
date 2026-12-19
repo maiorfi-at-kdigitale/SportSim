@@ -220,11 +220,11 @@ test('validazione 60 s simulati dopo riscaldamento', async () => {
     joggingAlternation: support.switches >= MEASURED * 2,
     joggingNoDoubleSupport: support.double / (support.flight + support.single + support.double) < 0.02,
     // Target gaussiano per rilancio: entro ±1 m (3σ) dal nominale e realmente variabile.
-    targetsWithin1m: cycles.every((c) => Math.abs(c.target - sim.nominalTargetZ) <= sim.config.juggle.targetMaxDeviation),
+    targetsWithin1m: cycles.every((c) => Math.abs(c.target - sim.nominalTargetZ) <= sim.config.palleggio.params.target.maxDeviation),
     targetsVary: stat(cycles.map((c) => c.target)).max - stat(cycles.map((c) => c.target)).min > 0.5,
     // Braccia a riposo lungo i fianchi in ogni volo, pronte in ricezione con il margine configurato.
     armsRestEveryFlight: cycles.every((c) => c.restReached && c.minPalmZ < 1.0),
-    armsReadyWithMargin: cycles.every((c) => c.readyLead >= sim.config.juggle.prepMargin),
+    armsReadyWithMargin: cycles.every((c) => c.readyLead >= sim.config.palleggio.params.timing.prepMargin),
     // Schiena inclinata indietro e mani davanti alla fronte, sguardo verso il pallone all'impatto.
     backLeanAtImpact: impact.every((x) => x.torsoBackLeanDeg > 5),
     handsAboveAndAheadOfForehead: impact.every((x) => x.palmsAheadOfForeheadM > 0.05 && x.palmsAboveForeheadM > 0.1),
@@ -263,8 +263,8 @@ test('validazione 60 s simulati dopo riscaldamento', async () => {
       idealOffsetBodyFrame: sim.idealOffset,
       headReferenceZ: sim.headReferenceZ,
       stabilization: STABILIZATION_MODE,
-      seeds: { target: sim.config.juggle.targetSeed, drift: sim.config.juggle.drift.seed },
-      drift: sim.config.juggle.drift,
+      seeds: { target: sim.config.palleggio.params.target.seed, drift: sim.config.palleggio.params.drift.seed },
+      drift: sim.config.palleggio.params.drift,
       locomotion: sim.config.locomotion,
     },
     outcome: { finalState: sim.state, fault: sim.status().fault, stoppedAt, simulatedTime: e.time },
@@ -314,9 +314,9 @@ test('validazione 60 s simulati dopo riscaldamento', async () => {
       },
       targets: {
         nominal: sim.nominalTargetZ,
-        sigma: sim.config.juggle.targetSigma,
-        maxDeviation: sim.config.juggle.targetMaxDeviation,
-        seed: sim.config.juggle.targetSeed,
+        sigma: sim.config.palleggio.params.target.sigma,
+        maxDeviation: sim.config.palleggio.params.target.maxDeviation,
+        seed: sim.config.palleggio.params.target.seed,
         sampled: stat(cycles.map((c) => c.target)),
         sampleStd: (() => {
           const d = cycles.map((c) => c.target - sim.nominalTargetZ);

@@ -190,8 +190,8 @@ test('validazione locomozione e recupero', async () => {
     out.recovery = {
       resumedGenerations,
       seconds: 60,
-      forcedSpeedMs: sim.config.juggle.drift.forcedSpeed,
-      seeds: { target: sim.config.juggle.targetSeed, drift: sim.config.juggle.drift.seed },
+      forcedSpeedMs: sim.config.palleggio.params.drift.forcedSpeed,
+      seeds: { target: sim.config.palleggio.params.target.seed, drift: sim.config.palleggio.params.drift.seed },
       losses: st.losses,
       respawns: st.respawns,
       lossCounts: sim.lossCounts,

@@ -16,6 +16,8 @@ import {
 } from '../locomotion/planarMotion';
 import type { MujocoPlanarRoot } from '../locomotion/mujocoRoot';
 import type { MotionPosture } from '../model/config';
+import { palleggioInterceptParams, palleggioMachineParams, palleggioPosture } from '../fundamentals/adapters';
+import { PALLEGGIO, type PalleggioDefinition } from '../fundamentals/palleggio';
 import { DEFAULT_CONFIG, releaseSpeed, type SimulationConfig } from '../model/config';
 import { athletePrefix, buildTeamXml } from '../model/team';
 import { PhysicsEngine, type ContactSample, type SimulationSnapshot, type Vec3 } from '../physics/engine';
@@ -62,12 +64,12 @@ export const INTERCEPTOR_MARGIN = 0.5;
 /** Distanza minima dagli altri uomini alla comparsa di un uomo aggiunto durante l'esecuzione [m]. */
 const SPAWN_CLEARANCE = 1.2;
 
-/** Postura (politica di moto) associata alla fase delle braccia/mani. */
-export function postureFor(phase: JugglePhase): MotionPosture {
-  // Braccia che scendono o a riposo (anche a palla persa, in attesa della nuova): corsa libera.
-  if (phase === 'lowering' || phase === 'rest' || phase === 'recover') return 'run';
-  if (phase === 'raising' || phase === 'anticipate') return 'receive';
-  return 'hold'; // contatto, spinta, rilascio: pallone nelle mani
+/**
+ * Postura (politica di moto) richiesta dallo storyboard del fondamentale nella fase delle braccia/mani:
+ * corsa libera a riposo/in discesa/a palla persa, ricezione in risalita/anticipazione, ferma in presa.
+ */
+export function postureFor(phase: JugglePhase, gesture: PalleggioDefinition = PALLEGGIO): MotionPosture {
+  return palleggioPosture(gesture, phase);
 }
 
 export interface BodyStatus {
@@ -278,7 +280,7 @@ export class Simulation {
     this.headReferenceZ = this.headReference.z;
     const pose0 = rootPose(engine, '');
     this.idealOffset = worldToLocal({ x: this.headReference.x - pose0.x, y: this.headReference.y - pose0.y }, pose0.yaw);
-    this.idealOffset.x += config.juggle.contactForward;
+    this.idealOffset.x += config.palleggio.params.reception.contactForward;
     this.telemetry = new Telemetry(config.telemetry.capacity, config.telemetry.cycleCapacity);
     this.team = ids.map((id) => this.createPlayer(engine, id, id === 1 ? actor : undefined, pose0, n));
     this.team.forEach((p, i) => p.bind(engine, i));
@@ -443,8 +445,9 @@ export class Simulation {
 
   /** Verifica che il target più alto estraibile sia raggiungibile con la massima velocità di rilascio ammessa. */
   targetReachable(): boolean {
-    const v = releaseSpeed(this.config.gravity, this.team[0].controller.sampler.max, this.config.juggle.releaseHeight);
-    return v > 0 && v <= this.config.juggle.maxReleaseSpeed;
+    const stroke = this.config.palleggio.params.stroke;
+    const v = releaseSpeed(this.config.gravity, this.team[0].controller.sampler.max, stroke.releaseHeight);
+    return v > 0 && v <= stroke.maxReleaseSpeed;
   }
 
   private sendAll(e: Parameters<Player['send']>[0]): void {
@@ -651,7 +654,7 @@ export class Simulation {
    * il punto di ricezione in formazione di un destinatario estratto. Atleti, tempo globale e storico non cambiano.
    */
   private respawnBall(): void {
-    const j = this.config.juggle;
+    const j = this.config.palleggio.params.reception;
     const t = this.config.ball.respawnFallTime;
     const z = j.catchHeight + 0.5 * this.config.gravity * t * t;
     const retiredAs = this.engineRef.retireBall(this.generation);
@@ -707,7 +710,7 @@ export class Simulation {
       this.landing = null;
       return;
     }
-    const t = descendingRootTime(p.z, v.z, cfg.juggle.catchHeight, cfg.gravity);
+    const t = descendingRootTime(p.z, v.z, palleggioInterceptParams(cfg.palleggio).catchHeight, cfg.gravity);
     this.landing = Number.isFinite(t) ? { x: p.x + v.x * t, y: p.y + v.y * t } : null;
     if (handler >= 0) {
       this.interceptorId = this.team[handler].id;
@@ -738,7 +741,7 @@ export class Simulation {
     this.lastContacts.push(...contacts.samples);
     let p = e.ballPosition();
     let v = e.ballVelocity();
-    this.timeToCatch = ballisticTimeTo(p.z, v.z, cfg.juggle.catchHeight, cfg.gravity);
+    this.timeToCatch = ballisticTimeTo(p.z, v.z, palleggioInterceptParams(cfg.palleggio).catchHeight, cfg.gravity);
     const gait = gaitAt(e.time, cfg.athlete);
 
     // Ruoli all'inizio del tick (dallo stato del tick precedente).
@@ -810,7 +813,7 @@ export class Simulation {
       this.respawnBall();
       p = e.ballPosition();
       v = e.ballVelocity();
-      this.timeToCatch = ballisticTimeTo(p.z, v.z, cfg.juggle.catchHeight, cfg.gravity);
+      this.timeToCatch = ballisticTimeTo(p.z, v.z, palleggioInterceptParams(cfg.palleggio).catchHeight, cfg.gravity);
       if (n > 1) this.updateInterceptor(p, v, -1);
     }
     const phases = team.map((pl) => pl.phase ?? 'raising');
@@ -844,7 +847,7 @@ export class Simulation {
     const slots = n > 1 ? formationSlots(n) : null;
     team.forEach((pl, i) => {
       const phase = phases[i];
-      pl.posture = postureFor(phase);
+      pl.posture = postureFor(phase, pl.controller.gesture);
       const base = cfg.locomotion.policies[pl.posture];
       const free = isFreePhase(phase) && !handBall[i];
       const chasing = n === 1 || (i === interceptNow && !lost);
@@ -853,7 +856,7 @@ export class Simulation {
           ? planIntercept({
               ballPosition: p,
               ballVelocity: v,
-              catchHeight: cfg.juggle.catchHeight,
+              ...palleggioInterceptParams(pl.controller.gesture),
               gravity: cfg.gravity,
               pose: pl.motion.reference,
               idealOffset: this.idealOffset,
@@ -933,7 +936,7 @@ export class Simulation {
         pl.armSolver.gripLoad = mine || handBall[i] ? { x: fBall.x - assist.x, y: fBall.y - assist.y, z: fBall.z } : { x: 0, y: 0, z: 0 };
       }
     });
-    if (gripThisTick && fMag > cfg.juggle.gripForceLimit) {
+    if (gripThisTick && fMag > cfg.palleggio.params.interaction.gripForceLimit) {
       e.setGrip(false);
       e.setBallExternalForce({ x: 0, y: 0, z: 0 });
       this.gripForceLimitHits++;
@@ -1290,14 +1293,10 @@ function spawnPose(slot: PlanarPose, others: readonly PlanarPose[]): PlanarPose 
 
 /** Crea e avvia l'attore XState (stato iniziale `loading`), con guard espressi in tick e metri. */
 export function createSimActor(config: SimulationConfig): Actor<typeof simMachine> {
-  const j = config.juggle;
+  // Tempi e soglie dei guard dallo storyboard del fondamentale (adattatore verso la statechart).
   const actor = createActor(simMachine, {
     input: {
-      timeoutTicks: Math.round(j.contactTimeout / config.dt),
-      missHeight: j.catchHeight - j.cushionDepth - 0.35,
-      lowerTicks: Math.round(j.lowerDuration / config.dt),
-      raiseTicks: Math.round(j.raiseDuration / config.dt),
-      raiseLead: j.raiseDuration + j.prepMargin,
+      ...palleggioMachineParams(config.palleggio, config.dt),
       groundTicks: Math.round(config.ball.groundDwell / config.dt),
     },
   });

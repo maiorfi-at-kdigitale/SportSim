@@ -1,7 +1,9 @@
 import type { MotionLimits, MotionPolicy } from '../locomotion/planarMotion';
+import type { MotionPosture } from '../fundamentals/contract';
+import { PALLEGGIO, type PalleggioDefinition } from '../fundamentals/palleggio';
 
-/** Postura che seleziona la politica di moto (vedi `locomotion.policies`). */
-export type MotionPosture = 'run' | 'receive' | 'hold';
+/** Postura che seleziona la politica di moto (vedi `locomotion.policies`), richiesta dallo storyboard. */
+export type { MotionPosture };
 
 /**
  * Configurazione tipizzata del prototipo. Unità SI, MuJoCo Z-up.
@@ -31,14 +33,6 @@ export interface SimulationConfig {
     kneeLift: number;
     /** Flessione plantare della spinta di punta allo stacco [rad]. */
     toePush: number;
-    /** Apertura dei gomiti: rotazione del gomito attorno alla retta spalla-polso [rad]. */
-    elbowSwivel: number;
-    /** Inclinazione all'indietro della schiena (giunto lombare) in ricezione e rilancio [rad]. */
-    backLean: number;
-    /** Estensione del collo (sguardo verso le mani) in ricezione e rilancio [rad]. */
-    neckExtension: number;
-    /** Estensione del collo con le braccia a riposo [rad]. */
-    neckRest: number;
     /** Posa di riposo delle braccia lungo i fianchi (angoli del braccio sinistro; il destro è speculare) [rad]. */
     restArm: { abd: number; flex: number; rot: number; elbow: number; wristFlex: number; wristDev: number };
     /** Ampiezza dell'oscillazione delle braccia a riposo, sincronizzata con la corsa [rad]. */
@@ -74,77 +68,11 @@ export interface SimulationConfig {
     /** Tolleranza riferimento-posa misurata oltre la quale il riferimento viene riavvicinato [m]. */
     positionLeash: number;
   };
-  juggle: {
-    /** Moltiplicatore di H per il target nominale sopra la sommità della testa (target = zTesta + k*H). */
-    targetHeadMultiple: number;
-    /** Deviazione standard della quota target estratta a ogni rilancio [m] (1 m = 3σ). */
-    targetSigma: number;
-    /** Scostamento massimo dal target nominale: la gaussiana è troncata a ±targetMaxDeviation [m]. */
-    targetMaxDeviation: number;
-    /** Seme del generatore pseudo-casuale dei target (riproducibile; ri-inizializzato al reset). */
-    targetSeed: number;
-    /**
-     * Distanza orizzontale in avanti (asse +x del corpo) del punto ideale di ricezione rispetto alla
-     * verticale della testa in posa eretta [m]: con la schiena inclinata all'indietro le mani lavorano
-     * davanti alla fronte. L'offset è nel riferimento del corpo e segue posizione e yaw correnti.
-     */
-    contactForward: number;
-    /** Durata della discesa delle braccia a riposo dopo il rilascio [s]. */
-    lowerDuration: number;
-    /** Durata della risalita delle braccia in posa di ricezione [s]. */
-    raiseDuration: number;
-    /** Margine minimo tra fine risalita e impatto previsto [s]: la risalita parte a raiseDuration + margine. */
-    prepMargin: number;
-    /** Distanza verticale palmo-centro pallone in presa [m]. */
-    palmBelowBall: number;
-    /** Semi-distanza laterale delle mani rispetto all'asse del pallone [m]. */
-    palmHalfSpacing: number;
-    /** Quota del centro pallone a cui le mani lo attendono [m]. */
-    catchHeight: number;
-    /** Escursione verticale massima del pallone in frenata [m]. */
-    cushionDepth: number;
-    /** Corsa verticale della spinta dal punto più basso al rilascio [m]. */
-    pushStroke: number;
-    /**
-     * Componente casuale orizzontale della spinta: velocità orizzontale aggiunta al rilascio, estratta
-     * una volta per rilancio (gaussiana isotropa per asse, troncata in modulo) con seme riproducibile.
-     * Realizzata dall'assistenza orizzontale durante contatto/spinta, mai in volo.
-     */
-    drift: {
-      /** Deviazione standard per asse [m/s]. */
-      sigma: number;
-      /** Modulo massimo [m/s]. */
-      max: number;
-      seed: number;
-      /** Modulo della deriva imposta nello scenario «palla irraggiungibile» [m/s]. */
-      forcedSpeed: number;
-    };
-    /** Rigidezza [N/m] e smorzamento [N/(m/s)] dell'assistenza orizzontale in presa. */
-    assistKp: number;
-    assistKd: number;
-    /** Limite dell'assistenza orizzontale (solo in presa) [N]. */
-    assistMaxHorizontal: number;
-    /** Frazione della velocità del pallone raggiunta dai palmi all'impatto. */
-    syncRatio: number;
-    /** Discesa massima dei palmi durante la sincronizzazione [m]. */
-    syncDepth: number;
-    /** Costante di tempo [s] con cui l'accelerazione di spinta si annulla vicino a vRel. */
-    pushTaper: number;
-    /** Accelerazione massima pianificata per il pallone in contatto [m/s²]. */
-    maxPlanAcceleration: number;
-    /** Quota nominale del centro pallone al rilascio (catchHeight - cushionDepth + pushStroke) [m]. */
-    releaseHeight: number;
-    /** Obiettivo progettuale di contatto [s]. */
-    contactGoal: number;
-    /** Timeout massimo di contatto: oltre il rilancio è fallito, la presa si rilascia e la palla è persa [s]. */
-    contactTimeout: number;
-    /** Massima velocità di rilascio ammessa: oltre il target è irraggiungibile [m/s]. */
-    maxReleaseSpeed: number;
-    /** Limite di forza della presa: oltre, la presa viene rilasciata e l'evento registrato [N]. */
-    gripForceLimit: number;
-    /** Frazione di passo con cui si anticipa il rilascio (compensa la discretizzazione) [passi]. */
-    releaseLeadSteps: number;
-  };
+  /**
+   * Fondamentale palleggio: storyboard di fasi, posture, posizionamento atleta/palla e meccanica del
+   * colpo (`src/fundamentals/palleggio.ts`). Immutabile e condiviso; varianti con `derivePalleggio`.
+   */
+  palleggio: PalleggioDefinition;
   ik: {
     /**
      * Calcolo degli angoli delle braccia: 'analytic' = IK analitica dedicata (`kinematics.ts`, tarata
@@ -195,10 +123,6 @@ export const DEFAULT_CONFIG: SimulationConfig = {
     hipSwing: 0.5,
     kneeLift: 1.3,
     toePush: 0.3,
-    elbowSwivel: 0.4,
-    backLean: 0.18,
-    neckExtension: 0.82,
-    neckRest: 0.25,
     restArm: { abd: 0.22, flex: 0.05, rot: 0, elbow: 0.45, wristFlex: 0, wristDev: 0 },
     restArmSwing: 0.15,
   },
@@ -233,35 +157,7 @@ export const DEFAULT_CONFIG: SimulationConfig = {
     arriveRadius: 0.01,
     positionLeash: 0.25,
   },
-  juggle: {
-    targetHeadMultiple: 2,
-    targetSigma: 1 / 3,
-    targetMaxDeviation: 1,
-    targetSeed: 20261214,
-    contactForward: 0.03,
-    lowerDuration: 0.45,
-    raiseDuration: 0.45,
-    prepMargin: 0.25,
-    palmBelowBall: 0.112,
-    palmHalfSpacing: 0.1,
-    catchHeight: 2.08,
-    cushionDepth: 0.1,
-    pushStroke: 0.16,
-    drift: { sigma: 0.12, max: 0.3, seed: 20261216, forcedSpeed: 2.0 },
-    assistKp: 2000,
-    assistKd: 60,
-    assistMaxHorizontal: 40,
-    syncRatio: 0.6,
-    syncDepth: 0.12,
-    pushTaper: 0.012,
-    maxPlanAcceleration: 400,
-    releaseHeight: 2.14,
-    contactGoal: 0.12,
-    contactTimeout: 0.2,
-    maxReleaseSpeed: 12,
-    gripForceLimit: 400,
-    releaseLeadSteps: 0.5,
-  },
+  palleggio: PALLEGGIO,
   ik: {
     armSolver: 'analytic',
     gaze: true,

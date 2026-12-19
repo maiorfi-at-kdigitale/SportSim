@@ -140,6 +140,9 @@ src/
   model/athlete.xml       MJCF versionato (atleta + pallone + presa + attuatori)
   model/team.ts           modello di squadra generato da athlete.xml (atleti con prefisso u{k}_, un solo pallone)
   model/config.ts         SimulationConfig tipizzata + releaseSpeed()
+  fundamentals/contract.ts contratto generico di un fondamentale: storyboard di fasi, intenzioni, avanzamento, varianti
+  fundamentals/palleggio.ts definizione del palleggio (fasi, posture, ricezione, colpo, tempi), immutabile (PALLEGGIO.md)
+  fundamentals/adapters.ts adattatori del palleggio verso statechart, locomozione e inseguimento
   physics/engine.ts       PhysicsEngine: init modello, passo, contatti, attuazione, presa, snapshot, dispose
   locomotion/planarMotion.ts moto generico di un corpo nel piano (contratti, limiti, politiche; senza Babylon/MuJoCo)
   locomotion/mujocoRoot.ts adattatore MuJoCo del root planare (posa misurata, comandi root_x/y/yaw)
@@ -147,7 +150,8 @@ src/
   controller/intercept.ts inseguimento: punto previsto di ricezione → bersaglio del bacino (intenzione goTo)
   controller/kinematics.ts IK/FK analitica del braccio, apertura gomiti fattibile, cambio di riferimento
   controller/targets.ts   quota target per rilancio (gaussiana troncata) e deriva orizzontale per rilancio, riproducibili (mulberry32)
-  controller/controller.ts JuggleController: riferimenti articolari, braccia, schiena, piano di contatto, rilascio, assistenza
+  controller/controller.ts JuggleController: esegue lo storyboard del fondamentale (riferimenti articolari, piano di contatto, rilascio, assistenza)
+  controller/gestureState.ts stato del gesto per atleta (piano di contatto, sincronizzazione, pose di transizione)
   ik/bodyIK.ts            BodyIK: cinematica inversa generica del corpo (volontà su posizione/velocità/accelerazione/asse dei nodi)
   ik/bodyIntents.ts       volontà del palleggio espresse con BodyIK: sguardo verso il pallone, braccia (sperimentale)
   machine/simMachine.ts   statechart XState: app + sottomacchine corsa / gestione del pallone
@@ -304,7 +308,10 @@ La vista è **non autorevole**: a ogni frame copia posizione e orientamento di o
   Three.js.
 - **Pulizia**: `dispose()` elimina scena (mesh, materiali, texture, ombre), motore WebGL e canvas.
 
-## Parametri principali (`src/model/config.ts`)
+## Parametri principali (`src/model/config.ts`, `src/fundamentals/palleggio.ts`)
+
+I parametri del gesto stanno nella definizione del fondamentale `config.palleggio` (gruppi
+`reception`, `posture`, `timing`, `stroke`, `interaction`, `target`, `drift`): vedi PALLEGGIO.md.
 
 | Parametro | Valore | Note |
 | --- | --- | --- |
@@ -315,19 +322,19 @@ La vista è **non autorevole**: a ogni frame copia posizione e orientamento di o
 | frequenza passi | 2,7 passi/s | `athlete.stepFrequency` |
 | appoggio / volo per passo | 65 % / 35 % (0,241 s / 0,130 s) | `athlete.stanceFraction`: nessun doppio appoggio |
 | ginocchio all'atterraggio, calcio del tallone, spinta di punta | 0,35 rad, +1,3 rad, 0,30 rad | `touchdownKnee`, `kneeLift`, `toePush` |
-| apertura gomiti (swivel) | ≤ 0,40 rad | `athlete.elbowSwivel`, ridotta se serve a restare nei limiti della spalla: gomiti a ≈ 0,46 m in presa (spalle 0,38 m) |
-| inclinazione schiena / collo | 0,18 rad (≈ 10,8° misurati) / sguardo IK verso il pallone | `backLean`; con `ik.gaze = false` estensione fissa `neckExtension` 0,82 rad; a riposo 0 / 0,25 rad |
+| apertura gomiti (swivel) | ≤ 0,40 rad | `palleggio.params.posture.elbowSwivel`, ridotta se serve a restare nei limiti della spalla: gomiti a ≈ 0,46 m in presa (spalle 0,38 m) |
+| inclinazione schiena / collo | 0,18 rad (≈ 10,8° misurati) / sguardo IK verso il pallone | `posture.backLean`; con `ik.gaze = false` estensione fissa `posture.neckExtension` 0,82 rad; a riposo 0 / 0,25 rad |
 | IK generica | `ik.armSolver = 'analytic'`, `ik.gaze = true`, distanza minima 0,01 m | braccia: IK analitica (default) o generica (sperimentale); postura preferita delle braccia `ik.preferredArm` |
-| target nominale / σ / troncamento | 5,40 m / 1/3 m / ±1 m | `targetHeadMultiple`, `targetSigma`, `targetMaxDeviation` |
-| punto ideale di ricezione | +0,03 m avanti (riferimento del corpo) | `contactForward` rispetto alla testa eretta; nel mondo segue posa e yaw del bacino |
-| deriva orizzontale per rilancio | σ 0,12 m/s per asse, modulo ≤ 0,30 m/s, seme 20261216 | `juggle.drift`; scenario forzato 2,0 m/s (`forcedSpeed`) |
+| target nominale / σ / troncamento | 5,40 m / 1/3 m / ±1 m | `target.headMultiple`, `target.sigma`, `target.maxDeviation` |
+| punto ideale di ricezione | +0,03 m avanti (riferimento del corpo) | `reception.contactForward` rispetto alla testa eretta; nel mondo segue posa e yaw del bacino |
+| deriva orizzontale per rilancio | σ 0,12 m/s per asse, modulo ≤ 0,30 m/s, seme 20261216 | `palleggio.params.drift`; scenario forzato 2,0 m/s (`forcedSpeed`) |
 | locomozione | corsa 2,5 m/s, ricezione 1,2 m/s, manuale 2 m/s | `locomotion.policies` (`run`/`receive`/`hold`), `locomotion.manual`; limiti di accelerazione e yaw in LOCOMOZIONE.md |
 | nuova palla | quota 5,62 m (caduta di 0,85 s fino alla presa), attesa a terra 0,3 s | `ball.respawnFallTime`, `ball.groundDwell` (nessun respawn senza contatto col pavimento) |
 | palla persa (pallone libero) | restituzione 0,75–0,77, attrito 0,6, rotolamento 0,002 m, aria Cd 0,47; fino a 8 palloni a terra | classe `pallone_rimbalzo` e corpi `pallone_a_terra_N` in `athlete.xml`; `ball.airDensity`, `ball.dragCoefficient` |
-| discesa / risalita braccia / margine | 0,45 s / 0,45 s / 0,25 s | `lowerDuration`, `raiseDuration`, `prepMargin` |
+| discesa / risalita braccia / margine | 0,45 s / 0,45 s / 0,25 s | `timing.lowerDuration`, `timing.raiseDuration`, `timing.prepMargin` |
 | posa di riposo delle braccia | abd 0,22, flex 0,05, gomito 0,45 rad; oscillazione ±0,15 rad | `restArm`, `restArmSwing` (in controfase con le gambe) |
 | quota di presa / frenata / spinta | 2,08 m / 0,10 m / 0,16 m | centro pallone |
-| sincronizzazione mani | 0,6 × velocità del pallone, corsa ≤ 0,12 m | `syncRatio`, `syncDepth` |
+| sincronizzazione mani | 0,6 × velocità del pallone, corsa ≤ 0,12 m | `stroke.syncRatio`, `stroke.syncDepth` |
 | `contactGoal` / `contactTimeout` | 0,120 s / 0,200 s | obiettivo progettuale / rilancio fallito → palla persa (recupero) |
 | `gripForceLimit` | 400 N | oltre: presa rilasciata e evento registrato |
 | `assistMaxHorizontal` | 40 N | PD `assistKp = 2000 N/m`, `assistKd = 60 N·s/m` |

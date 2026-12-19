@@ -7,9 +7,9 @@ import { ballisticTimeTo } from '../src/sim/simulation';
 
 describe('quota target gaussiana per rilancio', () => {
   it('σ = 1/3 m, troncata a ±1 m (3σ), media sul nominale', () => {
-    const j = DEFAULT_CONFIG.juggle;
-    expect(j.targetSigma * 3).toBeCloseTo(j.targetMaxDeviation, 12);
-    const s = new TargetSampler(5.4, j.targetSigma, j.targetMaxDeviation, 7);
+    const j = DEFAULT_CONFIG.palleggio.params.target;
+    expect(j.sigma * 3).toBeCloseTo(j.maxDeviation, 12);
+    const s = new TargetSampler(5.4, j.sigma, j.maxDeviation, 7);
     const xs = Array.from({ length: 20000 }, () => s.next() - 5.4);
     const mean = xs.reduce((a, b) => a + b, 0) / xs.length;
     const sd = Math.sqrt(xs.reduce((a, b) => a + (b - mean) ** 2, 0) / xs.length);
@@ -46,7 +46,7 @@ describe('braccia con schiena inclinata', () => {
   });
 
   it('apertura dei gomiti ridotta solo quanto serve a restare nei limiti della spalla', () => {
-    const sw = DEFAULT_CONFIG.athlete.elbowSwivel;
+    const sw = DEFAULT_CONFIG.palleggio.params.posture.elbowSwivel;
     // Bersaglio sopra la spalla (come senza inclinazione): apertura piena.
     expect(feasibleSwivel(0.05, 0, 0.5, 1, sw)).toBe(sw);
     // Bersaglio molto in avanti: l'apertura piena chiederebbe troppa rotazione dell'omero.

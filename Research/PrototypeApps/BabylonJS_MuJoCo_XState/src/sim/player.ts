@@ -20,6 +20,7 @@ import {
   type PlanarVector,
 } from '../locomotion/planarMotion';
 import type { MotionPosture, SimulationConfig } from '../model/config';
+import { derivePalleggio } from '../fundamentals/palleggio';
 import { athletePrefix } from '../model/team';
 import type { ContactObservation, PhysicsEngine, Vec3 } from '../physics/engine';
 import {
@@ -124,20 +125,22 @@ export class Player {
     const arms: ArmIntentSolver | undefined =
       config.ik.armSolver === 'generic' ? { solve: (...a) => this.armSolver!.solve(...a) } : undefined;
     const gaze: GazeSolver | undefined = config.ik.gaze ? { gaze: (...a) => this.gaze!.gaze(...a) } : undefined;
-    // Ogni uomo ha la propria sequenza di quote e derive (stessa dell'atleta singolo per l'uomo 1).
-    const j = config.juggle;
-    const cfg: SimulationConfig =
+    // Ogni uomo esegue lo stesso fondamentale con la propria sequenza di quote e derive (variante
+    // immutabile dei soli semi; l'uomo 1 usa la definizione della configurazione così com'è).
+    const base = config.palleggio;
+    const gesture =
       id === 1
-        ? config
-        : {
-            ...config,
-            juggle: {
-              ...j,
-              targetSeed: j.targetSeed + 7919 * (id - 1),
-              drift: { ...j.drift, seed: j.drift.seed + 104729 * (id - 1) },
+        ? base
+        : derivePalleggio(
+            {
+              params: {
+                target: { seed: base.params.target.seed + 7919 * (id - 1) },
+                drift: { seed: base.params.drift.seed + 104729 * (id - 1) },
+              },
             },
-          };
-    this.controller = new JuggleController(cfg, ff, headReference, idealOffset, arms, gaze);
+            base,
+          );
+    this.controller = new JuggleController(config, ff, headReference, idealOffset, arms, gaze, gesture);
     this.actor.subscribe((snap) => this.logTransitions(snap.value, this.lastEvent));
     this.logTransitions(this.actor.getSnapshot().value, 'init');
   }

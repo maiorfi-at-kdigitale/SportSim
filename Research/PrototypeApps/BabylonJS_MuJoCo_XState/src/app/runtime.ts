@@ -103,7 +103,7 @@ export class AppRuntime {
     try {
       this.view = new SceneView(host, this.sim.engine, {
         nominalTargetZ: this.sim.nominalTargetZ,
-        targetMaxDeviation: this.config.juggle.targetMaxDeviation,
+        targetMaxDeviation: this.config.palleggio.params.target.maxDeviation,
         headReferenceZ: this.sim.headReferenceZ,
         axis: this.sim.axis,
       });

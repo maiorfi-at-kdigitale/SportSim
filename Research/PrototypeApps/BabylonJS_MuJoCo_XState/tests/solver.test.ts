@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { MainModule } from '@mujoco/mujoco';
 import { loadSolver, MODEL_XML } from './helpers';
 import { PhysicsEngine } from '../src/physics/engine';
+import { derivePalleggio } from '../src/fundamentals/palleggio';
 import { DEFAULT_CONFIG } from '../src/model/config';
 import { Simulation } from '../src/sim/simulation';
 
@@ -251,7 +252,7 @@ describe('simulazione completa con solver reale', () => {
       expect(Math.abs(c.apexError)).toBeLessThanOrEqual(0.25);
       // Pallone ricevuto vicino al punto ideale (che segue il corpo), non su un asse fisso.
       expect(c.horizontalError).toBeLessThanOrEqual(0.1);
-      expect(Math.hypot(c.drift.x, c.drift.y)).toBeLessThanOrEqual(sim.config.juggle.drift.max + 1e-12);
+      expect(Math.hypot(c.drift.x, c.drift.y)).toBeLessThanOrEqual(sim.config.palleggio.params.drift.max + 1e-12);
       expect(c.contactDuration).toBeLessThanOrEqual(0.2);
       expect(c.flightAssistTicks).toBe(0);
     }
@@ -265,7 +266,7 @@ describe('simulazione completa con solver reale', () => {
     for (const c of cycles) {
       expect(c.restReached).toBe(true);
       expect(c.minPalmZ).toBeLessThan(1.0);
-      expect(c.readyLead).toBeGreaterThanOrEqual(sim.config.juggle.prepMargin);
+      expect(c.readyLead).toBeGreaterThanOrEqual(sim.config.palleggio.params.timing.prepMargin);
     }
     // Registro delle transizioni: corsa e braccia attraversano tutti i propri stati.
     const entered = new Set(sim.telemetry.transitions.toArray().map((t) => `${t.region}:${t.to}`));
@@ -329,8 +330,8 @@ describe('simulazione completa con solver reale', () => {
     expect(miss.status().ballGeneration).toBe(1);
     miss.dispose();
 
-    const cfg = structuredClone(DEFAULT_CONFIG);
-    cfg.juggle.targetHeadMultiple = 10; // ~ 19,8 m (+1 m): oltre la velocità massima di rilascio
+    // Variante del fondamentale (target ~ 19,8 m, +1 m): oltre la velocità massima di rilascio.
+    const cfg = { ...DEFAULT_CONFIG, palleggio: derivePalleggio({ params: { target: { headMultiple: 10 } } }) };
     const far = new Simulation(mj, MODEL_XML, cfg);
     far.start();
     expect(far.state).toBe('halted');
@@ -338,8 +339,7 @@ describe('simulazione completa con solver reale', () => {
     far.dispose();
 
     // Contatto oltre il timeout: rilancio fallito, la presa viene rilasciata e la palla è persa.
-    const cfg2 = structuredClone(DEFAULT_CONFIG);
-    cfg2.juggle.contactTimeout = 0.01;
+    const cfg2 = { ...DEFAULT_CONFIG, palleggio: derivePalleggio({ params: { timing: { contactTimeout: 0.01 } } }) };
     const slow = new Simulation(mj, MODEL_XML, cfg2);
     slow.start();
     for (let i = 0; i < 5000; i++) expect(slow.tick()).toBe(true);
