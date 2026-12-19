@@ -82,6 +82,10 @@ export interface TelemetrySample {
   intercept: string | null;
   /** Generazione (identità) della palla attiva. */
   ballGeneration: number;
+  /** Squadra: uomo descritto dai campi `body*`, ricevitore e lanciatore correnti (assenti nella modalità singola). */
+  player?: number;
+  interceptor?: number | null;
+  thrower?: number | null;
 }
 
 /** Evento del ciclo di vita della palla. */
@@ -90,8 +94,12 @@ export interface BallEvent {
   time: number;
   generation: number;
   /** `retired`: la palla persa passa al deposito dei palloni a terra (`reason` = corpo che la continua). */
-  event: 'lost' | 'grounded' | 'retired' | 'respawned';
+  event: 'lost' | 'grounded' | 'retired' | 'respawned' | 'pass' | 'formation';
   reason?: string;
+  /** Squadra: lanciatore e destinatario del rilancio (`pass`), numero di uomini (`formation`). */
+  thrower?: number;
+  destination?: number;
+  players?: number;
   position: { x: number; y: number; z: number };
 }
 
@@ -142,6 +150,10 @@ export interface CycleMetrics {
   readyLead: number;
   startTick: number;
   endTick: number;
+  /** Squadra: chi ha rilanciato, il destinatario estratto e chi ha effettivamente ricevuto (null se persa). */
+  thrower?: number;
+  destination?: number | null;
+  receiver?: number | null;
 }
 
 export interface CycleInProgress {
@@ -166,6 +178,10 @@ export interface CycleInProgress {
   minPalmZ: number;
   /** Tempo d'ingresso in `anticipate` durante il volo (NaN se non raggiunto). */
   readyAt: number;
+  /** Squadra: lanciatore, destinatario e posa di tutti gli uomini al rilascio. */
+  thrower?: number;
+  destination?: number | null;
+  bodiesAtRelease?: Record<number, { x: number; y: number }>;
 }
 
 /** Transizione di una regione della macchina a stati. */
@@ -176,6 +192,8 @@ export interface TransitionRecord {
   from: string | null;
   to: string | null;
   event: string;
+  /** Squadra: uomo a cui appartiene la macchina a stati (assente nella modalità singola). */
+  player?: number;
 }
 
 export class Telemetry {

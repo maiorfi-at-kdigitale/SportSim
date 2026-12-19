@@ -1,0 +1,318 @@
+import type { Actor } from 'xstate';
+import {
+  JuggleController,
+  type ArmIntentSolver,
+  type ControllerInput,
+  type FeedforwardRatios,
+  type GazeSolver,
+} from '../controller/controller';
+import type { GaitMotion } from '../controller/gait';
+import type { InterceptPlan } from '../controller/intercept';
+import { BodyIK } from '../ik/bodyIK';
+import { BodyIKArmSolver, BodyIKGaze } from '../ik/bodyIntents';
+import { ATHLETE_ROOT, MujocoPlanarRoot, type PlanarRootNames } from '../locomotion/mujocoRoot';
+import {
+  BodyMotionController,
+  bodyId,
+  worldToLocal,
+  type MotionIntent,
+  type PlanarPose,
+  type PlanarVector,
+} from '../locomotion/planarMotion';
+import type { MotionPosture, SimulationConfig } from '../model/config';
+import { athletePrefix } from '../model/team';
+import type { ContactObservation, PhysicsEngine, Vec3 } from '../physics/engine';
+import {
+  activePaths,
+  jugglePhase,
+  recoveryPhase,
+  regionStates,
+  topState,
+  type JugglePhase,
+  type RecoveryPhase,
+  type Region,
+  type simMachine,
+} from '../machine/simMachine';
+import type { Telemetry } from '../telemetry/telemetry';
+
+/** Modalità di locomozione: inseguimento automatico del pallone o comandi manuali dall'interfaccia. */
+export type LocomotionMode = 'auto' | 'manual';
+
+/** Nomi del root planare dell'atleta con prefisso `prefix`. */
+export function rootNames(prefix: string): PlanarRootNames {
+  const out = { ...ATHLETE_ROOT };
+  for (const k of Object.keys(out) as (keyof PlanarRootNames)[]) out[k] = prefix + out[k];
+  return out;
+}
+
+/** kv/kp per attuatore dell'atleta `prefix`, con i nomi SENZA prefisso (quelli usati dal controllore). */
+export function athleteFeedforward(engine: PhysicsEngine, prefix: string): FeedforwardRatios {
+  const m = engine.model;
+  const gain = m.actuator_gainprm as Float64Array;
+  const bias = m.actuator_biasprm as Float64Array;
+  const stride = gain.length / m.nu;
+  const out: FeedforwardRatios = {};
+  engine.actuatorNames().forEach((name, i) => {
+    if (prefix ? !name.startsWith(prefix) : /^u\d+_/.test(name)) return;
+    const kp = gain[i * stride];
+    const kv = -bias[i * stride + 2];
+    out[name.slice(prefix.length)] = kp > 0 ? kv / kp : 0;
+  });
+  return out;
+}
+
+/**
+ * Un uomo della squadra: identità stabile, attore XState, controllore, cinematica inversa e moto
+ * planare PROPRI (nessuno stato condiviso con gli altri uomini, salvo il solver e il pallone).
+ *
+ * Gli oggetti legati al modello compilato (root, IK, risolutori di braccia e sguardo, indici dei
+ * corpi) si ricostruiscono con `bind` quando cambia il numero di uomini; controllore, attore,
+ * moto di riferimento e intenzioni restano gli stessi (identità e stato logico conservati).
+ */
+export class Player {
+  readonly prefix: string;
+  readonly controller: JuggleController;
+  readonly motion: BodyMotionController;
+  /** Indice dell'atleta nel modello compilato corrente (cambia con il numero di uomini). */
+  index = 0;
+  engine!: PhysicsEngine;
+  root!: MujocoPlanarRoot;
+  ik!: BodyIK;
+  armSolver: BodyIKArmSolver | null = null;
+  gaze: BodyIKGaze | null = null;
+  private head = 0;
+  private torso = 0;
+  private shoulderL = 0;
+  private shoulderR = 0;
+  palmSites: number[] = [];
+  private armJoints: { q: number[]; v: number[] }[] = [];
+  footBodies: Record<'sx' | 'dx', string> = { sx: 'piede_sx', dx: 'piede_dx' };
+
+  mode: LocomotionMode = 'auto';
+  manualIntent: MotionIntent = { kind: 'stop', heading: { mode: 'hold' } };
+  interceptPlan: InterceptPlan | null = null;
+  posture: MotionPosture = 'receive';
+  feet: 'none' | 'sx' | 'dx' | 'both' = 'none';
+  /** Forza orizzontale non dovuta all'assistenza sul pallone in presa, all'ultimo passo [N]. */
+  graspDisturbance: Vec3 = { x: 0, y: 0, z: 0 };
+  /** Intenzione di moto dell'ultimo tick: inseguimento, formazione, manuale o arresto. */
+  intentKind: 'intercept' | 'formation' | 'manual' | 'stop' = 'stop';
+
+  // Registro delle transizioni (per uomo).
+  private regions: Record<Region, string | null> = { app: 'loading', locomotion: null, ball: null, arms: null };
+  paths: string[] = [];
+  pausedPaths: string[] = [];
+  lastEvent = 'init';
+
+  constructor(
+    readonly id: number,
+    readonly actor: Actor<typeof simMachine>,
+    private readonly config: SimulationConfig,
+    ff: FeedforwardRatios,
+    headReference: Vec3,
+    readonly idealOffset: PlanarVector,
+    pose: PlanarPose,
+    private readonly telemetry: Telemetry,
+    /** Etichetta del giocatore nel registro delle transizioni (assente nella modalità singola). */
+    public logPlayer: boolean,
+  ) {
+    this.prefix = athletePrefix(id);
+    this.motion = new BodyMotionController(bodyId(id === 1 ? 'atleta' : `atleta_${id}`), pose, {
+      positionLeash: config.locomotion.positionLeash,
+    });
+    // Risolutori indiretti: il controllore resta lo stesso anche quando IK e modello vengono ricostruiti.
+    const arms: ArmIntentSolver | undefined =
+      config.ik.armSolver === 'generic' ? { solve: (...a) => this.armSolver!.solve(...a) } : undefined;
+    const gaze: GazeSolver | undefined = config.ik.gaze ? { gaze: (...a) => this.gaze!.gaze(...a) } : undefined;
+    // Ogni uomo ha la propria sequenza di quote e derive (stessa dell'atleta singolo per l'uomo 1).
+    const j = config.juggle;
+    const cfg: SimulationConfig =
+      id === 1
+        ? config
+        : {
+            ...config,
+            juggle: {
+              ...j,
+              targetSeed: j.targetSeed + 7919 * (id - 1),
+              drift: { ...j.drift, seed: j.drift.seed + 104729 * (id - 1) },
+            },
+          };
+    this.controller = new JuggleController(cfg, ff, headReference, idealOffset, arms, gaze);
+    this.actor.subscribe((snap) => this.logTransitions(snap.value, this.lastEvent));
+    this.logTransitions(this.actor.getSnapshot().value, 'init');
+  }
+
+  /** Collega l'uomo al modello compilato corrente (indici, root, IK). */
+  bind(engine: PhysicsEngine, index: number): void {
+    const p = this.prefix;
+    const prevLoad = this.armSolver?.gripLoad;
+    const prevYaw = this.armSolver?.bodyYaw;
+    if (this.ik) this.ik.dispose();
+    this.engine = engine;
+    this.index = index;
+    this.root = new MujocoPlanarRoot(engine, rootNames(p));
+    this.ik = new BodyIK(engine, p);
+    const c = this.config;
+    this.armSolver =
+      c.ik.armSolver === 'generic' ? new BodyIKArmSolver(this.ik, { clearance: c.ik.clearance, preferredArm: c.ik.preferredArm }) : null;
+    if (this.armSolver && prevLoad) {
+      this.armSolver.gripLoad = prevLoad;
+      this.armSolver.bodyYaw = prevYaw ?? 0;
+    }
+    this.gaze = c.ik.gaze ? new BodyIKGaze(this.ik) : null;
+    this.head = engine.bodyId(`${p}testa`);
+    this.palmSites = ['palmo_sx', 'palmo_dx'].map((n) => engine.siteId(p + n));
+    this.shoulderL = engine.bodyId(`${p}omero_sx`);
+    this.shoulderR = engine.bodyId(`${p}omero_dx`);
+    this.torso = engine.bodyId(`${p}tronco`);
+    this.footBodies = { sx: `${p}piede_sx`, dx: `${p}piede_dx` };
+    const m = engine.model;
+    this.armJoints = (['sx', 'dx'] as const).map((side) => {
+      const ids = [`spalla_abd_${side}`, `spalla_flex_${side}`, `spalla_rot_${side}`, `gomito_${side}`].map((n) =>
+        engine.jointId(p + n),
+      );
+      return { q: ids.map((j) => m.jnt_qposadr[j]), v: ids.map((j) => m.jnt_dofadr[j]) };
+    });
+  }
+
+  /** Stato logico per una nuova partita (reset esplicito), con il corpo fermo nella posa misurata. */
+  resetState(): void {
+    this.controller.reset();
+    this.ik.reset();
+    if (this.armSolver) this.armSolver.gripLoad = { x: 0, y: 0, z: 0 };
+    this.feet = 'none';
+    this.graspDisturbance = { x: 0, y: 0, z: 0 };
+    this.motion.reset(this.root.measuredPose());
+    this.interceptPlan = null;
+    this.posture = 'receive';
+    this.mode = 'auto';
+    this.manualIntent = { kind: 'stop', heading: { mode: 'hold' } };
+    this.intentKind = 'stop';
+  }
+
+  send(e: Parameters<Actor<typeof simMachine>['send']>[0]): void {
+    this.lastEvent = e.type;
+    this.actor.send(e);
+  }
+
+  get phase(): JugglePhase | null {
+    return jugglePhase(this.actor.getSnapshot().value);
+  }
+
+  get recovery(): RecoveryPhase | null {
+    return recoveryPhase(this.actor.getSnapshot().value);
+  }
+
+  get state() {
+    return topState(this.actor.getSnapshot().value);
+  }
+
+  get regionState(): Record<Region, string | null> {
+    return this.regions;
+  }
+
+  private logTransitions(value: unknown, event: string): void {
+    const next = regionStates(value);
+    // In pausa le sottomacchine restano nella history profonda: si registra solo la regione `app`
+    // e si conservano (per HUD e registro) gli ultimi stati di corsa, pallone e braccia.
+    if (next.app === 'paused' || (this.regions.app === 'paused' && next.app === 'running')) {
+      next.locomotion = this.regions.locomotion;
+      next.ball = this.regions.ball;
+      next.arms = this.regions.arms;
+      if (next.app === 'paused') this.pausedPaths = this.paths;
+    }
+    this.paths = next.app === 'paused' ? this.pausedPaths : activePaths(value);
+    const tick = this.engine?.tick ?? 0;
+    const time = this.engine?.time ?? 0;
+    for (const region of Object.keys(next) as Region[]) {
+      if (next[region] !== this.regions[region]) {
+        this.telemetry.recordTransition({
+          tick,
+          time,
+          region,
+          from: this.regions[region],
+          to: next[region],
+          event,
+          ...(this.logPlayer ? { player: this.id } : {}),
+        });
+      }
+    }
+    this.regions = next;
+  }
+
+  /** Moto di riferimento del bacino nel suo riferimento, per il posizionamento dei piedi. */
+  gaitMotion(): GaitMotion {
+    const o = this.motion.output;
+    if (!o) return { vx: 0, vy: 0, wz: 0 };
+    const v = worldToLocal({ x: o.twist.vx, y: o.twist.vy }, o.pose.yaw);
+    return { vx: v.x, vy: v.y, wz: o.twist.wz };
+  }
+
+  /** Centro della sfera della testa (0,10 m lungo l'asse locale z del corpo `testa`). */
+  headCenter(): Vec3 {
+    const p = this.engine.bodyPosition(this.head);
+    const R = this.engine.bodyRotation(this.head);
+    return { x: p.x + R[2] * 0.1, y: p.y + R[5] * 0.1, z: p.z + R[8] * 0.1 };
+  }
+
+  armMeasure(i: number) {
+    const a = this.armJoints[i];
+    const q = this.engine.qpos();
+    const v = this.engine.qvel();
+    const [abd, flex, rot, elbow] = a.q.map((k) => q[k]);
+    const [abdRate, flexRate, rotRate, elbowRate] = a.v.map((k) => v[k]);
+    return { abd, flex, rot, elbow, abdRate, flexRate, rotRate, elbowRate };
+  }
+
+  /** Ingresso del controllore per la fase `phase` nel tick corrente. */
+  input(
+    phase: JugglePhase,
+    ball: { p: Vec3; v: Vec3 },
+    contacts: ContactObservation,
+    pose: PlanarPose,
+    gaitMotion: GaitMotion,
+  ): ControllerInput {
+    const e = this.engine;
+    return {
+      tick: e.tick,
+      time: e.time,
+      phase,
+      ballPosition: ball.p,
+      ballVelocity: ball.v,
+      contacts,
+      shoulderLeft: e.bodyPosition(this.shoulderL),
+      shoulderRight: e.bodyPosition(this.shoulderR),
+      headTop: e.headTop(this.index),
+      headCenter: this.headCenter(),
+      armPhaseStart: this.actor.getSnapshot().context.armStartTick * this.config.dt,
+      torsoRotation: e.bodyRotation(this.torso),
+      graspDisturbance: this.graspDisturbance,
+      armLeft: this.armMeasure(0),
+      armRight: this.armMeasure(1),
+      bodyPose: pose,
+      gaitMotion,
+    };
+  }
+
+  /** Piedi al suolo secondo i contatti del solver. */
+  updateFeet(contacts: ContactObservation): void {
+    const on = (f: string) =>
+      contacts.samples.some((c) => (c.bodyA === f && c.bodyB === 'world') || (c.bodyB === f && c.bodyA === 'world'));
+    const fl = on(this.footBodies.sx);
+    const fr = on(this.footBodies.dx);
+    this.feet = fl && fr ? 'both' : fl ? 'sx' : fr ? 'dx' : 'none';
+  }
+
+  /** Comandi del controllore (nomi senza prefisso) tradotti nei nomi degli attuatori di questo atleta. */
+  prefixed(targets: Record<string, number>): Record<string, number> {
+    if (!this.prefix) return targets;
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(targets)) out[this.prefix + k] = v;
+    return out;
+  }
+
+  dispose(): void {
+    this.actor.stop();
+    this.ik?.dispose();
+  }
+}

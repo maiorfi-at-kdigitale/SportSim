@@ -51,6 +51,17 @@ export interface TickObservation {
    */
   catchUnreachable: boolean;
   gait: GaitObservation;
+  /**
+   * Squadra: il pallone è in mano (contatto o presa) a un ALTRO uomo. Non è una perdita per nessuno
+   * (guard `missed`). Assente o false nella modalità singola.
+   */
+  ballHeld?: boolean;
+  /**
+   * Squadra: questo uomo non è il ricevitore della palla in volo. Le braccia non risalgono in
+   * ricezione e, se erano già su (il ricevitore è cambiato), tornano a riposo. Assente o false nella
+   * modalità singola.
+   */
+  standDown?: boolean;
 }
 
 /**
@@ -177,12 +188,18 @@ export const simMachine = setup({
     ballRisingNoContact: ({ event }) => isTick(event) && event.obs.ballVz > 0 && !event.obs.handBall && !event.obs.grip,
     releaseReady: ({ event }) => isTick(event) && event.obs.releaseReady,
     missed: ({ context, event }) =>
-      isTick(event) && event.obs.ballZ < context.missHeight && !event.obs.handBall && !event.obs.grip,
+      isTick(event) && event.obs.ballZ < context.missHeight && !event.obs.handBall && !event.obs.grip && !event.obs.ballHeld,
     // Regione `ball` del pallone libero.
     pastApex: ({ context, event }) => isTick(event) && calm(context, event) && event.obs.ballVz < 0,
     // Regione `arms` del pallone libero: la risalita parte solo se il pallone è raggiungibile.
     catchSoon: ({ context, event }) =>
-      isTick(event) && calm(context, event) && event.obs.timeToCatch <= context.raiseLead && !event.obs.catchUnreachable,
+      isTick(event) &&
+      calm(context, event) &&
+      event.obs.timeToCatch <= context.raiseLead &&
+      !event.obs.catchUnreachable &&
+      !event.obs.standDown,
+    // Squadra: un altro uomo è il ricevitore, le braccia tornano a riposo.
+    standDown: ({ context, event }) => isTick(event) && calm(context, event) && event.obs.standDown === true,
     loweringDone: ({ context, event }) => isTick(event) && calm(context, event) && armElapsed(context, event) >= context.lowerTicks,
     raisingDone: ({ context, event }) => isTick(event) && calm(context, event) && armElapsed(context, event) >= context.raiseTicks,
     // Recupero del pallone perso.
@@ -318,8 +335,15 @@ export const simMachine = setup({
                       },
                     },
                     rest: { on: { TICK: { guard: 'catchSoon', target: 'raising', actions: 'markArmStart' } } },
-                    raising: { on: { TICK: { guard: 'raisingDone', target: 'anticipate' } } },
-                    anticipate: {},
+                    raising: {
+                      on: {
+                        TICK: [
+                          { guard: 'standDown', target: 'lowering', actions: 'markArmStart' },
+                          { guard: 'raisingDone', target: 'anticipate' },
+                        ],
+                      },
+                    },
+                    anticipate: { on: { TICK: { guard: 'standDown', target: 'lowering', actions: 'markArmStart' } } },
                   },
                 },
               },

@@ -22,6 +22,12 @@ Per avvio, parametri e risultati misurati vedi [README.md](README.md) e
 > [capitolo 23](#23-locomozione-inseguimento-e-recupero-kdp-65), che riassume cosa è cambiato file
 > per file. Dettagli e misure: [LOCOMOZIONE.md](LOCOMOZIONE.md).
 
+> **Aggiornamento KDP-67/68 (squadra e passaggi).** Il simulatore coordina ora da 1 a 6 uomini in
+> cerchio che si passano un solo pallone. Con un uomo tutto ciò che è descritto nei capitoli 1–23 vale
+> invariato (stesso modello, stessi risultati). Con più uomini lo stato per uomo è in `sim/player.ts`
+> e `sim/simulation.ts` diventa il coordinatore: vedi il [capitolo 24](#24-squadra-e-passaggi-kdp-6768)
+> e [SQUADRA.md](SQUADRA.md).
+
 ## Indice
 
 1. [Cosa fa il prototipo, in una pagina](#1-cosa-fa-il-prototipo-in-una-pagina)
@@ -47,6 +53,7 @@ Per avvio, parametri e risultati misurati vedi [README.md](README.md) e
 21. [Indicazioni per la review](#21-indicazioni-per-la-review)
 22. [Glossario](#22-glossario)
 23. [Locomozione, inseguimento e recupero (KDP-65)](#23-locomozione-inseguimento-e-recupero-kdp-65)
+24. [Squadra e passaggi (KDP-67/68)](#24-squadra-e-passaggi-kdp-6768)
 
 ---
 
@@ -1908,3 +1915,77 @@ ciclo di vita e misure sono in [LOCOMOZIONE.md](LOCOMOZIONE.md).
   sono verificati a ogni tick nella validazione.
 - Respawn: `Simulation.respawnBall`, `PhysicsEngine.retireBall` e `PhysicsEngine.respawnBall`,
   chiamati solo nello stato `recovery.respawn`.
+
+---
+
+## 24. Squadra e passaggi (KDP-67/68)
+
+Regole, parametri, verifiche e limiti sono in [SQUADRA.md](SQUADRA.md). Qui la mappa per la review,
+file per file.
+
+**`model/team.ts` — `buildTeamXml(baseXml, ids)`.** Genera il modello di squadra dal testo di
+`athlete.xml`: estrae il blocco `<body name="bacino">` (con annidamento, ignorando i commenti) e lo
+replica con il prefisso `u{k}_` sugli attributi `name` (l'uomo 1 non ha prefisso); replica per uomo
+esclusioni di contatto, coppia mano-mano, tendine `t_presa` (solo i siti dei palmi prendono il
+prefisso, `centro_pallone` è condiviso), vincolo `presa` e attuatori. Allarga le guide del root a
+±40 m, ingrandisce pavimento e memoria. Con `[1]` restituisce il testo originale: la modalità singola
+compila lo stesso identico modello.
+
+**`physics/engine.ts`.** Il costruttore riceve i prefissi degli atleti e per ciascuno risolve mani,
+vincolo di presa, sommità della testa e sottoalbero dei corpi (`athletes`, `bodyAthlete`).
+`observeContacts` conta i contatti mani-pallone per atleta (`handBallBy`). `setGrip(on, who)` attiva
+la presa del solo atleta `who` e la **rifiuta** se un altro la tiene già (`gripHolder`). `reset` accetta
+le posizioni dei giunti da applicare prima del calcolo delle pose (formazione). `adoptState(old)` copia
+per nome lo stato del vecchio modello nel nuovo (cambio di N).
+
+**`ik/bodyIK.ts` — `new BodyIK(engine, prefix)`.** Giunti, attuatori e nodi dell'atleta servito sono
+esposti senza prefisso (le volontà del palleggio restano `palmo_sx`, `testa`, …); le coppie di segmenti
+sorvegliate sono solo quelle del suo corpo. Gli altri atleti non entrano nell'IK: i contatti fra uomini
+sono del solver fisico.
+
+**`machine/simMachine.ts`.** Stessa macchina, due osservazioni facoltative nel `TICK`: `standDown`
+(non sei il ricevitore: niente risalita delle braccia, e da `raising`/`anticipate` si torna a
+`lowering`) e `ballHeld` (la palla bassa è in mano a un altro: non è una perdita). Assenti nella
+modalità singola, quindi i guard si comportano come prima.
+
+**`controller/controller.ts`.** `throwTarget`: con un destinatario il riferimento orizzontale del
+rilancio converge sul suo punto di ricezione invece che sul punto ideale proprio. In `makePlan`, se la
+velocità orizzontale necessaria supera `team.maxPassSpeed` la quota del rilancio viene alzata (ricerca
+per bisezione del tempo di volo) fino a `team.maxPassApex`, poi la velocità è limitata.
+
+**`sim/player.ts` — `Player`.** Tutto lo stato di un uomo: attore XState con il proprio registro delle
+transizioni, `JuggleController` (costruito una volta, con risolutori di braccia e sguardo indiretti così
+che IK e modello possano essere ricostruiti sotto di lui), `BodyIK`, `MujocoPlanarRoot` con i nomi
+prefissati, `BodyMotionController`, intenzione manuale, piano d'inseguimento, postura, piedi. `bind`
+lo collega a un modello compilato; `prefixed` traduce i nomi degli attuatori.
+
+**`sim/simulation.ts` — `Simulation`.** Coordinatore: possiede il solver, il pallone, la telemetria,
+l'RNG dei destinatari e i ruoli. In `tick`:
+
+1. contatti e stato del pallone una volta per tutti; ruoli dal tick precedente: chi gestisce la palla
+   (`handlerIndex`) e il ricevitore (`updateInterceptor`: punto di ricaduta balistico, più vicino,
+   spareggio per identità, isteresi, blocco quando ha le braccia su);
+2. contatto «valido» solo per chi gestisce la palla o, con la palla libera, per il ricevitore;
+3. per ogni uomo: controllore (decisione di rilascio) e `TICK` alla sua macchina con le osservazioni
+   proprie (`handBall`, `grip`) e di squadra (`ballHeld`, `standDown`);
+4. perdita (una per generazione) e nuova palla (quando nessuno è più in `dropping`/`grounded`);
+5. al primo contatto di un ciclo: estrazione del destinatario e `throwTarget` al controllore del
+   lanciatore; ricalcolo dei controllori che hanno cambiato fase;
+6. locomozione per uomo: inseguimento per il ricevitore, `goTo` verso il posto (orientamento al centro)
+   per gli altri, comandi manuali per l'uomo selezionato in manuale;
+7. presa esclusiva, assistenza del solo uomo in presa, `mj_step`, carichi delle mani, limite di forza;
+8. metriche del ciclo «contatto → volo → contatto successivo» di chiunque (lanciatore, destinatario,
+   ricevitore effettivo) e telemetria.
+
+`setPlayerCount` ricompila il modello, trasferisce lo stato (`adoptState`), crea o ferma gli uomini e
+ricollega gli altri; prima dell'avvio colloca tutti in formazione. Le proprietà della modalità singola
+(`controller`, `root`, `axis`, `status()`…) si riferiscono all'uomo selezionato.
+
+**`view/sceneView.ts`, `app/runtime.ts`, `ui/App.vue`.** La scena ricostruisce le mesh con
+`setEngine` quando cambia il modello (il runtime lo controlla a ogni frame), tinge la maglia per uomo e
+disegna ruoli e posti con `setTeam`. Il runtime espone `setPlayerCount` e `selectPlayer`; l'interfaccia
+aggiunge il pannello Squadra e la tabella dei ruoli.
+
+Punti da guardare in review: l'ordine delle operazioni nel `tick` (con N = 1 è quello di prima, la
+validazione lo conferma bit per bit), la regola di sblocco del ricevitore, `adoptState` (cosa viene
+copiato e cosa no) e il comportamento quando si toglie chi ha la palla.

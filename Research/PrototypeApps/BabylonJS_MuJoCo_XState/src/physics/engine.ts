@@ -40,12 +40,27 @@ export interface ActuationCommand {
 export interface ContactObservation {
   handBall: boolean;
   handBallCount: number;
+  /** Contatti mani-pallone per atleta (indice in `PhysicsEngine.athletes`). */
+  handBallBy?: number[];
   ballFloor: boolean;
   /** Forza totale (mondo) esercitata dalle mani sul pallone [N]. */
   handForceOnBall: Vec3;
   samples: ContactSample[];
 }
 
+
+/**
+ * Elementi di un atleta nel modello (risolti per nome con il suo prefisso, vedi `model/team.ts`):
+ * mani, vincolo di presa, sommità della testa e corpi del suo sottoalbero.
+ */
+export interface AthleteBinding {
+  index: number;
+  prefix: string;
+  handGeomIds: ReadonlySet<number>;
+  grip: { eqId: number; tendonId: number };
+  headTopSiteId: number;
+  rootBodyId: number;
+}
 
 /** Corpo del deposito dei palloni a terra (vedi `athlete.xml`). */
 export interface GroundBallSlot {
@@ -89,6 +104,11 @@ export class PhysicsEngine {
   readonly ballGeomId: number;
   readonly floorGeomId: number;
   readonly headTopSiteId: number;
+  /** Atleti del modello, nell'ordine dei prefissi passati al costruttore. */
+  readonly athletes: readonly AthleteBinding[];
+  /** Indice dell'atleta proprietario di ogni corpo (-1: mondo, palloni). */
+  readonly bodyAthlete: Int16Array;
+  private readonly handAthlete = new Map<number, number>();
   private readonly ballConaffinity: number;
   /** Vincolo di presa (equality sul tendine palmo-pallone-palmo), risolto per nome. */
   readonly grips: { eqId: number; tendonId: number }[];
@@ -117,9 +137,13 @@ export class PhysicsEngine {
   private readonly dt: number;
   tick = 0;
 
+  /**
+   * @param prefixes prefissi dei nomi degli atleti del modello (`['']` = modello singolo).
+   */
   constructor(
     readonly mj: MainModule,
     xml: string,
+    prefixes: readonly string[] = [''],
   ) {
     this.model = mj.MjModel.from_xml_string(xml);
     this.data = new mj.MjData(this.model);
@@ -142,14 +166,31 @@ export class PhysicsEngine {
     const ballJoint = this.requireId(MJOBJ_JOINT, 'pallone_libero');
     this.ballQposAdr = m.jnt_qposadr[ballJoint];
     this.ballDofAdr = m.jnt_dofadr[ballJoint];
-    this.handGeomIds = new Set([this.requireId(MJOBJ_GEOM, 'g_mano_sx'), this.requireId(MJOBJ_GEOM, 'g_mano_dx')]);
+    const MJOBJ_EQUALITY = o.mjOBJ_EQUALITY.value;
+    const MJOBJ_TENDON = o.mjOBJ_TENDON.value;
+    if (!prefixes.length) throw new Error('Il modello deve contenere almeno un atleta');
+    const parent = m.body_parentid as Int32Array;
+    this.bodyAthlete = new Int16Array(m.nbody).fill(-1);
+    this.athletes = prefixes.map((prefix, index) => {
+      const rootBodyId = this.requireId(MJOBJ_BODY, `${prefix}bacino`);
+      for (let b = 1; b < m.nbody; b++) for (let a = b; a > 0; a = parent[a]) if (a === rootBodyId) this.bodyAthlete[b] = index;
+      const hands = [this.requireId(MJOBJ_GEOM, `${prefix}g_mano_sx`), this.requireId(MJOBJ_GEOM, `${prefix}g_mano_dx`)];
+      for (const h of hands) this.handAthlete.set(h, index);
+      return {
+        index,
+        prefix,
+        handGeomIds: new Set(hands),
+        grip: { eqId: this.requireId(MJOBJ_EQUALITY, `${prefix}presa`), tendonId: this.requireId(MJOBJ_TENDON, `${prefix}t_presa`) },
+        headTopSiteId: this.requireId(MJOBJ_SITE, `${prefix}sommita_testa`),
+        rootBodyId,
+      };
+    });
+    this.handGeomIds = new Set(this.athletes.flatMap((a) => [...a.handGeomIds]));
     this.ballGeomId = this.requireId(MJOBJ_GEOM, 'g_pallone');
     this.floorGeomId = this.requireId(MJOBJ_GEOM, 'pavimento');
     this.ballConaffinity = (m.geom_conaffinity as Int32Array)[this.ballGeomId];
-    this.headTopSiteId = this.requireId(MJOBJ_SITE, 'sommita_testa');
-    const MJOBJ_EQUALITY = o.mjOBJ_EQUALITY.value;
-    const MJOBJ_TENDON = o.mjOBJ_TENDON.value;
-    this.grips = [{ eqId: this.requireId(MJOBJ_EQUALITY, 'presa'), tendonId: this.requireId(MJOBJ_TENDON, 't_presa') }];
+    this.headTopSiteId = this.athletes[0].headTopSiteId;
+    this.grips = this.athletes.map((a) => a.grip);
     for (let i = 0; i < m.nu; i++) this.actuatorIds.set(mj.mj_id2name(m, MJOBJ_ACTUATOR, i), i);
     const slots: GroundBallSlot[] = [];
     for (let k = 1; ; k++) {
@@ -227,9 +268,14 @@ export class PhysicsEngine {
     return this.ballLoose;
   }
 
-  /** Stato iniziale del modello; il pallone (fermo) può essere posto in (ballX, ballY, ballHeight). */
-  reset(ballHeight?: number, ballX?: number, ballY?: number): void {
+  /**
+   * Stato iniziale del modello; il pallone (fermo) può essere posto in (ballX, ballY, ballHeight).
+   * `joints` (nome giunto -> valore, velocità nulla) è applicato prima del calcolo delle pose: nel
+   * modello di squadra colloca gli atleti in formazione senza mai calcolare pose sovrapposte.
+   */
+  reset(ballHeight?: number, ballX?: number, ballY?: number, joints?: Record<string, number>): void {
     this.mj.mj_resetData(this.model, this.data);
+    if (joints) this.writeJoints(joints);
     // Deposito: tutti i palloni a terra tornano parcheggiati (qpos0 del modello, gravità compensata).
     const gravcomp = this.mv.f64('body_gravcomp');
     for (const s of this.groundSlots) gravcomp[s.bodyId] = 1;
@@ -349,6 +395,12 @@ export class PhysicsEngine {
    * Serve a partire da una configurazione senza compenetrazioni tra i segmenti.
    */
   setInitialPose(pose: Record<string, number>): void {
+    this.writeJoints(pose);
+    this.mj.mj_forward(this.model, this.data);
+    this.warnCache = null;
+  }
+
+  private writeJoints(pose: Record<string, number>): void {
     const q = this.dv.f64('qpos');
     const v = this.dv.f64('qvel');
     for (const [name, value] of Object.entries(pose)) {
@@ -356,6 +408,70 @@ export class PhysicsEngine {
       q[this.mv.i32('jnt_qposadr')[j]] = value;
       v[this.mv.i32('jnt_dofadr')[j]] = 0;
     }
+  }
+
+  /**
+   * Cambio del numero di atleti: copia nel modello appena compilato lo stato del solver di `old` per
+   * tutto ciò che esiste in entrambi, risolto per nome (giunti: posizioni e velocità; attuatori: ctrl;
+   * pallone attivo e deposito dei palloni a terra con il loro stato; presa dell'atleta che tiene il
+   * pallone, se ancora presente; tempo e tick). Gli atleti nuovi restano nella posa impostata dal
+   * reset. Nessuna posizione viene inventata: è lo stesso stato fisico, in un modello con più o meno
+   * corpi. Se chi teneva il pallone non esiste più la presa è sciolta (il pallone è libero).
+   */
+  adoptState(old: PhysicsEngine): void {
+    const mj = this.mj;
+    const m = this.model;
+    const om = old.model;
+    const o = mj.mjtObj;
+    const q = this.dv.f64('qpos');
+    const v = this.dv.f64('qvel');
+    const oq = old.dv.f64('qpos');
+    const ov = old.dv.f64('qvel');
+    const type = this.mv.i32('jnt_type');
+    const qadr = this.mv.i32('jnt_qposadr');
+    const dadr = this.mv.i32('jnt_dofadr');
+    const oqadr = old.mv.i32('jnt_qposadr');
+    const odadr = old.mv.i32('jnt_dofadr');
+    const FREE = mj.mjtJoint.mjJNT_FREE.value;
+    const BALL = mj.mjtJoint.mjJNT_BALL.value;
+    for (let j = 0; j < m.njnt; j++) {
+      const name = mj.mj_id2name(m, o.mjOBJ_JOINT.value, j);
+      const oj = name ? mj.mj_name2id(om, o.mjOBJ_JOINT.value, name) : -1;
+      if (oj < 0) continue;
+      const [nq, nv] = type[j] === FREE ? [7, 6] : type[j] === BALL ? [4, 3] : [1, 1];
+      for (let k = 0; k < nq; k++) q[qadr[j] + k] = oq[oqadr[oj] + k];
+      for (let k = 0; k < nv; k++) v[dadr[j] + k] = ov[odadr[oj] + k];
+    }
+    const ctrl = this.dv.f64('ctrl');
+    const octrl = old.dv.f64('ctrl');
+    for (const [name, id] of this.actuatorIds) {
+      const oid = old.actuatorIds.get(name);
+      if (oid !== undefined) ctrl[id] = octrl[oid];
+    }
+    // Deposito dei palloni a terra: stessi nomi e stesso ordine in tutti i modelli.
+    const gravcomp = this.mv.f64('body_gravcomp');
+    const ogravcomp = old.mv.f64('body_gravcomp');
+    this.groundSlots.forEach((s, i) => (gravcomp[s.bodyId] = ogravcomp[old.groundSlots[i].bodyId]));
+    this.groundActive = old.groundActive.map((a) => ({ ...a }));
+    this.setBallLoose(old.isBallLoose);
+    this.dv.f64('xfrc_applied').fill(0);
+    this.data.time = old.data.time;
+    this.tick = old.tick;
+    // Presa: l'atleta che tiene il pallone conserva il vincolo (stessa lunghezza del tendine).
+    for (const a of this.athletes) this.dv.u8('eq_active')[a.grip.eqId] = 0;
+    const holder = old.gripHolder;
+    const kept = holder >= 0 ? this.athletes.find((a) => a.prefix === old.athletes[holder].prefix) : undefined;
+    const eqData = this.mv.f64('eq_data');
+    const oeqData = old.mv.f64('eq_data');
+    const stride = eqData.length / Math.max(this.model.neq, 1);
+    const ostride = oeqData.length / Math.max(old.model.neq, 1);
+    if (kept) {
+      const og = old.athletes[holder].grip;
+      for (let k = 0; k < stride; k++) eqData[kept.grip.eqId * stride + k] = oeqData[og.eqId * ostride + k];
+      this.dv.u8('eq_active')[kept.grip.eqId] = 1;
+    }
+    // Contatto mani-pallone sospeso (presa o rilascio in corso): resta sospeso, lo ripristina il simulatore.
+    this.mv.i32('geom_conaffinity')[this.ballGeomId] = old.mv.i32('geom_conaffinity')[old.ballGeomId];
     this.mj.mj_forward(this.model, this.data);
     this.warnCache = null;
   }
@@ -396,30 +512,48 @@ export class PhysicsEngine {
     return this.grips.some((g) => act[g.eqId] !== 0);
   }
 
-  /**
-   * Attiva/disattiva la presa temporanea. All'attivazione la lunghezza di riferimento del tendine
-   * palmo-pallone-palmo è la lunghezza corrente (nessun salto di posizione imposto).
-   */
-  setGrip(on: boolean): void {
+  /** La presa dell'atleta `who` è attiva. */
+  gripActiveFor(who: number): boolean {
+    const g = this.grips[who];
+    return g !== undefined && this.dv.u8('eq_active')[g.eqId] !== 0;
+  }
+
+  /** Indice dell'atleta che tiene il pallone in presa (-1 se nessuno). La presa è esclusiva. */
+  get gripHolder(): number {
     const act = this.dv.u8('eq_active');
-    if (on === this.gripActive) return;
-    if (on) {
-      const eqData = this.mv.f64('eq_data');
-      const stride = eqData.length / this.model.neq;
-      const len = this.dv.f64('ten_length');
-      const len0 = this.mv.f64('tendon_length0');
-      for (const g of this.grips) {
-        const o = g.eqId * stride;
-        // Vincolo MuJoCo: L - L0 = polycoef[0] (L0 = lunghezza a qpos0) -> mantiene la lunghezza attuale.
-        eqData[o] = len[g.tendonId] - len0[g.tendonId];
-        for (let k = 1; k < 5; k++) eqData[o + k] = 0;
-        act[g.eqId] = 1;
-      }
-      // Durante la presa il vincolo sostituisce il contatto mani-pallone (niente doppio conteggio).
-      this.mv.i32('geom_conaffinity')[this.ballGeomId] = 0;
-    } else {
-      for (const g of this.grips) act[g.eqId] = 0;
+    return this.grips.findIndex((g) => act[g.eqId] !== 0);
+  }
+
+  /**
+   * Attiva/disattiva la presa temporanea dell'atleta `who` (default: il primo). All'attivazione la
+   * lunghezza di riferimento del tendine palmo-pallone-palmo è la lunghezza corrente (nessun salto di
+   * posizione imposto). La presa è ESCLUSIVA: se un altro atleta tiene già il pallone l'attivazione è
+   * rifiutata (restituisce false). `setGrip(false)` senza atleta scioglie qualsiasi presa.
+   */
+  setGrip(on: boolean, who?: number): boolean {
+    const act = this.dv.u8('eq_active');
+    if (!on) {
+      for (const [i, g] of this.grips.entries()) if (who === undefined || who === i) act[g.eqId] = 0;
+      return true;
     }
+    const i = who ?? 0;
+    const g = this.grips[i];
+    if (!g) throw new Error(`Atleta ${i} assente nel modello`);
+    const holder = this.gripHolder;
+    if (holder === i) return true;
+    if (holder >= 0) return false;
+    const eqData = this.mv.f64('eq_data');
+    const stride = eqData.length / this.model.neq;
+    const len = this.dv.f64('ten_length');
+    const len0 = this.mv.f64('tendon_length0');
+    const o = g.eqId * stride;
+    // Vincolo MuJoCo: L - L0 = polycoef[0] (L0 = lunghezza a qpos0) -> mantiene la lunghezza attuale.
+    eqData[o] = len[g.tendonId] - len0[g.tendonId];
+    for (let k = 1; k < 5; k++) eqData[o + k] = 0;
+    act[g.eqId] = 1;
+    // Durante la presa il vincolo sostituisce il contatto mani-pallone (niente doppio conteggio).
+    this.mv.i32('geom_conaffinity')[this.ballGeomId] = 0;
+    return true;
   }
 
   /** Il contatto mani-pallone è sospeso (presa attiva o appena rilasciata). */
@@ -432,13 +566,13 @@ export class PhysicsEngine {
     this.mv.i32('geom_conaffinity')[this.ballGeomId] = this.ballConaffinity;
   }
 
-  /** Distanza minima tra la superficie del pallone e quella delle mani [m]. */
-  handBallClearance(): number {
+  /** Distanza minima tra la superficie del pallone e quella delle mani (di tutti o dell'atleta `who`) [m]. */
+  handBallClearance(who?: number): number {
     const gx = this.dv.f64('geom_xpos');
     const size = this.mv.f64('geom_size');
     const b = this.ballGeomId;
     let best = Infinity;
-    for (const h of this.handGeomIds) {
+    for (const h of who === undefined ? this.handGeomIds : this.athletes[who].handGeomIds) {
       const d = Math.hypot(gx[b * 3] - gx[h * 3], gx[b * 3 + 1] - gx[h * 3 + 1], gx[b * 3 + 2] - gx[h * 3 + 2]);
       best = Math.min(best, d - size[b * 3] - size[h * 3]);
     }
@@ -480,9 +614,10 @@ export class PhysicsEngine {
     return { x: v[a], y: v[a + 1], z: v[a + 2] };
   }
 
-  headTop(): Vec3 {
+  /** Sommità della testa dell'atleta `who` (default il primo). */
+  headTop(who = 0): Vec3 {
     const s = this.dv.f64('site_xpos');
-    const o = this.headTopSiteId * 3;
+    const o = this.athletes[who].headTopSiteId * 3;
     return { x: s[o], y: s[o + 1], z: s[o + 2] };
   }
 
@@ -526,6 +661,7 @@ export class PhysicsEngine {
       ballFloor: false,
       handForceOnBall: { x: 0, y: 0, z: 0 },
       samples: [],
+      handBallBy: this.athletes.map(() => 0),
     };
     if (d.ncon === 0) return obs;
     const contacts = d.contact;
@@ -551,6 +687,7 @@ export class PhysicsEngine {
         } else if (this.handGeomIds.has(other)) {
           obs.handBall = true;
           obs.handBallCount++;
+          obs.handBallBy![this.handAthlete.get(other)!]++;
           this.mj.mj_contactForce(m, d, i, this.forceBuf);
           const f = this.forceView.view;
           // Forza su geom2 = frame^T * f (righe del frame: normale, tangente1, tangente2).

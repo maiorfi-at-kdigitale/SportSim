@@ -11,6 +11,7 @@
     "test": "vitest run",
     "validate": "vitest run --config vitest.validation.config.ts",
     "smoke": "node scripts/smoke.mjs",
+    "smoke:team": "node scripts/smoke-team.mjs",
     "profile": "vite build --config vite.profile.config.ts && node scripts/profile.mjs"
   },
   "dependencies": {

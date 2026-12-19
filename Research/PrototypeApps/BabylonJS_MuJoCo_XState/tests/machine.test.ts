@@ -353,3 +353,39 @@ describe('macchina XState', () => {
     expect(all).not.toContain('history');
   });
 });
+
+describe('macchina XState: osservazioni di squadra (assenti nella modalità singola)', () => {
+  it('standDown: chi non è il ricevitore non alza le braccia e, se le aveva alzate, torna a riposo', () => {
+    const a = running();
+    tick(a, { tick: 10, standDown: true, timeToCatch: 0.5 });
+    expect(phase(a)).toBe('lowering'); // dalla risalita iniziale verso il riposo
+    expect(a.getSnapshot().context.armStartTick).toBe(10);
+    tick(a, { tick: 460, standDown: true, timeToCatch: 5 });
+    expect(phase(a)).toBe('rest');
+    tick(a, { tick: 461, standDown: true, timeToCatch: 0.3 }); // impatto vicino ma è di un altro
+    expect(phase(a)).toBe('rest');
+    tick(a, { tick: 462, timeToCatch: 0.3 }); // diventa ricevitore: risalita
+    expect(phase(a)).toBe('raising');
+    tick(a, { tick: 912, timeToCatch: 0.3 });
+    expect(phase(a)).toBe('anticipate');
+    tick(a, { tick: 913, standDown: true, timeToCatch: 0.3 }); // ricevitore cambiato: braccia giù
+    expect(phase(a)).toBe('lowering');
+  });
+
+  it('ballHeld: il pallone basso in mano a un altro non è una palla persa; libero sì', () => {
+    const a = running();
+    tick(a, { tick: 1, ballZ: 1.5, ballHeld: true, standDown: true });
+    expect(phase(a)).not.toBe('recover');
+    tick(a, { tick: 2, ballZ: 1.5 });
+    expect(phase(a)).toBe('recover');
+    expect(recoveryPhase(a.getSnapshot().value)).toBe('dropping');
+  });
+
+  it('senza i campi di squadra il comportamento è quello della modalità singola', () => {
+    const a = running();
+    tick(a, { tick: 450, timeToCatch: 0.3 });
+    expect(phase(a)).toBe('anticipate');
+    tick(a, { tick: 451, timeToCatch: 0.3 });
+    expect(phase(a)).toBe('anticipate');
+  });
+});

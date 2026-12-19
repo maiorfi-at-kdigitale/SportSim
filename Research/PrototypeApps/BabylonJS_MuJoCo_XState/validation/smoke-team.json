@@ -1,0 +1,134 @@
+{
+  "url": "http://127.0.0.1:4175/",
+  "startedAt": "2026-12-19T11:37:30.171Z",
+  "checks": {
+    "firstTabFocusIsStart": true,
+    "fourRows": true,
+    "radius4": true,
+    "placedInFormation": true,
+    "emptyRejected": true,
+    "errorIsAlert": true,
+    "clampedToMax": true,
+    "moreDisabledAtMax": true,
+    "stepButtons": true,
+    "advancesInRealTime": true,
+    "selectPlayer": true,
+    "passesBetweenDifferentPlayers": true,
+    "noExclusivityViolations": true,
+    "passShot": true,
+    "addedWhilePaused": true,
+    "reducedWhileRunning": true,
+    "sceneRebuilt": true,
+    "singleFrameLoop": true,
+    "resetToFormation": true,
+    "backToSingle": true
+  },
+  "consoleErrors": [],
+  "pageErrors": [],
+  "browser": "chromium 160.0.8195.19",
+  "radius4": "3.18 m",
+  "formationError": 0,
+  "invalidMessage": "Valore non valido: inserisci un numero intero da 1 a 6.",
+  "adjustedMessage": "Valore portato a 6 (intero entro i limiti).",
+  "realTime": {
+    "simTime": 0.4000000000000003,
+    "fps": "1",
+    "tick": 0.7000002861022949
+  },
+  "passes": {
+    "simTime": 9.700000000000063,
+    "wallMs": 30701.599999904633,
+    "receptions": [
+      {
+        "thrower": 2,
+        "destination": 4,
+        "receiver": 4,
+        "tick": 4473
+      },
+      {
+        "thrower": 4,
+        "destination": 4,
+        "receiver": 4,
+        "tick": 6225
+      },
+      {
+        "thrower": 4,
+        "destination": 3,
+        "receiver": 3,
+        "tick": 7906
+      },
+      {
+        "thrower": 3,
+        "destination": 1,
+        "receiver": 1,
+        "tick": 9635
+      }
+    ],
+    "passes": 6,
+    "toOthers": 5,
+    "receivedByDestination": 4,
+    "exclusivityViolations": 0,
+    "gripRefusals": 0,
+    "flightAssistViolations": 0,
+    "losses": {
+      "missed": 1,
+      "floor": 0,
+      "contactTimeout": 0
+    },
+    "state": "running"
+  },
+  "passShot": {
+    "thrower": 1,
+    "destination": 3,
+    "receiver": 3,
+    "ballZ": 4.500251935802189
+  },
+  "hudDuringPass": {
+    "lastPass": "Uomo 1 → Uomo 3",
+    "receiver": "Uomo 3",
+    "passes": "6 / 5 / 4"
+  },
+  "pausedStates": [
+    "paused",
+    "paused",
+    "paused",
+    "paused",
+    "paused"
+  ],
+  "afterReduce": {
+    "players": [
+      "1:running",
+      "2:running"
+    ],
+    "selected": 1,
+    "loops": 1,
+    "meshes": [
+      "u2",
+      "u2",
+      "u2",
+      "u2",
+      "u2",
+      "u2",
+      "u2",
+      "u2",
+      "u2",
+      "u2",
+      "u2",
+      "u2",
+      "u2",
+      "u2",
+      "u2",
+      "u2",
+      "u2",
+      "u2",
+      "u2",
+      "u2"
+    ]
+  },
+  "afterReset": {
+    "time": 0,
+    "slot": 0
+  },
+  "ok": true,
+  "finishedAt": "2026-12-19T11:39:37.930Z"
+}

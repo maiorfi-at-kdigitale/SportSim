@@ -171,6 +171,9 @@ export interface ContactPlan {
   forced: boolean;
 }
 
+/** Parametri di squadra (configurazioni parziali dei test possono non averli). */
+const cfg_team = (c: SimulationConfig) => c.team ?? { maxPassSpeed: Infinity, maxPassApex: 0 };
+
 /** Accelerazione costante di frenata: da v0<0 a v=0 sulla corsa `depth`. */
 export function brakingAcceleration(v0: number, depth: number): number {
   return v0 < 0 ? (v0 * v0) / (2 * depth) : 0;
@@ -231,6 +234,12 @@ export class JuggleController {
   private lastLean = 0;
   /** Esito dell'ultima volontà di sguardo (null se non richiesta in questo tick). */
   gazeFeasible: boolean | null = null;
+  /**
+   * Squadra: punto di ricezione (mondo) del destinatario del prossimo rilancio, fissato dal
+   * coordinatore al primo contatto del ciclo. Il riferimento orizzontale del rilancio converge lì
+   * invece che sul punto ideale proprio. null = modalità singola (rilancio verso il punto ideale proprio).
+   */
+  throwTarget: PlanarVector | null = null;
 
   constructor(
     private readonly cfg: SimulationConfig,
@@ -312,6 +321,7 @@ export class JuggleController {
     this.axis.x = this.idealOffset.x;
     this.axis.y = this.idealOffset.y;
     this.lateral = { x: 0, y: 1 };
+    this.throwTarget = null;
   }
 
   get currentPlan(): ContactPlan | null {
@@ -329,9 +339,25 @@ export class JuggleController {
     // pallone: la differenza è assorbita dall'urto e dalla presa, senza strappi del riferimento.
     const vStart = Math.max(Math.min(v0, 0), Math.min(this.antV, 0));
     // Tempo fino al prossimo contatto: volo balistico dal rilascio al target e ritorno alla quota di presa.
-    const tUp = releaseSpeed(g, this.zTarget, zRel) / g;
-    const tDown = Math.sqrt((2 * Math.max(this.zTarget - j.catchHeight, 0.1)) / g);
-    const tNext = tUp + tDown;
+    const flight = (z: number) => releaseSpeed(g, z, zRel) / g + Math.sqrt((2 * Math.max(z - j.catchHeight, 0.1)) / g);
+    let tNext = flight(this.zTarget);
+    // Passaggio a un altro uomo (squadra): se il volo alla quota estratta richiede una velocità orizzontale
+    // oltre `maxPassSpeed` il rilancio viene alzato (al più fino a `maxPassApex`) per allungare il volo;
+    // se nemmeno così basta, la velocità è limitata e il pallone ricade prima del destinatario.
+    let passScale = 1;
+    if (this.throwTarget) {
+      const t = cfg_team(this.cfg);
+      const d = Math.hypot(axisX - x0, axisY - y0);
+      if (d / tNext > t.maxPassSpeed && t.maxPassApex > this.zTarget) {
+        let lo = this.zTarget;
+        let hi = t.maxPassApex;
+        if (d / flight(hi) > t.maxPassSpeed) lo = hi;
+        else for (let k = 0; k < 40; k++) (d / flight((lo + hi) / 2) > t.maxPassSpeed ? (lo = (lo + hi) / 2) : (hi = (lo + hi) / 2));
+        this.zTarget = d / flight(lo) > t.maxPassSpeed ? hi : lo;
+        tNext = flight(this.zTarget);
+      }
+      if (d / tNext > t.maxPassSpeed) passScale = (t.maxPassSpeed * tNext) / d;
+    }
     // Deriva del rilancio: estratta una volta per ciclo; nello scenario forzato è diretta verso
     // l'origine del mondo (o +X vicino all'origine) con modulo tale da non poter essere raggiunta.
     let drift = this.drift.next();
@@ -355,8 +381,8 @@ export class JuggleController {
       aPush: 0,
       xr: x0,
       yr: y0,
-      vxr: (axisX - x0) / tNext + drift.x,
-      vyr: (axisY - y0) / tNext + drift.y,
+      vxr: ((axisX - x0) / tNext) * passScale + drift.x,
+      vyr: ((axisY - y0) / tNext) * passScale + drift.y,
       vxc: Number.isFinite(vIn.x) ? vIn.x : 0,
       vyc: Number.isFinite(vIn.y) ? vIn.y : 0,
       drift,
@@ -571,7 +597,10 @@ export class JuggleController {
     const inContactPhase = phase === 'contact' || phase === 'push';
     // Il riferimento orizzontale parte dalla velocità dei palmi prima dell'urto (non da quella del pallone,
     // già deviata dal primo impatto): le mani proseguono senza strappi verso la velocità del rilancio.
-    if (inContactPhase && this.plan === null) this.plan = this.makePlan(p.z, v.z, p.x, p.y, this.axis.x, this.axis.y, this.palmVxyPrev);
+    if (inContactPhase && this.plan === null) {
+      const aim = this.throwTarget ?? this.axis;
+      this.plan = this.makePlan(p.z, v.z, p.x, p.y, aim.x, aim.y, this.palmVxyPrev);
+    }
     if (!inContactPhase && phase !== 'release') this.plan = null;
     const requiredSpeed = releaseSpeed(cfg.gravity, this.zTarget, p.z);
     const pl = this.plan;

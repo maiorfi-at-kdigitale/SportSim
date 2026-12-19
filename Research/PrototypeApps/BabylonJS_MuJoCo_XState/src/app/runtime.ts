@@ -136,17 +136,21 @@ export class AppRuntime {
     const delta = this.lastFrame === null ? 0 : (t - this.lastFrame) / 1000;
     this.lastFrame = t;
     if (sim.state === 'running') this.acc.advance(delta, () => sim.tick());
+    // Cambio del numero di uomini: la scena ricostruisce le mesh dal nuovo modello compilato.
+    if (this.view && this.view.drawnEngine !== sim.engine) this.view.setEngine(sim.engine);
     this.view?.setTarget(sim.targetZ);
     if (this.view) {
-      const pose = sim.root.measuredPose();
-      const ic = sim.intercept;
+      // Guide e marcatori dell'inseguimento: del ricevitore della palla (squadra) o dell'uomo selezionato.
+      const focus = sim.focusPlayer;
+      const ic = focus.interceptPlan;
       this.view.setMotion({
-        idealPoint: sim.axis,
-        body: pose,
+        idealPoint: focus.controller.axis,
+        body: sim.root.measuredPose(),
         catchPoint: ic?.catchPoint ?? null,
         bodyTarget: ic?.bodyTarget ?? null,
         unreachable: ic?.status === 'unreachable',
       });
+      this.view.setTeam(sim.playerCount > 1 ? sim.teamOverlay() : []);
     }
     this.view?.render();
     this.fpsFrames++;
@@ -177,6 +181,30 @@ export class AppRuntime {
     this.tickStatsAt = -Infinity; // la telemetria riparte: percentili ricalcolati subito
     this.sim?.reset();
     this.view?.resetFollow();
+  }
+
+  /**
+   * Numero di uomini (valore qualsiasi dall'interfaccia: normalizzato dalla simulazione). Ricompila il
+   * modello, ricostruisce la scena e reinquadra la formazione. Restituisce il numero effettivo.
+   */
+  setPlayerCount(value: unknown): number {
+    const sim = this.sim;
+    if (!sim) return 1;
+    const before = sim.playerCount;
+    const n = sim.setPlayerCount(value);
+    if (n !== before && this.view) {
+      this.view.setEngine(sim.engine);
+      this.view.frameFormation(sim.status().formationRadius);
+      this.view.render();
+    }
+    this.requestPublish();
+    return n;
+  }
+
+  /** Uomo selezionato (HUD, telecamera, comandi manuali). */
+  selectPlayer(id: number): void {
+    this.sim?.selectPlayer(id);
+    this.requestPublish();
   }
 
   /** Modalità di locomozione: inseguimento automatico (predefinito) o comandi manuali. */
@@ -224,6 +252,9 @@ export class AppRuntime {
       headReferenceZ: s.headReferenceZ,
       locomotionMode: s.locomotionMode,
       lossCounts: s.lossCounts,
+      playerCount: s.playerCount,
+      passes: { total: s.passes, toOthers: s.passesToOthers, receivedByDestination: s.receivedByDestination },
+      receptions: s.receptions,
       stabilization: STABILIZATION_MODE,
       status: s.status(),
       fps: this.fps,

@@ -166,6 +166,19 @@ export interface SimulationConfig {
     capacity: number;
     cycleCapacity: number;
   };
+  /** Squadra (più uomini in cerchio che si passano il pallone). */
+  team: {
+    /**
+     * Velocità orizzontale massima di un rilancio verso un altro uomo [m/s]: oltre, mani e presa non
+     * reggono la spinta combinata (misurato: con ~5 m/s la presa supera il limite di forza).
+     */
+    maxPassSpeed: number;
+    /**
+     * Quota massima a cui può essere alzato un passaggio lungo per restare sotto `maxPassSpeed` [m]
+     * (= target nominale + scostamento massimo: oltre, la frenata in ricezione supera i limiti tarati).
+     */
+    maxPassApex: number;
+  };
 }
 
 export const DEFAULT_CONFIG: SimulationConfig = {
@@ -258,6 +271,10 @@ export const DEFAULT_CONFIG: SimulationConfig = {
   telemetry: {
     capacity: 36000,
     cycleCapacity: 512,
+  },
+  team: {
+    maxPassSpeed: 3.6,
+    maxPassApex: 6.4,
   },
 };
 

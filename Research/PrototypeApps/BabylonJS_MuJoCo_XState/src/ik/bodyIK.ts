@@ -224,7 +224,17 @@ export class BodyIK {
   /** Nodi già risolti per nome (gli identificatori del modello compilato non cambiano). */
   private readonly nodeCache = new Map<string, { site: number; body: number }>();
 
-  constructor(private readonly engine: PhysicsEngine) {
+  /** Corpi dell'atleta servito (sottoalbero del suo bacino): giunti, coppie e nodi sono solo suoi. */
+  private readonly ownBodies: Uint8Array;
+
+  /**
+   * @param prefix prefisso dei nomi dell'atleta nel modello di squadra (`''` = atleta senza prefisso,
+   *   l'unico del modello singolo). Giunti, attuatori e nodi sono esposti con il nome senza prefisso.
+   */
+  constructor(
+    private readonly engine: PhysicsEngine,
+    readonly prefix = '',
+  ) {
     const mj = engine.mj;
     const m = (this.m = engine.model);
     this.s = new mj.MjData(m);
@@ -248,10 +258,18 @@ export class BodyIK {
     for (let a = 0; a < m.nu; a++) if (trnType[a] === mj.mjtTrn.mjTRN_JOINT.value) actOf.set(trn[a * 2], a);
     const range = m.jnt_range as Float64Array;
     const type = m.jnt_type as Int32Array;
+    const parent0 = m.body_parentid as Int32Array;
+    const rootBody = engine.bodyId(`${prefix}bacino`);
+    this.ownBodies = new Uint8Array(m.nbody);
+    for (let b = 1; b < m.nbody; b++) for (let a = b; a > 0; a = parent0[a]) if (a === rootBody) this.ownBodies[b] = 1;
+    const jbody = m.jnt_bodyid as Int32Array;
+    const strip = (n: string) => (n.startsWith(prefix) ? n.slice(prefix.length) : n);
     for (let j = 0; j < m.njnt; j++) {
       // Solo cerniere e guide: il giunto libero del pallone non appartiene al corpo.
       if (type[j] !== mj.mjtJoint.mjJNT_HINGE.value && type[j] !== mj.mjtJoint.mjJNT_SLIDE.value) continue;
-      const name = mj.mj_id2name(m, o.mjOBJ_JOINT.value, j);
+      // Solo i giunti dell'atleta servito (nel modello di squadra ci sono anche quelli degli altri).
+      if (!this.ownBodies[jbody[j]]) continue;
+      const name = strip(mj.mj_id2name(m, o.mjOBJ_JOINT.value, j));
       const a = actOf.get(j);
       const kp = a === undefined ? 0 : gain[a * gstride];
       this.dofs.set(name, {
@@ -261,7 +279,7 @@ export class BodyIK {
         dadr: m.jnt_dofadr[j],
         lo: range[j * 2],
         hi: range[j * 2 + 1],
-        actuator: a === undefined ? null : mj.mj_id2name(m, o.mjOBJ_ACTUATOR.value, a),
+        actuator: a === undefined ? null : strip(mj.mj_id2name(m, o.mjOBJ_ACTUATOR.value, a)),
         kp,
         ffRatio: a === undefined || kp <= 0 ? 0 : -bias[a * gstride + 2] / kp,
         fmin: a === undefined ? 0 : frange[a * 2],
@@ -297,7 +315,8 @@ export class BodyIK {
     const sig = m.exclude_signature as Int32Array;
     for (let i = 0; i < m.nexclude; i++) excl.add(sig[i]);
     const ball = this.engine.ballBodyId;
-    const notBody = (b: number) => b === 0 || b === ball || this.engine.isGroundBallBody(b);
+    // Solo segmenti dell'atleta servito: i contatti con gli altri atleti sono gestiti dal solver fisico.
+    const notBody = (b: number) => b === 0 || b === ball || this.engine.isGroundBallBody(b) || !this.ownBodies[b];
     for (let a = 0; a < m.ngeom; a++) {
       for (let b = a + 1; b < m.ngeom; b++) {
         const A = gb[a];
@@ -622,6 +641,7 @@ export class BodyIK {
 
   private lookupNode(name: string): { site: number; body: number } {
     const mj = this.engine.mj;
+    name = this.prefix + name;
     const site = mj.mj_name2id(this.m, mj.mjtObj.mjOBJ_SITE.value, name);
     if (site >= 0) return { site, body: this.engine.mv.i32('site_bodyid')[site] };
     const body = mj.mj_name2id(this.m, mj.mjtObj.mjOBJ_BODY.value, name);

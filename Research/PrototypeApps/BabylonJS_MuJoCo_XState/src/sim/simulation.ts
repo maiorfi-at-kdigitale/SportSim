@@ -1,12 +1,12 @@
 import type { MainModule } from '@mujoco/mujoco';
 import { createActor, type Actor } from 'xstate';
-import { JuggleController, type ControllerInput, type FeedforwardRatios } from '../controller/controller';
-import { gaitAt, type GaitMotion } from '../controller/gait';
-import { planIntercept, type InterceptPlan, type InterceptStatus } from '../controller/intercept';
+import type { FeedforwardRatios } from '../controller/controller';
+import { gaitAt } from '../controller/gait';
+import { descendingRootTime, planIntercept, type InterceptPlan, type InterceptStatus } from '../controller/intercept';
 import {
   applyPolicy,
-  BodyMotionController,
   bodyId,
+  bodyPointToWorld,
   worldToLocal,
   type MotionIntent,
   type MotionOutput,
@@ -14,9 +14,10 @@ import {
   type PlanarPose,
   type PlanarVector,
 } from '../locomotion/planarMotion';
-import { MujocoPlanarRoot } from '../locomotion/mujocoRoot';
+import type { MujocoPlanarRoot } from '../locomotion/mujocoRoot';
 import type { MotionPosture } from '../model/config';
 import { DEFAULT_CONFIG, releaseSpeed, type SimulationConfig } from '../model/config';
+import { athletePrefix, buildTeamXml } from '../model/team';
 import { PhysicsEngine, type ContactSample, type SimulationSnapshot, type Vec3 } from '../physics/engine';
 import {
   activePaths,
@@ -25,7 +26,6 @@ import {
   jugglePhase,
   locomotionPhase,
   recoveryPhase,
-  regionStates,
   simMachine,
   topState,
   type BallPhase,
@@ -33,21 +33,34 @@ import {
   type LocomotionPhase,
   type LossReason,
   type RecoveryPhase,
-  type Region,
   type TopState,
 } from '../machine/simMachine';
-import { BodyIK } from '../ik/bodyIK';
-import { BodyIKArmSolver, BodyIKGaze } from '../ik/bodyIntents';
+import type { BodyIK } from '../ik/bodyIK';
+import type { BodyIKArmSolver, BodyIKGaze } from '../ik/bodyIntents';
+import type { JuggleController } from '../controller/controller';
+import type { BodyMotionController } from '../locomotion/planarMotion';
 import { Telemetry, type BallEvent, type CycleInProgress, type CycleMetrics, type TransitionRecord } from '../telemetry/telemetry';
+import { formationRadius, formationSlots, normalizePlayerCount, slotIdealPoint } from './formation';
+import { mulberry32, pickDestination, selectInterceptor, type Rng } from './passing';
+import { athleteFeedforward, Player, type LocomotionMode } from './player';
+
+export type { LocomotionMode } from './player';
 
 export const STABILIZATION_MODE =
   'Bacino assistito: traslazioni X/Y, quota Z e yaw attuati (root_x/y/z/yaw); beccheggio e rollio del bacino bloccati';
 
-/** Identità dell'atleta nel modulo di moto (un controllore per corpo, nessun singleton). */
+/** Identità dell'atleta (uomo 1) nel modulo di moto (un controllore per corpo, nessun singleton). */
 export const ATHLETE_ID = bodyId('atleta');
 
-/** Modalità di locomozione: inseguimento automatico del pallone o comandi manuali dall'interfaccia. */
-export type LocomotionMode = 'auto' | 'manual';
+/** Seme predefinito dell'estrazione dei destinatari dei passaggi (riproducibile, ri-inizializzato al reset). */
+export const PASS_SEED = 20261219;
+/**
+ * Isteresi della scelta del ricevitore [m]: il ricevitore corrente resta tale finché un altro uomo non
+ * è più vicino al punto di ricaduta di almeno questo margine.
+ */
+export const INTERCEPTOR_MARGIN = 0.5;
+/** Distanza minima dagli altri uomini alla comparsa di un uomo aggiunto durante l'esecuzione [m]. */
+const SPAWN_CLEARANCE = 1.2;
 
 /** Postura (politica di moto) associata alla fase delle braccia/mani. */
 export function postureFor(phase: JugglePhase): MotionPosture {
@@ -67,6 +80,29 @@ export interface BodyStatus {
   yawRate: number;
   posture: MotionPosture;
   mode: LocomotionMode;
+}
+
+/** Ruolo di un uomo nel tick corrente (per HUD, vista e diagnostica). */
+export interface PlayerStatus {
+  id: number;
+  x: number;
+  y: number;
+  yaw: number;
+  /** Posa bersaglio della formazione. */
+  slot: PlanarPose;
+  /** Distanza del bacino dalla posa di formazione [m]. */
+  slotDistance: number;
+  phase: JugglePhase | null;
+  /** Stato della propria macchina a stati per regione (attori indipendenti). */
+  arms: string | null;
+  ball: string | null;
+  intent: Player['intentKind'];
+  intercept: InterceptStatus | null;
+  selected: boolean;
+  interceptor: boolean;
+  destination: boolean;
+  thrower: boolean;
+  holder: boolean;
 }
 
 export interface SimulationStatus {
@@ -121,48 +157,71 @@ export interface SimulationStatus {
   lastDrift: PlanarVector | null;
   /** Rilanci ancora da eseguire con deriva imposta (scenario «palla irraggiungibile»). */
   forcedThrowsPending: number;
+  // --- Squadra ---------------------------------------------------------------------------------
+  /** Numero di uomini e raggio della formazione [m]. */
+  playerCount: number;
+  formationRadius: number;
+  /** Uomo selezionato (i campi per uomo qui sopra descrivono lui). */
+  selectedPlayer: number;
+  /** Ricevitore della palla in volo (il più vicino al punto di ricaduta), destinatario e lanciatore dell'ultimo rilancio, uomo con la palla in mano. */
+  interceptor: number | null;
+  destination: number | null;
+  thrower: number | null;
+  holder: number | null;
+  /** Punto di ricaduta stimato della palla in volo (quota di presa). */
+  landingPoint: PlanarVector | null;
+  /** Rilanci eseguiti, di cui verso un altro uomo, e ricezioni da parte del destinatario estratto. */
+  passes: number;
+  passesToOthers: number;
+  receivedByDestination: number;
+  players: PlayerStatus[];
 }
 
 const isBallBody = (name: string) => name === 'pallone' || name.startsWith('pallone_a_terra_');
 
-/** Il contatto è tra due segmenti del corpo (non pavimento, non pallone attivo né palloni a terra). */
+/** Il contatto è tra due segmenti di corpi (non pavimento, non pallone attivo né palloni a terra). */
 export function isSelfContact(c: ContactSample): boolean {
   return c.bodyA !== 'world' && c.bodyB !== 'world' && !isBallBody(c.bodyA) && !isBallBody(c.bodyB);
 }
 
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+const HANDLING: readonly (JugglePhase | null)[] = ['contact', 'push', 'release'];
+
+export interface SimulationOptions {
+  /** Numero iniziale di uomini (normalizzato, default 1 = modalità singola). */
+  players?: number;
+  /** Generatore dei destinatari (test). Se assente: mulberry32(`passSeed`), ri-inizializzato al reset. */
+  random?: Rng;
+  passSeed?: number;
+}
 
 /**
- * Nucleo della simulazione, indipendente dal renderer: usato dall'app e dai test/validazioni
- * in Node con lo stesso solver WASM. Un tick = un passo fisso del solver.
+ * Nucleo della simulazione, indipendente dal renderer: usato dall'app e dai test/validazioni in Node
+ * con lo stesso solver WASM. Un tick = un passo fisso del solver.
+ *
+ * Coordina una SQUADRA di N uomini (N = 1: modalità singola, identica al prototipo originale) che si
+ * passano UN solo pallone fisico. Ogni uomo (`Player`) ha attore XState, controllore, IK e moto
+ * propri; il coordinatore possiede l'unico solver, il ciclo di vita del pallone, la telemetria e le
+ * regole di squadra:
+ * - a ogni rilancio (primo contatto del ciclo) estrae il destinatario fra tutti, lanciatore incluso, e
+ *   il controllore del lanciatore dirige il rilancio verso il suo punto di ricezione in formazione;
+ * - con la palla in volo solo il ricevitore (il più vicino al punto di ricaduta stimato) la insegue,
+ *   alza le braccia e può prenderla; gli altri mantengono o recuperano la formazione;
+ * - la presa è esclusiva: un solo vincolo di presa attivo alla volta, solo per chi gestisce la palla.
  */
 export class Simulation {
-  readonly engine: PhysicsEngine;
-  readonly controller: JuggleController;
-  /** Cinematica inversa generica del corpo (volontà su posizione/velocità/accelerazione dei nodi). */
-  readonly ik: BodyIK;
-  readonly armSolver: BodyIKArmSolver | null;
-  readonly gaze: BodyIKGaze | null;
-  readonly actor: Actor<typeof simMachine>;
+  private engineRef!: PhysicsEngine;
   readonly telemetry: Telemetry;
   readonly headReferenceZ: number;
   readonly headReference: Vec3;
   readonly nominalTargetZ: number;
+  /** Offset ideale di ricezione nel riferimento del corpo (bacino → verticale davanti alla fronte), uguale per tutti. */
+  readonly idealOffset: PlanarVector;
   readonly lastContacts: ContactSample[] = [];
-  private readonly shoulderL: number;
-  private readonly shoulderR: number;
-  private readonly torso: number;
-  private readonly head: number;
-  private readonly armJoints: { q: number[]; v: number[] }[];
-  private readonly palmSites: number[];
-  private readonly footBodies: Record<'sx' | 'dx', string> = { sx: 'piede_sx', dx: 'piede_dx' };
-  private feet: 'none' | 'sx' | 'dx' | 'both' = 'none';
+  /** Uomini in ordine d'identità (1…N). */
+  private team: Player[] = [];
+  private selected = 0;
   private timeToCatch = Infinity;
-  private regions: Record<Region, string | null> = { app: 'loading', locomotion: null, ball: null, arms: null };
-  private paths: string[] = [];
-  private pausedPaths: string[] = [];
-  /** Forza orizzontale non dovuta all'assistenza sul pallone in presa, all'ultimo passo [N]. */
-  private graspDisturbance: Vec3 = { x: 0, y: 0, z: 0 };
   private cycle: CycleInProgress | null = null;
   private lastCycle: CycleMetrics | null = null;
   /** Tick in cui la presa o forze esterne risultano attive fuori da contact/push (deve restare 0). */
@@ -171,138 +230,182 @@ export class Simulation {
   gripForceLimitHits = 0;
   /** Tick con presa o forza esterna sul pallone mentre la palla è persa (deve restare 0). */
   lostBallForceViolations = 0;
+  /** Squadra: tick con più di un uomo in gestione della palla o richieste di presa rifiutate (devono restare 0). */
+  exclusivityViolations = 0;
+  gripRefusals = 0;
   private suspendedTicks = 0;
-  /** Adattatore MuJoCo del root planare (posa misurata, comandi degli attuatori del root). */
-  readonly root: MujocoPlanarRoot;
-  /** Moto dell'atleta (modulo generico): integra il riferimento una volta per tick. */
-  readonly motion: BodyMotionController;
-  /** Offset ideale di ricezione nel riferimento del corpo (bacino → verticale davanti alla fronte). */
-  readonly idealOffset: PlanarVector;
-  private mode: LocomotionMode = 'auto';
-  private manualIntent: MotionIntent = { kind: 'stop', heading: { mode: 'hold' } };
-  private interceptPlan: InterceptPlan | null = null;
-  private posture: MotionPosture = 'receive';
   /** Generazione (identità) della palla attiva: cresce a ogni nuova palla. */
   private generation = 1;
+  private lostGeneration = 0;
   private lastDrift: PlanarVector | null = null;
+  /** Generazione per cui è già stato registrato l'arrivo a terra (un evento per palla persa). */
+  private regionsGroundedLogged = 0;
+  private rng: Rng;
+  private readonly fixedRng: boolean;
+  private readonly passSeed: number;
+  private interceptorId: number | null = null;
+  private destinationId: number | null = null;
+  private throwerId: number | null = null;
+  private landing: PlanarVector | null = null;
+  passes = 0;
+  passesToOthers = 0;
+  receivedByDestination = 0;
+  /** Ricezioni per coppia «lanciatore→ricevitore» (diagnostica dei passaggi fra uomini diversi). */
+  readonly receptions: { thrower: number; destination: number | null; receiver: number; tick: number }[] = [];
+  /** Numero di ricostruzioni del modello per cambio del numero di uomini. */
+  rebuilds = 0;
 
   constructor(
-    mj: MainModule,
-    xml: string,
+    private readonly mj: MainModule,
+    /** Modello MJCF del singolo atleta (`athlete.xml`): quello di squadra è generato da qui. */
+    private readonly baseXml: string,
     readonly config: SimulationConfig = DEFAULT_CONFIG,
     actor?: Actor<typeof simMachine>,
+    options: SimulationOptions = {},
   ) {
-    this.engine = new PhysicsEngine(mj, xml);
-    if (Math.abs(this.engine.timestep - config.dt) > 1e-12) {
-      throw new Error(`Passo del modello ${this.engine.timestep} diverso da config.dt ${config.dt}`);
+    const n = normalizePlayerCount(options.players ?? 1);
+    this.passSeed = options.passSeed ?? PASS_SEED;
+    this.fixedRng = options.random !== undefined;
+    this.rng = options.random ?? mulberry32(this.passSeed);
+    const ids = Array.from({ length: n }, (_, i) => i + 1);
+    const engine = new PhysicsEngine(mj, buildTeamXml(baseXml, ids), ids.map(athletePrefix));
+    if (Math.abs(engine.timestep - config.dt) > 1e-12) {
+      throw new Error(`Passo del modello ${engine.timestep} diverso da config.dt ${config.dt}`);
     }
-    this.headReference = this.engine.headTop();
+    this.engineRef = engine;
+    // Riferimenti geometrici dall'uomo 1 nella posa del modello (tutti gli uomini sono identici).
+    this.headReference = engine.headTop(0);
     this.headReferenceZ = this.headReference.z;
-    this.root = new MujocoPlanarRoot(this.engine);
-    // Offset ideale nel riferimento del corpo: verticale della testa eretta più `contactForward` in avanti.
-    const pose0 = this.root.measuredPose();
-    this.idealOffset = worldToLocal(
-      { x: this.headReference.x - pose0.x, y: this.headReference.y - pose0.y },
-      pose0.yaw,
-    );
+    const pose0 = rootPose(engine, '');
+    this.idealOffset = worldToLocal({ x: this.headReference.x - pose0.x, y: this.headReference.y - pose0.y }, pose0.yaw);
     this.idealOffset.x += config.juggle.contactForward;
-    this.motion = new BodyMotionController(ATHLETE_ID, pose0, { positionLeash: config.locomotion.positionLeash });
-    this.ik = new BodyIK(this.engine);
-    this.armSolver =
-      config.ik.armSolver === 'generic'
-        ? new BodyIKArmSolver(this.ik, { clearance: config.ik.clearance, preferredArm: config.ik.preferredArm })
-        : null;
-    this.gaze = config.ik.gaze ? new BodyIKGaze(this.ik) : null;
-    this.controller = new JuggleController(
-      config,
-      feedforwardRatios(this.engine),
+    this.telemetry = new Telemetry(config.telemetry.capacity, config.telemetry.cycleCapacity);
+    this.team = ids.map((id) => this.createPlayer(engine, id, id === 1 ? actor : undefined, pose0, n));
+    this.team.forEach((p, i) => p.bind(engine, i));
+    this.nominalTargetZ = this.team[0].controller.nominalTarget;
+    this.resetPhysics();
+    for (const p of this.team) p.send({ type: 'LOADED' });
+  }
+
+  private createPlayer(
+    engine: PhysicsEngine,
+    id: number,
+    actor: Actor<typeof simMachine> | undefined,
+    pose: PlanarPose,
+    n: number,
+  ): Player {
+    // Rapporti kv/kp dal modello che contiene l'uomo (al cambio di N è il NUOVO modello).
+    const ff: FeedforwardRatios = athleteFeedforward(engine, athletePrefix(id));
+    return new Player(
+      id,
+      actor ?? createSimActor(this.config),
+      this.config,
+      ff,
       this.headReference,
       this.idealOffset,
-      this.armSolver ?? undefined,
-      this.gaze ?? undefined,
+      pose,
+      this.telemetry,
+      n > 1 || id > 1,
     );
-    this.head = this.engine.bodyId('testa');
-    this.nominalTargetZ = this.controller.nominalTarget;
-    this.palmSites = ['palmo_sx', 'palmo_dx'].map((n) => this.engine.siteId(n));
-    this.shoulderL = this.engine.bodyId('omero_sx');
-    this.shoulderR = this.engine.bodyId('omero_dx');
-    this.torso = this.engine.bodyId('tronco');
-    const m = this.engine.model;
-    this.armJoints = (['sx', 'dx'] as const).map((side) => {
-      const ids = [`spalla_abd_${side}`, `spalla_flex_${side}`, `spalla_rot_${side}`, `gomito_${side}`].map((n) =>
-        this.engine.jointId(n),
-      );
-      return { q: ids.map((j) => m.jnt_qposadr[j]), v: ids.map((j) => m.jnt_dofadr[j]) };
-    });
-    this.telemetry = new Telemetry(config.telemetry.capacity, config.telemetry.cycleCapacity);
-    this.actor = actor ?? createSimActor(config);
-    this.resetPhysics();
-    // Registro delle transizioni per regione (app, corsa, pallone, braccia), incluse Avvia/Pausa/Reset.
-    this.actor.subscribe((snap) => this.logTransitions(snap.value, this.lastEvent));
-    this.logTransitions(this.actor.getSnapshot().value, 'init');
-    this.send({ type: 'LOADED' });
   }
 
-  private lastEvent = 'init';
-  private send(e: Parameters<Actor<typeof simMachine>['send']>[0]): void {
-    this.lastEvent = e.type;
-    this.actor.send(e);
+  // --- Accesso compatibile con la modalità singola (uomo selezionato, default l'uomo 1) ----------
+
+  /** Solver corrente (cambia quando cambia il numero di uomini). */
+  get engine(): PhysicsEngine {
+    return this.engineRef;
   }
 
-  private logTransitions(value: unknown, event: string): void {
-    const next = regionStates(value);
-    // In pausa le sottomacchine restano nella history profonda: si registra solo la regione `app`
-    // e si conservano (per HUD e registro) gli ultimi stati di corsa, pallone e braccia.
-    if (next.app === 'paused' || (this.regions.app === 'paused' && next.app === 'running')) {
-      next.locomotion = this.regions.locomotion;
-      next.ball = this.regions.ball;
-      next.arms = this.regions.arms;
-      if (next.app === 'paused') this.pausedPaths = this.paths;
-    }
-    this.paths = next.app === 'paused' ? this.pausedPaths : activePaths(value);
-    const tick = this.engine.tick;
-    const time = this.engine.time;
-    for (const region of Object.keys(next) as Region[]) {
-      if (next[region] !== this.regions[region]) {
-        this.telemetry.recordTransition({ tick, time, region, from: this.regions[region], to: next[region], event });
-      }
-    }
-    this.regions = next;
+  get players(): readonly Player[] {
+    return this.team;
   }
 
-  /** Quota target del rilancio corrente (cambia al primo contatto di ogni ciclo). */
+  get playerCount(): number {
+    return this.team.length;
+  }
+
+  private get sel(): Player {
+    return this.team[this.selected] ?? this.team[0];
+  }
+
+  /** Attore dell'uomo 1: stato dell'applicazione (tutti gli attori ricevono gli stessi comandi). */
+  get actor(): Actor<typeof simMachine> {
+    return this.team[0].actor;
+  }
+
+  get controller(): JuggleController {
+    return this.sel.controller;
+  }
+
+  get root(): MujocoPlanarRoot {
+    return this.sel.root;
+  }
+
+  get motion(): BodyMotionController {
+    return this.sel.motion;
+  }
+
+  get ik(): BodyIK {
+    return this.sel.ik;
+  }
+
+  get armSolver(): BodyIKArmSolver | null {
+    return this.sel.armSolver;
+  }
+
+  get gaze(): BodyIKGaze | null {
+    return this.sel.gaze;
+  }
+
+  /** Uomo selezionato (identità) per HUD, telecamera e comandi manuali. */
+  get selectedPlayer(): number {
+    return this.sel.id;
+  }
+
+  selectPlayer(id: number): void {
+    const i = this.team.findIndex((p) => p.id === id);
+    if (i >= 0) this.selected = i;
+  }
+
+  /** Quota target del rilancio corrente (del lanciatore; cambia al primo contatto di ogni ciclo). */
   get targetZ(): number {
-    return this.controller.zTarget;
+    return (this.byId(this.throwerId) ?? this.team[0]).controller.zTarget;
   }
 
-  /** Asse di palleggio: verticale del punto ideale di ricezione corrente (segue posa e yaw del corpo). */
+  /** Asse di palleggio dell'uomo selezionato: verticale del suo punto ideale di ricezione corrente. */
   get axis(): { x: number; y: number } {
-    return this.controller.axis;
+    return this.sel.controller.axis;
   }
 
   get locomotionMode(): LocomotionMode {
-    return this.mode;
+    return this.sel.mode;
   }
 
-  /** Modalità di locomozione: `auto` insegue il pallone, `manual` esegue l'intenzione impostata. */
+  /** Modalità di locomozione dell'uomo selezionato: `auto` (ruolo di squadra) o `manual` (comandi dall'interfaccia). */
   setLocomotionMode(mode: LocomotionMode): void {
-    this.mode = mode;
-    if (mode === 'manual') this.manualIntent = { kind: 'stop', heading: { mode: 'hold' } };
+    const p = this.sel;
+    p.mode = mode;
+    if (mode === 'manual') p.manualIntent = { kind: 'stop', heading: { mode: 'hold' } };
   }
 
-  /** Intenzione di moto manuale (direzione continua, riferimento locale/mondo, orientamento). */
+  /** Intenzione di moto manuale per l'uomo selezionato. */
   setManualIntent(intent: MotionIntent): void {
-    this.manualIntent = intent;
+    this.sel.manualIntent = intent;
   }
 
-  /** Scenario verificabile: i prossimi `n` rilanci ricevono una deriva che rende la palla irraggiungibile. */
+  /**
+   * Scenario verificabile: i prossimi `n` rilanci ricevono una deriva che rende la palla irraggiungibile.
+   * Nella squadra vale per il prossimo lanciatore (chi ha la palla in mano, altrimenti il ricevitore).
+   */
   forceUnreachable(n = 1): void {
-    this.controller.forceUnreachable(n);
+    const h = this.handlerIndex();
+    const who = h >= 0 ? this.team[h] : (this.byId(this.interceptorId) ?? this.team[0]);
+    who.controller.forceUnreachable(n);
   }
 
-  /** Ultimo piano d'inseguimento (null fuori dal volo libero o in modalità manuale). */
+  /** Ultimo piano d'inseguimento dell'uomo selezionato (null fuori dal volo libero o se non è il ricevitore). */
   get intercept(): InterceptPlan | null {
-    return this.interceptPlan;
+    return this.sel.interceptPlan;
   }
 
   get ballGeneration(): number {
@@ -314,100 +417,227 @@ export class Simulation {
   }
 
   get phase(): JugglePhase | null {
-    return jugglePhase(this.actor.getSnapshot().value);
+    return jugglePhase(this.sel.actor.getSnapshot().value);
+  }
+
+  get interceptor(): number | null {
+    return this.interceptorId;
+  }
+
+  get destination(): number | null {
+    return this.destinationId;
+  }
+
+  get thrower(): number | null {
+    return this.throwerId;
+  }
+
+  /** Pose bersaglio della formazione corrente (una per uomo, in ordine d'identità). */
+  get formation(): PlanarPose[] {
+    return formationSlots(this.team.length);
+  }
+
+  private byId(id: number | null): Player | undefined {
+    return id === null ? undefined : this.team.find((p) => p.id === id);
   }
 
   /** Verifica che il target più alto estraibile sia raggiungibile con la massima velocità di rilascio ammessa. */
   targetReachable(): boolean {
-    const v = releaseSpeed(this.config.gravity, this.controller.sampler.max, this.config.juggle.releaseHeight);
+    const v = releaseSpeed(this.config.gravity, this.team[0].controller.sampler.max, this.config.juggle.releaseHeight);
     return v > 0 && v <= this.config.juggle.maxReleaseSpeed;
+  }
+
+  private sendAll(e: Parameters<Player['send']>[0]): void {
+    for (const p of this.team) p.send(e);
   }
 
   start(): void {
     if (this.state === 'ready' && !this.targetReachable()) {
-      this.send({ type: 'FAULT', reason: 'targetUnreachable' });
+      this.sendAll({ type: 'FAULT', reason: 'targetUnreachable' });
       return;
     }
-    this.send({ type: 'START' });
+    this.sendAll({ type: 'START' });
   }
 
   pause(): void {
-    this.send({ type: 'PAUSE' });
+    this.sendAll({ type: 'PAUSE' });
   }
 
-  /** Reset esplicito: riporta solver, controllore, macchina e telemetria allo stato iniziale. */
+  /** Reset esplicito: riporta solver, controllori, macchine e telemetria allo stato iniziale (stesso N). */
   reset(): void {
-    this.send({ type: 'RESET' });
+    this.sendAll({ type: 'RESET' });
     this.resetPhysics();
   }
 
+  /** Giunti del root e braccia a riposo per collocare gli uomini nelle pose `poses` (modello di squadra). */
+  private placementJoints(players: readonly Player[], poses: readonly PlanarPose[]): Record<string, number> {
+    const out: Record<string, number> = {};
+    players.forEach((p, i) => {
+      const pr = p.prefix;
+      out[`${pr}root_x`] = poses[i].x;
+      out[`${pr}root_y`] = poses[i].y;
+      out[`${pr}root_yaw`] = poses[i].yaw;
+      for (const [k, v] of Object.entries(restArmJoints(this.config))) out[pr + k] = v;
+    });
+    return out;
+  }
+
   private resetPhysics(): void {
-    // Il pallone parte fermo sopra il punto ideale di ricezione della posa iniziale.
-    this.engine.reset(this.config.ball.initialHeight, this.idealOffset.x, this.idealOffset.y);
-    // Braccia nella posa di riposo: nella posa zero del modello le mani compenetrerebbero le cosce.
-    this.engine.setInitialPose(restArmJoints(this.config));
-    this.controller.reset();
-    this.ik.reset();
-    if (this.armSolver) this.armSolver.gripLoad = { x: 0, y: 0, z: 0 };
+    const e = this.engineRef;
+    const n = this.team.length;
+    this.rng = this.fixedRng ? this.rng : mulberry32(this.passSeed);
+    this.interceptorId = null;
+    this.throwerId = null;
+    this.landing = null;
+    if (n === 1) {
+      // Modalità singola: il pallone parte fermo sopra il punto ideale di ricezione della posa iniziale.
+      this.destinationId = null;
+      e.reset(this.config.ball.initialHeight, this.idealOffset.x, this.idealOffset.y);
+      // Braccia nella posa di riposo: nella posa zero del modello le mani compenetrerebbero le cosce.
+      e.setInitialPose(restArmJoints(this.config));
+    } else {
+      // Squadra: tutti in formazione; il primo pallone cade sopra il punto di ricezione di un uomo estratto.
+      const slots = formationSlots(n);
+      const dest = pickDestination(this.team.map((p) => p.id), this.rng);
+      const k = this.team.findIndex((p) => p.id === dest);
+      const at = slotIdealPoint(slots[k], this.idealOffset);
+      this.destinationId = dest;
+      e.reset(this.config.ball.initialHeight, at.x, at.y, this.placementJoints(this.team, slots));
+    }
+    for (const p of this.team) p.resetState();
     this.telemetry.clear();
-    this.feet = 'none';
     this.timeToCatch = Infinity;
-    this.graspDisturbance = { x: 0, y: 0, z: 0 };
     this.cycle = null;
     this.lastCycle = null;
     this.regionsGroundedLogged = 0;
     this.flightAssistViolations = 0;
     this.gripForceLimitHits = 0;
     this.lostBallForceViolations = 0;
+    this.exclusivityViolations = 0;
+    this.gripRefusals = 0;
     this.suspendedTicks = 0;
     for (const k of Object.keys(this.lossCounts) as LossReason[]) this.lossCounts[k] = 0;
-    this.motion.reset(this.root.measuredPose());
-    this.interceptPlan = null;
-    this.posture = 'receive';
     this.generation = 1;
+    this.lostGeneration = 0;
     this.lastDrift = null;
-    // Il reset esplicito riporta anche la modalità automatica (comportamento predefinito deterministico).
-    this.mode = 'auto';
-    this.manualIntent = { kind: 'stop', heading: { mode: 'hold' } };
+    this.passes = 0;
+    this.passesToOthers = 0;
+    this.receivedByDestination = 0;
+    this.receptions.length = 0;
   }
 
-  /** Moto di riferimento del bacino nel suo riferimento, per il posizionamento dei piedi. */
-  private gaitMotion(): GaitMotion {
-    const o = this.motion.output;
-    if (!o) return { vx: 0, vy: 0, wz: 0 };
-    const v = worldToLocal({ x: o.twist.vx, y: o.twist.vy }, o.pose.yaw);
-    return { vx: v.x, vy: v.y, wz: o.twist.wz };
-  }
-
-  private recordBallEvent(event: BallEvent['event'], reason?: string): void {
+  /**
+   * Cambia il numero di uomini (valore qualsiasi dall'interfaccia, normalizzato in [1, MAX_PLAYERS]).
+   * Le identità restano stabili: si aggiungono o tolgono gli uomini con identità più alta. Il modello del
+   * solver è ricompilato con il nuovo numero di atleti; la formazione (cerchio di circonferenza ≈ 5 m × N)
+   * è ricalcolata per tutti.
+   * - Prima dell'avvio (o dopo un arresto) tutti sono collocati direttamente in formazione.
+   * - Durante l'esecuzione o in pausa lo stato fisico di chi resta, del pallone e del deposito è
+   *   trasferito nel nuovo modello; chi resta raggiunge il nuovo posto camminando; i nuovi uomini
+   *   compaiono fuori dal cerchio, lontani dagli altri, e lo raggiungono a loro volta. Se chi aveva la
+   *   palla in mano viene tolto la presa si scioglie e la palla cade libera (gli altri la inseguono come
+   *   sempre); se viene tolto il destinatario o il ricevitore i ruoli vengono ricalcolati al tick seguente.
+   * Restituisce il numero effettivo di uomini.
+   */
+  setPlayerCount(value: unknown): number {
+    const n = normalizePlayerCount(value, this.team.length);
+    if (n === this.team.length) return n;
+    const old = this.engineRef;
+    const state = this.state;
+    const live = state === 'running' || state === 'paused';
+    const ids = Array.from({ length: n }, (_, i) => i + 1);
+    const engine = new PhysicsEngine(this.mj, buildTeamXml(this.baseXml, ids), ids.map(athletePrefix));
+    const slots = formationSlots(n);
+    const survivors = this.team.filter((p) => p.id <= n);
+    const removed = this.team.filter((p) => p.id > n);
+    const selectedId = this.sel.id;
+    // Pose di comparsa dei nuovi uomini: fuori dal cerchio, lontani da chi c'è già.
+    const occupied = survivors.map((p) => rootPose(old, p.prefix));
+    const added: Player[] = [];
+    const spawn: PlanarPose[] = [];
+    for (let id = this.team.length + 1; id <= n; id++) {
+      const slot = slots[id - 1];
+      const pose = live ? spawnPose(slot, occupied) : slot;
+      occupied.push(pose);
+      spawn.push(pose);
+      added.push(this.createPlayer(engine, id, undefined, pose, n));
+    }
+    if (live) {
+      engine.reset(undefined, undefined, undefined, this.placementJoints(added, spawn));
+      engine.adoptState(old);
+    }
+    for (const p of removed) p.dispose();
+    this.team = [...survivors, ...added];
+    for (const p of this.team) p.logPlayer = n > 1 || p.id > 1;
+    this.engineRef = engine;
+    this.team.forEach((p, i) => p.bind(engine, i));
+    old.dispose();
+    this.rebuilds++;
+    this.selected = Math.max(0, this.team.findIndex((p) => p.id === selectedId));
+    for (const p of added) {
+      p.send({ type: 'LOADED' });
+      // Gli uomini nuovi entrano nello stato della squadra (in pausa riprenderanno con gli altri).
+      if (live) p.send({ type: 'START' });
+      if (state === 'paused') p.send({ type: 'PAUSE' });
+      p.resetState();
+    }
+    if (!live) {
+      // Nessuna partita in corso: tutti direttamente in formazione, come dopo un reset.
+      const top = state;
+      this.resetPhysics();
+      if (top === 'halted' || top === 'error') for (const p of added) p.send({ type: 'FAULT', reason: 'targetUnreachable' });
+    } else {
+      if (removed.some((p) => p.id === this.interceptorId)) this.interceptorId = null;
+      if (removed.some((p) => p.id === this.destinationId)) this.destinationId = null;
+      if (removed.some((p) => p.id === this.throwerId)) this.throwerId = null;
+      // Chi resta mantiene il proprio piano di rilancio solo se il destinatario esiste ancora.
+      for (const p of this.team) if (p.controller.throwTarget && this.destinationId === null) p.controller.throwTarget = null;
+      if (this.cycle && this.cycle.thrower !== undefined && this.cycle.thrower > n) this.cycle.thrower = undefined;
+    }
     this.telemetry.ballEvents.push({
-      tick: this.engine.tick,
-      time: this.engine.time,
+      tick: engine.tick,
+      time: engine.time,
+      generation: this.generation,
+      event: 'formation',
+      players: n,
+      position: engine.ballPosition(),
+    });
+    return n;
+  }
+
+  private recordBallEvent(event: BallEvent['event'], reason?: string, extra: Partial<BallEvent> = {}): void {
+    this.telemetry.ballEvents.push({
+      tick: this.engineRef.tick,
+      time: this.engineRef.time,
       generation: this.generation,
       event,
       reason,
-      position: this.engine.ballPosition(),
+      position: this.engineRef.ballPosition(),
+      ...extra,
     });
   }
 
-  /** Palla persa: presa e forze disattivate, piano di presa e ciclo in corso abbandonati. */
-  private onBallLost(): void {
-    const e = this.engine;
+  /** Palla persa (una volta per generazione): presa e forze disattivate, ciclo in corso abbandonato. */
+  private onBallLost(reason: LossReason): void {
+    const e = this.engineRef;
     e.setGrip(false);
     e.setBallExternalForce({ x: 0, y: 0, z: 0 });
     // Da qui il pallone è libero: rimbalzi e urti con i parametri di un pallone da pallavolo.
     e.setBallLoose(true);
-    this.controller.abandonBall();
-    if (this.armSolver) this.armSolver.gripLoad = { x: 0, y: 0, z: 0 };
-    this.graspDisturbance = { x: 0, y: 0, z: 0 };
     const c = this.cycle;
     if (c) {
       if (c.inFlight) this.closeCycle(e.tick, true);
       this.cycle = null;
     }
-    const reason = this.actor.getSnapshot().context.lossReason ?? 'missed';
     this.lossCounts[reason]++;
     this.recordBallEvent('lost', reason);
+  }
+
+  /** Palla persa per un uomo: il suo controllore abbandona piano di presa e riferimenti del ciclo. */
+  private onPlayerLost(p: Player): void {
+    p.controller.abandonBall();
+    if (p.armSolver) p.armSolver.gripLoad = { x: 0, y: 0, z: 0 };
+    p.graspDisturbance = { x: 0, y: 0, z: 0 };
   }
 
   /** Palle perse per motivo dall'ultimo reset. */
@@ -416,103 +646,143 @@ export class Simulation {
   /**
    * Confine di respawn: la palla persa resta nel mondo e continua il suo moto (stato fisico passato a
    * un corpo del deposito dei palloni a terra); il corpo `pallone` diventa la nuova palla, nuova
-   * generazione, ferma sopra il punto ideale corrente, a una quota da cui la caduta fino alla quota
-   * di presa dura `respawnFallTime`. Atleta, tempo globale e storico non cambiano.
+   * generazione, ferma sopra un punto di ricezione, a una quota da cui la caduta fino alla quota di presa
+   * dura `respawnFallTime`. Modalità singola: sopra il punto ideale corrente dell'atleta; squadra: sopra
+   * il punto di ricezione in formazione di un destinatario estratto. Atleti, tempo globale e storico non cambiano.
    */
   private respawnBall(): void {
     const j = this.config.juggle;
     const t = this.config.ball.respawnFallTime;
     const z = j.catchHeight + 0.5 * this.config.gravity * t * t;
-    const retiredAs = this.engine.retireBall(this.generation);
+    const retiredAs = this.engineRef.retireBall(this.generation);
     this.recordBallEvent('retired', retiredAs ?? undefined);
-    this.engine.respawnBall({ x: this.controller.axis.x, y: this.controller.axis.y, z });
-    this.controller.abandonBall();
+    let at: PlanarVector;
+    if (this.team.length === 1) {
+      at = this.team[0].controller.axis;
+    } else {
+      const dest = pickDestination(this.team.map((p) => p.id), this.rng);
+      this.destinationId = dest;
+      at = slotIdealPoint(formationSlots(this.team.length)[this.team.findIndex((p) => p.id === dest)], this.idealOffset);
+    }
+    this.engineRef.respawnBall({ x: at.x, y: at.y, z });
+    for (const p of this.team) p.controller.abandonBall();
     this.cycle = null;
     this.suspendedTicks = 0;
     this.generation++;
+    this.interceptorId = null;
+    this.throwerId = null;
     this.recordBallEvent('respawned');
-    this.send({ type: 'BALL_RESPAWNED', generation: this.generation });
+    this.sendAll({ type: 'BALL_RESPAWNED', generation: this.generation });
   }
 
-  /** Centro della sfera della testa (0,10 m lungo l'asse locale z del corpo `testa`). */
-  private headCenter(): Vec3 {
-    const p = this.engine.bodyPosition(this.head);
-    const R = this.engine.bodyRotation(this.head);
-    return { x: p.x + R[2] * 0.1, y: p.y + R[5] * 0.1, z: p.z + R[8] * 0.1 };
+  /** Indice dell'uomo che gestisce la palla (fasi contact/push/release), -1 se nessuno. */
+  private handlerIndex(): number {
+    const e = this.engineRef;
+    const holder = e.gripHolder;
+    if (holder >= 0) return holder;
+    let found = -1;
+    for (let i = 0; i < this.team.length; i++) {
+      if (HANDLING.includes(this.team[i].phase)) {
+        if (found >= 0) return found; // più di un uomo in gestione: vince il primo (violazione contata nel tick)
+        found = i;
+      }
+    }
+    return found;
   }
 
-  private armMeasure(i: number) {
-    const a = this.armJoints[i];
-    const q = this.engine.qpos();
-    const v = this.engine.qvel();
-    const [abd, flex, rot, elbow] = a.q.map((k) => q[k]);
-    const [abdRate, flexRate, rotRate, elbowRate] = a.v.map((k) => v[k]);
-    return { abd, flex, rot, elbow, abdRate, flexRate, rotRate, elbowRate };
+  /** Punto ideale di ricezione corrente di un uomo, dalla posa misurata. */
+  private idealPointOf(p: Player): PlanarVector {
+    return bodyPointToWorld(p.root.measuredPose(), this.idealOffset);
+  }
+
+  /**
+   * Ricevitore della palla in volo (squadra): il più vicino al punto di ricaduta stimato, con
+   * spareggio deterministico e isteresi; non cambia più quando il ricevitore corrente ha già le
+   * braccia in ricezione. Con la palla in mano il ricevitore è chi la gestisce.
+   */
+  private updateInterceptor(p: Vec3, v: Vec3, handler: number): void {
+    const cfg = this.config;
+    if (this.lostGeneration === this.generation) {
+      this.interceptorId = null;
+      this.landing = null;
+      return;
+    }
+    const t = descendingRootTime(p.z, v.z, cfg.juggle.catchHeight, cfg.gravity);
+    this.landing = Number.isFinite(t) ? { x: p.x + v.x * t, y: p.y + v.y * t } : null;
+    if (handler >= 0) {
+      this.interceptorId = this.team[handler].id;
+      return;
+    }
+    if (!this.landing) return;
+    const cur = this.byId(this.interceptorId);
+    const locked = cur && (cur.phase === 'raising' || cur.phase === 'anticipate');
+    if (locked) return;
+    this.interceptorId = selectInterceptor(
+      this.team.map((pl) => ({ id: pl.id, point: this.idealPointOf(pl) })),
+      this.landing,
+      cur ? cur.id : null,
+      INTERCEPTOR_MARGIN,
+    );
   }
 
   /** Esegue un passo fisso se lo stato è `running`. Restituisce false se non avanza. */
   tick(): boolean {
     if (this.state !== 'running') return false;
     const t0 = now();
-    const e = this.engine;
+    const e = this.engineRef;
     const cfg = this.config;
+    const team = this.team;
+    const n = team.length;
     const contacts = e.observeContacts(true);
     this.lastContacts.length = 0;
     this.lastContacts.push(...contacts.samples);
     let p = e.ballPosition();
     let v = e.ballVelocity();
-    const head = e.headTop();
-    const pose = this.root.measuredPose();
-    const phaseBefore = this.phase ?? 'raising';
-    const on = (f: string) => contacts.samples.some((c) => (c.bodyA === f && c.bodyB === 'world') || (c.bodyB === f && c.bodyA === 'world'));
-    const fl = on(this.footBodies.sx);
-    const fr = on(this.footBodies.dx);
-    this.feet = fl && fr ? 'both' : fl ? 'sx' : fr ? 'dx' : 'none';
     this.timeToCatch = ballisticTimeTo(p.z, v.z, cfg.juggle.catchHeight, cfg.gravity);
     const gait = gaitAt(e.time, cfg.athlete);
-    // Moto del bacino per il passo: riferimento del tick precedente (integrato una volta per tick).
-    const gaitMotion = this.gaitMotion();
-    const input = (phase: JugglePhase): ControllerInput => ({
-      tick: e.tick,
-      time: e.time,
-      phase,
-      ballPosition: p,
-      ballVelocity: v,
-      contacts,
-      shoulderLeft: e.bodyPosition(this.shoulderL),
-      shoulderRight: e.bodyPosition(this.shoulderR),
-      headTop: head,
-      headCenter: this.headCenter(),
-      armPhaseStart: this.actor.getSnapshot().context.armStartTick * cfg.dt,
-      torsoRotation: e.bodyRotation(this.torso),
-      graspDisturbance: this.graspDisturbance,
-      armLeft: this.armMeasure(0),
-      armRight: this.armMeasure(1),
-      bodyPose: pose,
-      gaitMotion,
-    });
 
-    if (this.armSolver) this.armSolver.bodyYaw = pose.yaw;
-    // Prima l'osservazione al controllore per la decisione di rilascio, poi la macchina.
-    const pre = this.controller.compute(input(phaseBefore));
-    this.send({
-      type: 'TICK',
-      obs: {
-        tick: e.tick,
-        time: e.time,
-        ballZ: p.z,
-        ballVz: v.z,
-        handBall: contacts.handBall,
-        grip: e.gripActive,
-        ballFloor: contacts.ballFloor,
-        releaseReady: pre.releaseReady,
-        timeToCatch: this.timeToCatch,
-        // Piano d'inseguimento del tick precedente (1 passo di ritardo): con pallone destinato a essere
-        // irraggiungibile le braccia non risalgono e restano nell'oscillazione della corsa.
-        catchUnreachable: this.interceptPlan?.status === 'unreachable',
-        gait: { support: gait.support, stanceProgress: gait.stanceProgress },
-      },
+    // Ruoli all'inizio del tick (dallo stato del tick precedente).
+    const handlerBefore = n > 1 ? this.handlerIndex() : -1;
+    if (n > 1) this.updateInterceptor(p, v, handlerBefore);
+    const interceptorIdx = n > 1 ? team.findIndex((pl) => pl.id === this.interceptorId) : 0;
+    // Contatto mani-pallone «valido» (che avvia la gestione): solo chi gestisce la palla o, con la palla
+    // libera, il ricevitore. Gli urti degli altri restano urti fisici (il pallone rimbalza), senza presa.
+    const own = (i: number) => (n === 1 ? contacts.handBall : (contacts.handBallBy?.[i] ?? 0) > 0);
+    const allowed = (i: number) => n === 1 || (handlerBefore >= 0 ? i === handlerBefore : i === interceptorIdx);
+    const handBall = team.map((_, i) => own(i) && allowed(i));
+
+    const poses = team.map((pl) => pl.root.measuredPose());
+    const phaseBefore = team.map((pl) => pl.phase ?? 'raising');
+    const gaitMotion = team.map((pl) => pl.gaitMotion());
+    const pre = team.map((pl, i) => {
+      pl.updateFeet(contacts);
+      if (pl.armSolver) pl.armSolver.bodyYaw = poses[i].yaw;
+      // Prima l'osservazione al controllore per la decisione di rilascio, poi la macchina.
+      return pl.controller.compute(pl.input(phaseBefore[i], { p, v }, contacts, poses[i], gaitMotion[i]));
     });
+    const heldByOther = (i: number) =>
+      n > 1 && handlerBefore >= 0 && handlerBefore !== i && (own(handlerBefore) || e.gripActiveFor(handlerBefore));
+    team.forEach((pl, i) =>
+      pl.send({
+        type: 'TICK',
+        obs: {
+          tick: e.tick,
+          time: e.time,
+          ballZ: p.z,
+          ballVz: v.z,
+          handBall: handBall[i],
+          grip: n === 1 ? e.gripActive : e.gripActiveFor(i),
+          ballFloor: contacts.ballFloor,
+          releaseReady: pre[i].releaseReady,
+          timeToCatch: this.timeToCatch,
+          // Piano d'inseguimento del tick precedente (1 passo di ritardo): con pallone destinato a essere
+          // irraggiungibile le braccia non risalgono e restano nell'oscillazione della corsa.
+          catchUnreachable: pl.interceptPlan?.status === 'unreachable',
+          gait: { support: gait.support, stanceProgress: gait.stanceProgress },
+          ...(n > 1 ? { ballHeld: heldByOther(i), standDown: i !== interceptorIdx && i !== handlerBefore } : {}),
+        },
+      }),
+    );
     if (this.state !== 'running') {
       e.setGrip(false);
       e.setBallExternalForce({ x: 0, y: 0, z: 0 });
@@ -520,57 +790,119 @@ export class Simulation {
       return false;
     }
     // Ciclo di vita della palla: perdita (presa e forze off) e, a terra dopo l'attesa, nuova palla.
-    if (this.phase === 'recover' && phaseBefore !== 'recover') this.onBallLost();
-    const recovery = recoveryPhase(this.actor.getSnapshot().value);
-    if (recovery === 'grounded' && this.regionsGroundedLogged !== this.generation) {
+    let lostReason: LossReason | null = null;
+    team.forEach((pl, i) => {
+      if (pl.phase === 'recover' && phaseBefore[i] !== 'recover') {
+        this.onPlayerLost(pl);
+        lostReason ??= pl.actor.getSnapshot().context.lossReason ?? 'missed';
+      }
+    });
+    if (lostReason && this.lostGeneration !== this.generation) {
+      this.lostGeneration = this.generation;
+      this.onBallLost(lostReason);
+    }
+    const recoveries = team.map((pl) => pl.recovery);
+    if (recoveries.includes('grounded') && this.regionsGroundedLogged !== this.generation) {
       this.regionsGroundedLogged = this.generation;
       this.recordBallEvent('grounded');
     }
-    if (recovery === 'respawn') {
+    if (recoveries.includes('respawn') && !recoveries.includes('dropping') && !recoveries.includes('grounded')) {
       this.respawnBall();
       p = e.ballPosition();
       v = e.ballVelocity();
       this.timeToCatch = ballisticTimeTo(p.z, v.z, cfg.juggle.catchHeight, cfg.gravity);
+      if (n > 1) this.updateInterceptor(p, v, -1);
     }
-    const phase = this.phase ?? 'raising';
-    const axis = { ...this.controller.axis };
-    const out = phase === phaseBefore ? pre : this.controller.compute(input(phase), true);
+    const phases = team.map((pl) => pl.phase ?? 'raising');
+    // Assi prima del ricalcolo (errore orizzontale alla ricezione, come nella modalità singola).
+    const axes = team.map((pl) => ({ ...pl.controller.axis }));
+    // Nuovo rilancio: al primo contatto del ciclo si estrae il destinatario (lanciatore incluso).
+    team.forEach((pl, i) => {
+      if (phases[i] !== 'contact' || phaseBefore[i] === 'contact') return;
+      this.passes++;
+      this.throwerId = pl.id;
+      if (n > 1) {
+        const dest = pickDestination(team.map((q) => q.id), this.rng);
+        this.destinationId = dest;
+        if (dest !== pl.id) this.passesToOthers++;
+        const k = team.findIndex((q) => q.id === dest);
+        pl.controller.throwTarget = slotIdealPoint(formationSlots(n)[k], this.idealOffset);
+        this.recordBallEvent('pass', undefined, { thrower: pl.id, destination: dest });
+      } else {
+        pl.controller.throwTarget = null;
+      }
+    });
+    const outs = team.map((pl, i) =>
+      phases[i] === phaseBefore[i] ? pre[i] : pl.controller.compute(pl.input(phases[i], { p, v }, contacts, poses[i], gaitMotion[i]), true),
+    );
+    const handler = n > 1 ? this.handlerIndex() : 0;
+    if (n > 1 && team.filter((pl) => HANDLING.includes(pl.phase)).length > 1) this.exclusivityViolations++;
+    const lost = this.lostGeneration === this.generation;
+    const interceptNow = n > 1 ? team.findIndex((pl) => pl.id === this.interceptorId) : 0;
 
-    // --- Locomozione: politica dalla postura, intenzione (inseguimento o manuale), un passo per tick.
-    this.posture = postureFor(phase);
-    const base = cfg.locomotion.policies[this.posture];
-    const free = isFreePhase(phase) && !contacts.handBall;
-    this.interceptPlan =
-      this.mode === 'auto' && free
-        ? planIntercept({
-            ballPosition: p,
-            ballVelocity: v,
-            catchHeight: cfg.juggle.catchHeight,
-            gravity: cfg.gravity,
-            pose: this.motion.reference,
-            idealOffset: this.idealOffset,
-            limits: base.limits,
-            arriveRadius: cfg.locomotion.arriveRadius,
-          })
-        : null;
-    const policy: MotionPolicy = this.mode === 'manual' ? { ...base, limits: cfg.locomotion.manual } : base;
-    const intent: MotionIntent =
-      this.mode === 'manual' ? this.manualIntent : (this.interceptPlan?.intent ?? { kind: 'stop', heading: { mode: 'hold' } });
-    const motion: MotionOutput = this.motion.update(e.tick, pose, applyPolicy(intent, policy), policy.limits, cfg.dt);
-    Object.assign(out.command.jointTargets, this.root.commands(motion));
+    // --- Locomozione: politica dalla postura, intenzione (ruolo o manuale), un passo per tick per uomo.
+    const slots = n > 1 ? formationSlots(n) : null;
+    team.forEach((pl, i) => {
+      const phase = phases[i];
+      pl.posture = postureFor(phase);
+      const base = cfg.locomotion.policies[pl.posture];
+      const free = isFreePhase(phase) && !handBall[i];
+      const chasing = n === 1 || (i === interceptNow && !lost);
+      pl.interceptPlan =
+        pl.mode === 'auto' && free && chasing
+          ? planIntercept({
+              ballPosition: p,
+              ballVelocity: v,
+              catchHeight: cfg.juggle.catchHeight,
+              gravity: cfg.gravity,
+              pose: pl.motion.reference,
+              idealOffset: this.idealOffset,
+              limits: base.limits,
+              arriveRadius: cfg.locomotion.arriveRadius,
+            })
+          : null;
+      const policy: MotionPolicy = pl.mode === 'manual' ? { ...base, limits: cfg.locomotion.manual } : base;
+      let intent: MotionIntent;
+      if (pl.mode === 'manual') {
+        intent = pl.manualIntent;
+        pl.intentKind = 'manual';
+      } else if (pl.interceptPlan) {
+        intent = pl.interceptPlan.intent;
+        pl.intentKind = 'intercept';
+      } else if (slots && !chasing) {
+        // Formazione: raggiungi (o mantieni) il proprio posto guardando il centro.
+        const s = slots[i];
+        intent = { kind: 'goTo', target: { x: s.x, y: s.y }, arriveRadius: cfg.locomotion.arriveRadius, heading: { mode: 'yaw', yaw: s.yaw } };
+        pl.intentKind = 'formation';
+      } else {
+        intent = { kind: 'stop', heading: { mode: 'hold' } };
+        pl.intentKind = 'stop';
+      }
+      const motion: MotionOutput = pl.motion.update(e.tick, poses[i], applyPolicy(intent, policy), policy.limits, cfg.dt);
+      const targets = pl.prefixed(outs[i].command.jointTargets);
+      Object.assign(targets, pl.root.commands(motion));
+      e.applyActuation({ tick: outs[i].command.tick, jointTargets: targets });
+    });
 
-    e.applyActuation(out.command);
-    // La presa si attiva solo su contatto reale rilevato dal solver e resta solo in contact/push.
-    e.setGrip(out.grip && (e.gripActive || contacts.handBall));
+    // La presa si attiva solo su contatto reale rilevato dal solver e resta solo in contact/push;
+    // è esclusiva (un solo vincolo attivo, solo per chi gestisce la palla).
+    team.forEach((_, i) => {
+      const want = outs[i].grip && ((n === 1 ? e.gripActive : e.gripActiveFor(i)) || handBall[i]);
+      if (!want) e.setGrip(false, i);
+      else if (!e.setGrip(true, i)) this.gripRefusals++;
+    });
+    const holder = e.gripHolder;
+    const holderPhase = holder >= 0 ? phases[holder] : handler >= 0 ? phases[handler] : null;
     // Assistenza orizzontale solo con presa attiva in contact/push; altrimenti forza esterna nulla.
-    const assist = e.gripActive && (phase === 'contact' || phase === 'push') ? out.horizontalAssist : { x: 0, y: 0, z: 0 };
+    const assist =
+      holder >= 0 && (phases[holder] === 'contact' || phases[holder] === 'push') ? outs[holder].horizontalAssist : { x: 0, y: 0, z: 0 };
     e.setBallExternalForce(assist);
     const assistMag = Math.hypot(assist.x, assist.y);
     if (this.cycle && !this.cycle.inFlight) this.cycle.assistImpulse += assistMag * cfg.dt;
     const external = e.ballExternalForce();
-    if ((e.gripActive || external.x || external.y || external.z) && !(phase === 'contact' || phase === 'push')) {
+    if ((e.gripActive || external.x || external.y || external.z) && !(holderPhase === 'contact' || holderPhase === 'push')) {
       this.flightAssistViolations++;
-      if (phase === 'recover') this.lostBallForceViolations++;
+      if (lost || (n === 1 && holderPhase === 'recover')) this.lostBallForceViolations++;
     }
     // Dopo il rilascio il contatto mani-pallone torna attivo appena le superfici sono separate
     // (o al più dopo 20 ms), così la compenetrazione residua non aggiunge spinta.
@@ -583,7 +915,8 @@ export class Simulation {
     }
     // Palloni persi già passati al deposito: moto libero con la sola resistenza dell'aria.
     e.applyGroundBallDrag(cfg.ball.airDensity, cfg.ball.dragCoefficient, cfg.ball.radius);
-    const gripThisTick = e.gripActive;
+    const gripBy = e.gripHolder;
+    const gripThisTick = gripBy >= 0;
     const preBad = e.findNonFinite();
     const warnBefore = e.instabilityWarnings().count;
     if (!preBad) e.step();
@@ -591,21 +924,24 @@ export class Simulation {
     // Limite di forza della presa, misurato dall'accelerazione calcolata dal solver.
     const fBall = e.ballNonGravityForce();
     const fMag = Math.hypot(fBall.x, fBall.y, fBall.z);
-    // Disturbo orizzontale del vincolo di presa (forza non gravitazionale meno l'assistenza applicata).
-    this.graspDisturbance = gripThisTick ? { x: fBall.x - assist.x, y: fBall.y - assist.y, z: 0 } : { x: 0, y: 0, z: 0 };
-    // Carico delle mani per il feedforward dell'IK: forza del vincolo di presa e dei contatti sul pallone.
-    if (this.armSolver) {
-      this.armSolver.gripLoad =
-        gripThisTick || contacts.handBall ? { x: fBall.x - assist.x, y: fBall.y - assist.y, z: fBall.z } : { x: 0, y: 0, z: 0 };
-    }
+    team.forEach((pl, i) => {
+      const mine = gripBy === i;
+      // Disturbo orizzontale del vincolo di presa (forza non gravitazionale meno l'assistenza applicata).
+      pl.graspDisturbance = mine ? { x: fBall.x - assist.x, y: fBall.y - assist.y, z: 0 } : { x: 0, y: 0, z: 0 };
+      // Carico delle mani per il feedforward dell'IK: forza del vincolo di presa e dei contatti sul pallone.
+      if (pl.armSolver) {
+        pl.armSolver.gripLoad = mine || handBall[i] ? { x: fBall.x - assist.x, y: fBall.y - assist.y, z: fBall.z } : { x: 0, y: 0, z: 0 };
+      }
+    });
     if (gripThisTick && fMag > cfg.juggle.gripForceLimit) {
       e.setGrip(false);
       e.setBallExternalForce({ x: 0, y: 0, z: 0 });
       this.gripForceLimitHits++;
-      if (typeof process !== 'undefined' && process.env?.DEBUG_GRIP) console.log('gripLimit', e.tick, phase, fMag.toFixed(0));
+      if (typeof process !== 'undefined' && process.env?.DEBUG_GRIP) console.log('gripLimit', e.tick, holderPhase, fMag.toFixed(0));
     }
-    this.trackCycle(phase, contacts.handBall, gripThisTick, fMag, p, v, axis, pose);
-    this.telemetry.countStates(this.paths);
+    const catcher = handBall.findIndex(Boolean);
+    this.trackCycle(phases, catcher, gripThisTick, fMag, p, v, axes, poses, handler, lost);
+    for (const pl of team) this.telemetry.countStates(pl.paths);
 
     const warn = e.instabilityWarnings();
     const bad =
@@ -615,62 +951,75 @@ export class Simulation {
     if (bad) {
       e.setGrip(false);
       e.setBallExternalForce({ x: 0, y: 0, z: 0 });
-      this.send({ type: 'DIVERGED', message: `Valore non finito nel solver: ${bad} (tick ${e.tick})` });
+      this.sendAll({ type: 'DIVERGED', message: `Valore non finito nel solver: ${bad} (tick ${e.tick})` });
     }
     const c = this.cycle;
     const contactDuration =
       c && c.firstContactTick >= 0 && !c.inFlight ? (c.lastContactTick - c.firstContactTick + 1) * cfg.dt : 0;
+    const s = this.sel;
+    const si = this.selected;
+    const axisRef = n === 1 ? axes[0] : (axes[interceptNow] ?? axes[si]);
+    const out = s.motion.output;
     this.telemetry.record({
       tick: e.tick,
       time: e.time,
       ballZ: p.z,
       ballVz: v.z,
-      horizontalError: Math.hypot(p.x - axis.x, p.y - axis.y),
+      horizontalError: Math.hypot(p.x - axisRef.x, p.y - axisRef.y),
       handBallContacts: contacts.handBallCount,
       contactDuration,
-      phase,
+      phase: phases[si],
       state: this.state,
-      locomotion: this.regions.locomotion,
-      ball: this.regions.ball,
-      feet: this.feet,
+      locomotion: s.regionState.locomotion,
+      ball: s.regionState.ball,
+      feet: s.feet,
       targetZ: this.targetZ,
       grip: gripThisTick,
       assistForce: assistMag,
       handForce: gripThisTick || contacts.handBall ? fMag : 0,
-      bodyX: pose.x,
-      bodyY: pose.y,
-      bodyYaw: pose.yaw,
-      bodySpeed: Math.hypot(motion.twist.vx, motion.twist.vy),
-      posture: this.posture,
-      intercept: this.interceptPlan?.status ?? null,
+      bodyX: poses[si].x,
+      bodyY: poses[si].y,
+      bodyYaw: poses[si].yaw,
+      bodySpeed: out ? Math.hypot(out.twist.vx, out.twist.vy) : 0,
+      posture: s.posture,
+      intercept: s.interceptPlan?.status ?? null,
       ballGeneration: this.generation,
+      ...(n > 1 ? { player: s.id, interceptor: this.interceptorId, thrower: this.throwerId } : {}),
     });
     this.finishTickTiming(t0);
     return this.state === 'running';
   }
 
-  /** Generazione per cui è già stato registrato l'arrivo a terra (un evento per palla persa). */
-  private regionsGroundedLogged = 0;
-
   private finishTickTiming(t0: number): void {
     this.telemetry.tickDurationsMs.push(now() - t0);
   }
 
+  /**
+   * Metriche del ciclo «contatto → volo → contatto successivo» (di chiunque). Nella modalità singola
+   * lanciatore, ricevitore e uomo che gestisce la palla coincidono.
+   */
   private trackCycle(
-    phase: JugglePhase,
-    handBall: boolean,
+    phases: JugglePhase[],
+    catcher: number,
     grip: boolean,
     handForce: number,
     p: Vec3,
     v: Vec3,
-    axis: { x: number; y: number },
-    pose: PlanarPose,
+    axes: { x: number; y: number }[],
+    poses: PlanarPose[],
+    handler: number,
+    lost: boolean,
   ): void {
-    const tick = this.engine.tick;
-    if (phase === 'recover') return; // palla persa: ciclo già chiuso, nessuna metrica fino alla nuova palla
+    const tick = this.engineRef.tick;
+    const team = this.team;
+    const n = team.length;
+    if (lost || (n === 1 && phases[0] === 'recover')) return; // palla persa: ciclo già chiuso, nessuna metrica fino alla nuova palla
+    const handBall = catcher >= 0;
     if (handBall && (!this.cycle || this.cycle.inFlight)) {
       // Nuovo contatto: chiude il volo precedente (con apice e precisione dell'inseguimento) e apre un nuovo ciclo.
-      if (this.cycle?.inFlight) this.closeCycle(tick, false, Math.hypot(p.x - axis.x, p.y - axis.y), pose);
+      const ax = axes[catcher];
+      if (this.cycle?.inFlight) this.closeCycle(tick, false, Math.hypot(p.x - ax.x, p.y - ax.y), poses[catcher], team[catcher].id);
+      const who = team[catcher];
       this.cycle = {
         firstContactTick: tick,
         lastContactTick: tick,
@@ -682,7 +1031,7 @@ export class Simulation {
         apex: -Infinity,
         flightAssistTicks: 0,
         inFlight: false,
-        target: this.controller.zTarget,
+        target: who.controller.zTarget,
         restReached: false,
         minPalmZ: Infinity,
         readyAt: NaN,
@@ -690,49 +1039,63 @@ export class Simulation {
         forcedDrift: false,
         recenter: { x: 0, y: 0 },
         releaseVelocityXY: { x: 0, y: 0 },
-        bodyAtRelease: { x: pose.x, y: pose.y },
+        bodyAtRelease: { x: poses[catcher].x, y: poses[catcher].y },
         generation: this.generation,
+        ...(n > 1 ? { thrower: who.id, destination: this.destinationId } : {}),
       };
     }
     const c = this.cycle;
     if (!c) return;
+    const throwerIdx = n === 1 ? 0 : team.findIndex((pl) => pl.id === c.thrower);
+    const thrower = throwerIdx >= 0 ? team[throwerIdx] : null;
+    // Lanciatore tolto durante la gestione: il pallone è libero, il ciclo prosegue come volo.
+    const throwerPhase: JugglePhase = thrower ? phases[throwerIdx] : 'rest';
     if (!c.inFlight) {
       if (handBall || grip) {
         c.lastContactTick = tick;
         c.peakHandForce = Math.max(c.peakHandForce, handForce);
       }
       if (grip) c.gripTicks++;
-      const plan = this.controller.currentPlan;
+      const plan = thrower?.controller.currentPlan;
       if (plan) {
         c.drift = { ...plan.drift };
         c.forcedDrift = plan.forced;
         c.recenter = { x: plan.vxr - plan.drift.x, y: plan.vyr - plan.drift.y };
       }
-      if (isFreePhase(phase)) {
+      if (isFreePhase(throwerPhase) && (n === 1 || handler < 0 || handler !== throwerIdx)) {
         c.inFlight = true;
         c.releaseSpeed = v.z;
         c.releaseHeight = p.z;
         c.releaseVelocityXY = { x: v.x, y: v.y };
-        c.bodyAtRelease = { x: pose.x, y: pose.y };
+        c.bodyAtRelease = thrower ? { x: poses[throwerIdx].x, y: poses[throwerIdx].y } : c.bodyAtRelease;
+        if (n > 1) c.bodiesAtRelease = Object.fromEntries(team.map((pl, i) => [pl.id, { x: poses[i].x, y: poses[i].y }]));
         this.lastDrift = { ...c.drift };
       }
     } else {
       c.apex = Math.max(c.apex, p.z);
       if (grip) c.flightAssistTicks++;
-      if (phase === 'rest') c.restReached = true;
-      if (phase === 'anticipate' && Number.isNaN(c.readyAt)) c.readyAt = this.engine.time;
-      for (const s of this.palmSites) c.minPalmZ = Math.min(c.minPalmZ, this.engine.sitePosition(s).z);
+      if (throwerPhase === 'rest') c.restReached = true;
+      const ri = n === 1 ? 0 : team.findIndex((pl) => pl.id === this.interceptorId);
+      if (ri >= 0 && phases[ri] === 'anticipate' && Number.isNaN(c.readyAt)) c.readyAt = this.engineRef.time;
+      if (thrower) for (const s of thrower.palmSites) c.minPalmZ = Math.min(c.minPalmZ, this.engineRef.sitePosition(s).z);
     }
   }
 
-  private closeCycle(endTick: number, lost: boolean, horizontalError?: number, pose?: PlanarPose): void {
+  private closeCycle(endTick: number, lost: boolean, horizontalError?: number, pose?: PlanarPose, receiver?: number): void {
     const c = this.cycle;
     if (!c || !Number.isFinite(c.apex)) return;
     const dt = this.config.dt;
-    const e = this.engine;
-    const body = pose ?? this.root.measuredPose();
+    const e = this.engineRef;
+    const n = this.team.length;
+    const ref = n === 1 ? this.team[0] : (this.byId(this.interceptorId) ?? this.byId(c.thrower ?? null) ?? this.team[0]);
+    const body = pose ?? ref.root.measuredPose();
     const ball = e.ballPosition();
-    const axis = this.controller.axis;
+    const axis = ref.controller.axis;
+    const start = n > 1 && receiver !== undefined ? (c.bodiesAtRelease?.[receiver] ?? c.bodyAtRelease) : c.bodyAtRelease;
+    if (n > 1 && !lost && receiver !== undefined && c.thrower !== undefined) {
+      if (receiver === c.destination) this.receivedByDestination++;
+      this.receptions.push({ thrower: c.thrower, destination: c.destination ?? null, receiver, tick: endTick });
+    }
     this.lastCycle = this.telemetry.closeCycle({
       target: c.target,
       apex: c.apex,
@@ -749,81 +1112,180 @@ export class Simulation {
       restReached: c.restReached,
       minPalmZ: c.minPalmZ,
       // Il contatto successivo avviene in questo tick: anticipo della posa di ricezione.
-      readyLead: Number.isNaN(c.readyAt) ? 0 : this.engine.time - c.readyAt,
+      readyLead: Number.isNaN(c.readyAt) ? 0 : this.engineRef.time - c.readyAt,
       drift: c.drift,
       forcedDrift: c.forcedDrift,
       releaseVelocityXY: c.releaseVelocityXY,
       effectiveDrift: { x: c.releaseVelocityXY.x - c.recenter.x, y: c.releaseVelocityXY.y - c.recenter.y },
-      bodyTravel: Math.hypot(body.x - c.bodyAtRelease.x, body.y - c.bodyAtRelease.y),
+      bodyTravel: Math.hypot(body.x - start.x, body.y - start.y),
       lost,
       generation: c.generation,
       startTick: c.firstContactTick,
       endTick,
+      ...(n > 1 ? { thrower: c.thrower, destination: c.destination ?? null, receiver: lost ? null : (receiver ?? null) } : {}),
     });
   }
 
   status(): SimulationStatus {
-    const snap = this.actor.getSnapshot();
+    const s = this.sel;
+    const snap = s.actor.getSnapshot();
+    const app = this.actor.getSnapshot();
     const c = this.cycle;
+    const e = this.engineRef;
+    const n = this.team.length;
     // In pausa si mostrano le fasi conservate dalla history (riprese con «Riprendi»).
-    const value = this.state === 'paused' ? pathsToValue(this.pausedPaths) : snap.value;
-    const self = this.lastContacts.filter(isSelfContact);
+    const value = this.state === 'paused' ? pathsToValue(s.pausedPaths) : snap.value;
+    const bodyOf = (name: string) => {
+      try {
+        return e.bodyAthlete[e.bodyId(name)];
+      } catch {
+        return -1;
+      }
+    };
+    const self = this.lastContacts.filter((x) => isSelfContact(x) && (n === 1 || (bodyOf(x.bodyA) === s.index && bodyOf(x.bodyB) === s.index)));
+    const slots = formationSlots(n);
+    const holder = e.gripHolder >= 0 ? e.gripHolder : this.handlerIndex();
     return {
       state: this.state,
       phase: jugglePhase(value),
       ballPhase: ballPhase(value),
       locomotion: locomotionPhase(value),
       activePaths: activePaths(snap.value),
-      historyPaths: this.state === 'paused' ? [...this.pausedPaths] : [],
+      historyPaths: this.state === 'paused' ? [...s.pausedPaths] : [],
       recentTransitions: this.telemetry.transitions.lastN(10),
-      feet: this.feet,
+      feet: s.feet,
       timeToCatch: this.timeToCatch,
       nominalTargetZ: this.nominalTargetZ,
-      tick: this.engine.tick,
-      time: this.engine.time,
-      ballZ: this.engine.ballPosition().z,
+      tick: e.tick,
+      time: e.time,
+      ballZ: e.ballPosition().z,
       targetZ: this.targetZ,
       headReferenceZ: this.headReferenceZ,
-      headZ: this.engine.headTop().z,
+      headZ: e.headTop(s.index).z,
       lastCycle: this.lastCycle,
       currentContactMs: c && !c.inFlight ? (c.lastContactTick - c.firstContactTick + 1) * this.config.dt * 1000 : 0,
-      gripActive: this.engine.gripActive,
+      gripActive: e.gripActive,
       cycles: this.telemetry.cycles.size,
-      fault: snap.context.fault,
-      error: snap.context.errorMessage,
-      gaze: this.controller.gazeFeasible === null ? 'off' : this.controller.gazeFeasible ? 'ok' : 'limit',
+      fault: app.context.fault,
+      error: app.context.errorMessage,
+      gaze: s.controller.gazeFeasible === null ? 'off' : s.controller.gazeFeasible ? 'ok' : 'limit',
       selfContacts: self.length,
-      selfPenetration: self.reduce((w, c) => Math.max(w, -(c.distance ?? 0)), 0),
+      selfPenetration: self.reduce((w, x) => Math.max(w, -(x.distance ?? 0)), 0),
       body: {
-        ...this.root.measuredPose(),
-        speed: Math.hypot(this.motion.velocity.vx, this.motion.velocity.vy),
-        yawRate: this.motion.velocity.wz,
-        posture: this.posture,
-        mode: this.mode,
+        ...s.root.measuredPose(),
+        speed: Math.hypot(s.motion.velocity.vx, s.motion.velocity.vy),
+        yawRate: s.motion.velocity.wz,
+        posture: s.posture,
+        mode: s.mode,
       },
-      idealPoint: { ...this.controller.axis },
-      intercept: this.interceptPlan?.status ?? null,
-      catchPoint: this.interceptPlan?.catchPoint ?? null,
-      bodyTarget: this.interceptPlan?.bodyTarget ?? null,
+      idealPoint: { ...s.controller.axis },
+      intercept: s.interceptPlan?.status ?? null,
+      catchPoint: s.interceptPlan?.catchPoint ?? null,
+      bodyTarget: s.interceptPlan?.bodyTarget ?? null,
       recovery: recoveryPhase(value),
       ballGeneration: this.generation,
-      losses: snap.context.losses,
-      respawns: snap.context.respawns,
-      groundBalls: this.engine.groundBalls().length,
+      losses: n === 1 ? app.context.losses : this.lossCounts.missed + this.lossCounts.floor + this.lossCounts.contactTimeout,
+      respawns: n === 1 ? app.context.respawns : this.generation - 1,
+      groundBalls: e.groundBalls().length,
       lastDrift: this.lastDrift,
-      forcedThrowsPending: this.controller.pendingForcedThrows,
+      forcedThrowsPending: this.team.reduce((k, pl) => k + pl.controller.pendingForcedThrows, 0),
+      playerCount: n,
+      formationRadius: formationRadius(n),
+      selectedPlayer: s.id,
+      interceptor: n === 1 ? 1 : this.interceptorId,
+      destination: n === 1 ? 1 : this.destinationId,
+      thrower: this.throwerId,
+      holder: holder >= 0 ? this.team[holder].id : null,
+      landingPoint: this.landing,
+      passes: this.passes,
+      passesToOthers: this.passesToOthers,
+      receivedByDestination: this.receivedByDestination,
+      players: this.team.map((pl, i) => {
+        const pose = pl.root.measuredPose();
+        return {
+          id: pl.id,
+          ...pose,
+          slot: slots[i],
+          slotDistance: Math.hypot(pose.x - slots[i].x, pose.y - slots[i].y),
+          phase: pl.phase,
+          arms: pl.regionState.arms,
+          ball: pl.regionState.ball,
+          intent: pl.intentKind,
+          intercept: pl.interceptPlan?.status ?? null,
+          selected: i === this.selected,
+          interceptor: n === 1 || pl.id === this.interceptorId,
+          destination: n === 1 || pl.id === this.destinationId,
+          thrower: pl.id === this.throwerId,
+          holder: i === holder,
+        };
+      }),
     };
   }
 
+  /** Pose, posti e ruoli di tutti gli uomini (per la scena, a ogni frame: nessuna allocazione pesante). */
+  teamOverlay(): {
+    id: number;
+    body: PlanarPose;
+    slot: PlanarPose;
+    selected: boolean;
+    interceptor: boolean;
+    destination: boolean;
+    holder: boolean;
+  }[] {
+    const slots = formationSlots(this.team.length);
+    const holder = this.engineRef.gripHolder >= 0 ? this.engineRef.gripHolder : this.handlerIndex();
+    return this.team.map((pl, i) => ({
+      id: pl.id,
+      body: pl.root.measuredPose(),
+      slot: slots[i],
+      selected: i === this.selected,
+      interceptor: pl.id === this.interceptorId,
+      destination: pl.id === this.destinationId,
+      holder: i === holder,
+    }));
+  }
+
+  /** Uomo il cui punto di ricezione guida le guide della scena: ricevitore (squadra) o selezionato. */
+  get focusPlayer(): Player {
+    return this.byId(this.interceptorId) ?? this.sel;
+  }
+
   snapshot(): SimulationSnapshot {
-    return this.engine.snapshot();
+    return this.engineRef.snapshot();
   }
 
   dispose(): void {
-    this.actor.stop();
-    this.ik.dispose();
-    this.engine.dispose();
+    for (const p of this.team) p.dispose();
+    this.engineRef.dispose();
   }
+}
+
+/** Posa planare del root dell'atleta con prefisso `prefix` (posizione del bacino e yaw). */
+function rootPose(engine: PhysicsEngine, prefix: string): PlanarPose {
+  const q = engine.qpos();
+  const m = engine.model;
+  const adr = (n: string) => m.jnt_qposadr[engine.jointId(prefix + n)];
+  const body = engine.bodyId(`${prefix}bacino`);
+  const pos = m.body_pos as Float64Array;
+  return { x: pos[body * 3] + q[adr('root_x')], y: pos[body * 3 + 1] + q[adr('root_y')], yaw: q[adr('root_yaw')] };
+}
+
+/**
+ * Posa di comparsa di un uomo aggiunto durante l'esecuzione: sulla retta centro→posto, fuori dal
+ * cerchio, alla prima distanza libera da tutti gli altri uomini; orientato verso il centro.
+ */
+function spawnPose(slot: PlanarPose, others: readonly PlanarPose[]): PlanarPose {
+  const r = Math.hypot(slot.x, slot.y);
+  const ux = r > 1e-9 ? slot.x / r : -1;
+  const uy = r > 1e-9 ? slot.y / r : 0;
+  let best: PlanarPose = slot;
+  for (let k = 0; k < 12; k++) {
+    const d = r + 1.5 + 0.75 * k;
+    const cand = { x: ux * d, y: uy * d, yaw: slot.yaw };
+    best = cand;
+    if (others.every((o) => Math.hypot(o.x - cand.x, o.y - cand.y) >= SPAWN_CLEARANCE)) break;
+  }
+  return best;
 }
 
 /** Crea e avvia l'attore XState (stato iniziale `loading`), con guard espressi in tick e metri. */

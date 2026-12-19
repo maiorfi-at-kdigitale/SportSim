@@ -8,6 +8,8 @@ import { stateTree } from '../machine/simMachine';
 import { it as t } from '../i18n/it';
 import StateTreeNode from './StateTreeNode.vue';
 import type { MotionIntent } from '../locomotion/planarMotion';
+import { MAX_PLAYERS, MIN_PLAYERS } from '../sim/formation';
+import { playerColor } from '../view/playerColors';
 
 const host = ref<HTMLElement | null>(null);
 const status = shallowRef<RuntimeStatus | null>(null);
@@ -97,6 +99,47 @@ const ballLife = computed(() => {
   return `${t.generation} ${st.ballGeneration} · ${where}`;
 });
 
+// --- Squadra: numero di uomini, uomo selezionato, ruoli ---
+const countInput = ref('1');
+const countMessage = ref<{ kind: 'error' | 'info'; text: string } | null>(null);
+watch(
+  () => s.value?.playerCount,
+  (n) => {
+    if (n !== undefined) countInput.value = String(n);
+  },
+);
+/** Applica il numero di uomini richiesto: i valori non numerici sono rifiutati, gli altri normalizzati. */
+function applyCount(raw: string | number) {
+  const text = String(raw).trim().replace(',', '.');
+  const value = Number(text);
+  if (text === '' || !Number.isFinite(value)) {
+    countMessage.value = { kind: 'error', text: t.playerCountInvalid(MIN_PLAYERS, MAX_PLAYERS) };
+    countInput.value = String(s.value?.playerCount ?? 1);
+    return;
+  }
+  const n = runtime.value?.setPlayerCount(value) ?? 1;
+  countInput.value = String(n);
+  countMessage.value =
+    n !== value ? { kind: 'info', text: t.playerCountAdjusted(n) } : { kind: 'info', text: t.playerCountApplied(n) };
+}
+function stepCount(delta: number) {
+  applyCount((s.value?.playerCount ?? 1) + delta);
+}
+function onSelectPlayer(e: Event) {
+  runtime.value?.selectPlayer(Number((e.target as HTMLSelectElement).value));
+}
+const team = computed(() => s.value?.players ?? []);
+const roleText = (p: NonNullable<RuntimeStatus['players']>[number]) => {
+  const roles: string[] = [];
+  if (p.holder) roles.push(t.roles.holder);
+  else if (p.interceptor) roles.push(t.roles.interceptor);
+  if (p.destination && (s.value?.playerCount ?? 1) > 1) roles.push(t.roles.destination);
+  if (p.thrower && !p.holder) roles.push(t.roles.thrower);
+  if (!roles.length) roles.push(t.roles.formation);
+  return roles.join(' · ');
+};
+const pid = (id: number | null | undefined) => (id === null || id === undefined ? t.none : t.playerLabel(id));
+
 function exportJson() {
   const blob = new Blob([runtime.value?.exportTelemetry() ?? '{}'], { type: 'application/json' });
   const a = document.createElement('a');
@@ -145,6 +188,78 @@ function exportJson() {
         <button type="button" class="secondary" :disabled="!runtime?.sim" @click="exportJson">{{ t.export }}</button>
       </section>
 
+      <section aria-labelledby="team-title" class="team">
+        <h2 id="team-title">{{ t.team }}</h2>
+        <div class="count">
+          <label for="player-count">{{ t.playerCount }}</label>
+          <div class="count-row">
+            <button type="button" class="secondary" data-testid="btn-fewer" :aria-label="t.fewer" :disabled="!runtime?.sim || (s?.playerCount ?? 1) <= MIN_PLAYERS" @click="stepCount(-1)">−</button>
+            <input
+              id="player-count"
+              v-model="countInput"
+              data-testid="player-count"
+              type="number"
+              inputmode="numeric"
+              :min="MIN_PLAYERS"
+              :max="MAX_PLAYERS"
+              step="1"
+              :disabled="!runtime?.sim"
+              aria-describedby="player-count-hint player-count-msg"
+              @change="applyCount(countInput)"
+              @keydown.enter.prevent="applyCount(countInput)"
+            />
+            <button type="button" class="secondary" data-testid="btn-more" :aria-label="t.more" :disabled="!runtime?.sim || (s?.playerCount ?? 1) >= MAX_PLAYERS" @click="stepCount(1)">+</button>
+          </div>
+          <small id="player-count-hint">{{ t.playerCountHint(MIN_PLAYERS, MAX_PLAYERS) }}</small>
+          <p id="player-count-msg" :class="['count-msg', countMessage?.kind]" data-testid="player-count-msg" :role="countMessage?.kind === 'error' ? 'alert' : 'status'" aria-live="polite">
+            {{ countMessage?.text ?? '' }}
+          </p>
+        </div>
+        <label class="select">
+          <span>{{ t.selectedPlayer }}</span>
+          <select data-testid="selected-player" :value="s?.selectedPlayer ?? 1" :disabled="!runtime?.sim" aria-describedby="selected-hint" @change="onSelectPlayer">
+            <option v-for="p in team" :key="p.id" :value="p.id">{{ t.playerLabel(p.id) }}</option>
+          </select>
+          <small id="selected-hint">{{ t.selectedPlayerHint }}</small>
+        </label>
+        <p v-if="(s?.playerCount ?? 1) > 1" class="hint">{{ t.teamLegend }}</p>
+      </section>
+
+      <section v-if="(s?.playerCount ?? 1) > 1" aria-labelledby="team-hud-title" class="hud team-hud">
+        <h2 id="team-hud-title">{{ t.teamHud }}</h2>
+        <dl aria-live="off">
+          <dt>{{ t.formationRadius }}</dt>
+          <dd data-testid="hud-radius">{{ m(s?.formationRadius) }}</dd>
+          <dt>{{ t.lastPass }}</dt>
+          <dd data-testid="hud-last-pass">{{ s?.thrower ? `${pid(s.thrower)} → ${pid(s.destination)}` : t.none }}</dd>
+          <dt>{{ t.receiver }}</dt>
+          <dd data-testid="hud-receiver">{{ pid(s?.interceptor) }}</dd>
+          <dt>{{ t.passesStats }}</dt>
+          <dd data-testid="hud-passes">{{ `${s?.passes ?? 0} / ${s?.passesToOthers ?? 0} / ${s?.receivedByDestination ?? 0}` }}</dd>
+        </dl>
+        <table data-testid="team-table">
+          <caption class="sr-only">{{ t.teamTable }}</caption>
+          <thead>
+            <tr>
+              <th scope="col">{{ t.colPlayer }}</th>
+              <th scope="col">{{ t.colRole }}</th>
+              <th scope="col">{{ t.colArms }}</th>
+              <th scope="col">{{ t.colSlot }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="p in team" :key="p.id" :class="{ selected: p.selected }" :data-testid="`team-row-${p.id}`">
+              <th scope="row">
+                <span class="chip" :style="{ background: playerColor(p.id) }" aria-hidden="true"></span>{{ p.id }}<span v-if="p.selected" class="sr-only"> ({{ t.roles.selected }})</span>
+              </th>
+              <td :data-testid="`team-role-${p.id}`">{{ roleText(p) }}</td>
+              <td>{{ p.phase ? t.phases[p.phase] : t.none }}</td>
+              <td>{{ m(p.slotDistance) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
       <section aria-labelledby="loco-title" class="loco">
         <h2 id="loco-title">{{ t.loco }}</h2>
         <fieldset>
@@ -190,7 +305,7 @@ function exportJson() {
       </section>
 
       <section aria-labelledby="loco-hud-title" class="hud">
-        <h2 id="loco-hud-title">{{ t.locoHud }}</h2>
+        <h2 id="loco-hud-title">{{ (s?.playerCount ?? 1) > 1 ? t.locoHudOf(s?.selectedPlayer ?? 1) : t.locoHud }}</h2>
         <dl aria-live="off">
           <dt>{{ t.locoMode }}</dt>
           <dd data-testid="hud-loco-mode">{{ s?.body ? t.locoModeShort[s.body.mode] : t.none }}</dd>
@@ -280,6 +395,7 @@ function exportJson() {
         <ol class="transitions" data-testid="transitions" aria-live="off">
           <li v-for="(tr, i) in transitions" :key="`${tr.tick}-${tr.region}-${i}`">
             <span class="time">{{ tr.time.toFixed(3) }} s</span>
+            <span v-if="tr.player" class="who" :title="t.playerLabel(tr.player)">{{ t.playerShort(tr.player) }}</span>
             <span class="region">{{ t.regions[tr.region] ?? tr.region }}</span>
             {{ stateLabel(tr.region, tr.from) }} → <strong>{{ stateLabel(tr.region, tr.to) }}</strong>
           </li>

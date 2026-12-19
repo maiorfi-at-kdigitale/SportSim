@@ -1,4 +1,14 @@
-# Prototipo: corsa, inseguimento e palleggio verticale (Babylon.js + MuJoCo + XState)
+# Prototipo: corsa, inseguimento, palleggio e passaggi in squadra (Babylon.js + MuJoCo + XState)
+
+> **Squadra in cerchio e passaggi casuali (KDP-67/68)**: il numero di uomini si cambia
+> dall'interfaccia (1–6, anche durante l'esecuzione). Gli uomini stanno su un cerchio di
+> circonferenza ≈ 5 m × N rivolti verso il centro e si passano **un solo pallone fisico**: a ogni
+> rilancio il destinatario è estratto a caso fra tutti (lanciatore incluso) e il rilancio è diretto
+> davvero verso il suo punto di ricezione; interviene solo l'uomo più vicino al punto di ricaduta
+> stimato, gli altri mantengono la formazione. Ogni uomo ha macchina a stati, controllore e moto
+> propri; solver, pallone e ciclo fisico restano unici. Con un uomo il comportamento è identico a
+> prima (validazione di 60 s identica). Regole, architettura, cambi di N, limiti:
+> [`SQUADRA.md`](SQUADRA.md).
 
 > **Locomozione parametrica e recupero del pallone (KDP-65)**: in questa versione l'atleta si sposta
 > nel piano (direzione continua a 360°, yaw separato dalla traslazione) e insegue il punto di
@@ -54,11 +64,12 @@ npm run dev            # http://127.0.0.1:5174
 | Comando | Cosa fa |
 | --- | --- |
 | `npm run typecheck` | `vue-tsc --noEmit` su sorgenti, test e script |
-| `npm test` | Vitest: unità (moto generico nel piano, intercettazione, deriva, IK della gamba, IK analitica e generica, target gaussiano, ring buffer, passo fisso, macchina XState con recupero, aggiornamento HUD per frame, viste MuJoCo in cache, texture procedurali) + test con il solver reale (locomozione fisica, palleggio con deriva, recupero del pallone) |
-| `npm run validate` | 5 s di riscaldamento + 60 s simulati con il solver reale → `validation/results.json`; direzioni e rotazione manuali, palleggio con yaw ≠ 0, 60 s con 4 palle perse → `validation/locomotion.json` |
+| `npm test` | Vitest: unità (moto generico nel piano, intercettazione, deriva, IK della gamba, IK analitica e generica, target gaussiano, ring buffer, passo fisso, macchina XState con recupero e osservazioni di squadra, aggiornamento HUD per frame, viste MuJoCo in cache, texture procedurali, formazione, destinatario e ricevitore) + test con il solver reale (locomozione fisica, palleggio con deriva, recupero del pallone, squadra: passaggi fra uomini diversi, un solo ricevitore, presa esclusiva, cambi di N e ciclo di vita) |
+| `npm run validate` | 5 s di riscaldamento + 60 s simulati con il solver reale → `validation/results.json`; direzioni e rotazione manuali, palleggio con yaw ≠ 0, 60 s con 4 palle perse → `validation/locomotion.json`; squadra: 60 s per N = 2…6 e cambi dinamici di N → `validation/team.json` |
 | `npm run build` | typecheck + build di produzione in `dist/` |
 | `npm run preview` | serve `dist/` su http://127.0.0.1:4174 |
 | `npm run smoke` | smoke test in Chromium reale (Playwright) sulla build → `validation/smoke.json` + screenshot |
+| `npm run smoke:team` | smoke test della squadra in Chromium reale (porta 4175): numero di uomini da tastiera e pulsanti, valori non validi, uomo selezionato, cambi di N in esecuzione e in pausa, passaggi nel MuJoCo del browser, reset → `validation/smoke-team.json` + screenshot `screenshot-squadra-*.png` |
 | `npm run profile` | profilazione del frame (fisica, HUD, render, draw call) in Chromium → `validation/profile-swiftshader.json`; analisi in [`../PROFILAZIONE_FRAME_RATE.md`](../PROFILAZIONE_FRAME_RATE.md) |
 
 Le porte (5174 e 4174) sono diverse da quelle della versione Three.js (5173 e 4173): le due
@@ -68,6 +79,14 @@ Per lo smoke test serve il browser di Playwright: `npx playwright install chromi
 senza le librerie di sistema di Chromium vedi la nota in `VALIDATION.md`.
 
 ## Interfaccia
+
+Pannello **Squadra** (vedi [`SQUADRA.md`](SQUADRA.md)): campo «Numero di uomini» (1–6, Invio o uscita
+dal campo per applicare) con pulsanti − / +, messaggio di esito (valore vuoto rifiutato, valori fuori
+limite o non interi portati entro i limiti), selettore «Uomo selezionato» (HUD, telecamera e comandi
+manuali si riferiscono a lui). Con più uomini: pannello **Ruoli nella squadra** (raggio del cerchio,
+ultimo rilancio lanciatore → destinatario, ricevitore, conteggi dei passaggi, tabella per uomo con
+ruolo, fase delle braccia e distanza dal posto) e, nella scena, maglie colorate per uomo, anelli a
+terra per ruolo, anello blu sull'uomo selezionato e croci sui posti in formazione.
 
 Italiano predefinito (`src/i18n/it.ts`). Controlli: **Avvia / Pausa / Riprendi**, **Reset**,
 velocità **0,25× / 1×** (cambia solo quanto tempo simulato si consuma per frame, non `dt`),
@@ -119,6 +138,7 @@ pausa.
 ```
 src/
   model/athlete.xml       MJCF versionato (atleta + pallone + presa + attuatori)
+  model/team.ts           modello di squadra generato da athlete.xml (atleti con prefisso u{k}_, un solo pallone)
   model/config.ts         SimulationConfig tipizzata + releaseSpeed()
   physics/engine.ts       PhysicsEngine: init modello, passo, contatti, attuazione, presa, snapshot, dispose
   locomotion/planarMotion.ts moto generico di un corpo nel piano (contratti, limiti, politiche; senza Babylon/MuJoCo)
@@ -132,7 +152,10 @@ src/
   ik/bodyIntents.ts       volontà del palleggio espresse con BodyIK: sguardo verso il pallone, braccia (sperimentale)
   machine/simMachine.ts   statechart XState: app + sottomacchine corsa / gestione del pallone
   telemetry/telemetry.ts  RingBuffer, campioni per tick, CycleMetrics, export JSON
-  sim/simulation.ts       Simulation: un tick = osserva → macchina → controllore → solver
+  sim/simulation.ts       Simulation: coordinatore della squadra; un tick = osserva → macchine → controllori → solver
+  sim/player.ts           Player: un uomo (attore XState, controllore, IK, root, moto) con identità stabile
+  sim/formation.ts        formazione circolare (raggio 5·N/2π, posti equispaziati rivolti al centro), validazione di N
+  sim/passing.ts          estrazione del destinatario (RNG riproducibile) e scelta del ricevitore più vicino
   sim/fixedStep.ts        accumulatore a passo fisso con limite di sottopassi
   app/runtime.ts          unico ciclo requestAnimationFrame, pausa su tab nascosta, export
   view/sceneView.ts       Babylon.js: mesh dai geom del modello, luci e ombre, parquet, riferimenti, scheletro

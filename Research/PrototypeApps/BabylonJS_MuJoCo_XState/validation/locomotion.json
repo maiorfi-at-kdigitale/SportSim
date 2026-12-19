@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-18T15:37:33.608Z",
+  "generatedAt": "2026-12-19T11:32:25.616Z",
   "stabilization": "Bacino assistito: traslazioni X/Y, quota Z e yaw attuati (root_x/y/z/yaw); beccheggio e rollio del bacino bloccati",
   "manual": {
     "yawDuringTranslationRad": 0.6,
