@@ -5,6 +5,8 @@ import {
   type DeepPartial,
   type DeepReadonly,
   type FundamentalDefinition,
+  type FundamentalEvent,
+  type FundamentalShape,
   type PhaseStep,
 } from './contract';
 
@@ -280,23 +282,77 @@ const definition: FundamentalDefinition<PalleggioPhase, PalleggioParams> & { sou
   },
 };
 
+/** Fasi in cui il pallone è libero (le braccia si preparano, nessuna presa). */
+export const PALLEGGIO_FREE_PHASES: readonly PalleggioPhase[] = ['lowering', 'rest', 'raising', 'anticipate'];
+
+/**
+ * Eventi NOMINALI: avanzamenti delle braccia con il pallone libero, configurabili per variante (ordine,
+ * destinazione, presenza). Insieme alle durate (`elapsed`) sono compilati nella regione `arms` della
+ * statechart (`createSimMachine`). Tutti gli altri eventi sono FISICI (contatto, frenata, rilascio,
+ * perdita, nuova palla): legati alla struttura della statechart, non modificabili da una variante.
+ */
+export const PALLEGGIO_NOMINAL_EVENTS: readonly FundamentalEvent[] = ['catchSoon', 'standDown'];
+
+type Advance = PalleggioStep['advance'][number];
+const isNominal = (a: Advance) => a.when.kind === 'elapsed' || PALLEGGIO_NOMINAL_EVENTS.includes(a.when.event);
+const physicalKey = (a: Advance) => `${a.when.kind === 'event' ? a.when.event : 'elapsed'}→${a.to}`;
+
+/** Transizioni fisiche di riferimento per fase (dalla definizione di base, prima del congelamento). */
+const PHYSICAL_ADVANCE: Readonly<Record<string, readonly string[]>> = Object.fromEntries(
+  (Object.keys(phases) as PalleggioPhase[]).map((p) => [p, phases[p].advance.filter((a) => !isNominal(a)).map(physicalKey)]),
+);
+
+/**
+ * Varianti dello storyboard supportate dalla statechart (oltre alla coerenza generica del contratto):
+ * - `initial`: una fase con il pallone libero (all'avvio il pallone cade da fermo, nessuna presa);
+ * - avanzamenti nominali (`catchSoon`, `standDown`, `elapsed`) solo tra fasi con pallone libero, in
+ *   qualunque ordine e combinazione, senza auto-transizioni;
+ * - avanzamenti fisici identici a quelli di riferimento per ogni fase (stesso evento, stessa
+ *   destinazione, stesso ordine): contatto, perdita e timeout restano prioritari e non configurabili.
+ * Ogni variante fuori da questo perimetro è rifiutata (mai ignorata in silenzio).
+ */
+export function validatePalleggioStoryboard(def: FundamentalShape): string[] {
+  const errors: string[] = [];
+  const free = PALLEGGIO_FREE_PHASES as readonly string[];
+  if (!free.includes(def.initial)) {
+    errors.push(`fase iniziale «${def.initial}» non supportata (ammesse: ${free.join(', ')})`);
+  }
+  for (const [id, step] of Object.entries(def.phases)) {
+    const advance = step.advance as readonly Advance[];
+    for (const a of advance.filter(isNominal)) {
+      const what = a.when.kind === 'elapsed' ? `durata «${a.when.duration}»` : `evento «${a.when.event}»`;
+      if (!free.includes(id)) errors.push(`fase «${id}»: avanzamento nominale (${what}) non supportato con il pallone nelle mani o perso`);
+      else if (!free.includes(a.to)) errors.push(`fase «${id}»: avanzamento nominale (${what}) verso «${a.to}» non supportato (solo fasi con pallone libero)`);
+      else if (a.to === id) errors.push(`fase «${id}»: auto-transizione (${what}) non supportata`);
+    }
+    const expected = PHYSICAL_ADVANCE[id] ?? [];
+    const actual = advance.filter((a) => !isNominal(a)).map(physicalKey);
+    if (actual.join('|') !== expected.join('|')) {
+      errors.push(
+        `fase «${id}»: transizioni fisiche non modificabili (attese [${expected.join(', ')}], ricevute [${actual.join(', ')}])`,
+      );
+    }
+  }
+  return errors;
+}
+
 {
-  const errors = validateFundamental(definition);
+  const errors = [...validateFundamental(definition), ...validatePalleggioStoryboard(definition)];
   if (errors.length) throw new Error(`Definizione del palleggio non valida: ${errors.join('; ')}`);
 }
 
 /** Definizione di riferimento del palleggio (immutabile, condivisa da tutti gli atleti). */
 export const PALLEGGIO: PalleggioDefinition = deepFreeze(definition);
 
-/** Variante del palleggio (es. revisione di posture e tempi) senza modificare la base né il controllore. */
+/**
+ * Variante del palleggio (es. revisione di posture, tempi o avanzamenti nominali) senza modificare la
+ * base né il controllore. Lancia un'eccezione se la variante è incoerente o non supportata.
+ */
 export function derivePalleggio(patch: DeepPartial<PalleggioDefinition>, base: PalleggioDefinition = PALLEGGIO): PalleggioDefinition {
-  return deriveFundamental<PalleggioDefinition>(base, patch);
+  return deriveFundamental<PalleggioDefinition>(base, patch, validatePalleggioStoryboard);
 }
 
 /** Tavola dello storyboard per la fase corrente. */
 export function palleggioStep(def: PalleggioDefinition, phase: PalleggioPhase): PalleggioStep {
   return def.phases[phase];
 }
-
-/** Fasi in cui il pallone è libero (le braccia si preparano, nessuna presa). */
-export const PALLEGGIO_FREE_PHASES: readonly PalleggioPhase[] = ['lowering', 'rest', 'raising', 'anticipate'];

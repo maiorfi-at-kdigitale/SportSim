@@ -422,14 +422,16 @@ export class JuggleController {
     const lowering = step.hands === 'toRest';
     const raising = step.hands === 'toReady';
 
-    // Ingresso in una fase di transizione delle braccia: la posa di partenza è l'ultimo riferimento.
     const phaseChanged = phase !== this.s.prevPhase;
+    // Ingresso in QUALUNQUE fase: la transizione del tronco (se la fase ha un blend) parte dall'ultima
+    // inclinazione comandata, indipendentemente dall'intenzione delle mani (es. blend in rest/contact).
+    if (phaseChanged) this.s.fromLean = this.s.lastLean;
+    // Ingresso in una fase di transizione delle braccia: la posa di partenza è l'ultimo riferimento.
     if (phaseChanged && (lowering || raising)) {
       const measured = (m: ArmMeasure): ArmPose => ({ ...m, wristFlex: 0, wristDev: 0 });
       this.s.fromPose = this.s.lastPose
         ? [{ ...this.s.lastPose[0] }, { ...this.s.lastPose[1] }]
         : [measured(inp.armLeft), measured(inp.armRight)];
-      this.s.fromLean = this.s.lastLean;
       // Braccia già basse (palla persa a riposo o in discesa, es. pallone irraggiungibile): nessuna
       // ritrazione alla quota di presa, che le farebbe risalire verso il pallone; si prosegue verso il
       // riposo (oscillazione della corsa) dalla posa corrente.

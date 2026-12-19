@@ -9,7 +9,8 @@ cambiano.
 ```
 src/fundamentals/contract.ts   contratto generico: PhaseStep, intenzioni, avanzamento, varianti, validazione
 src/fundamentals/palleggio.ts  PALLEGGIO: storyboard + parametri (unità SI), derivePalleggio()
-src/fundamentals/adapters.ts   palleggio → guard della statechart, postura di locomozione, inseguimento
+src/fundamentals/adapters.ts   palleggio → tempi/soglie dei guard, postura di locomozione, inseguimento
+src/machine/simMachine.ts      createSimMachine(def): statechart compilata da initial + advance nominali
 src/controller/gestureState.ts stato del gesto PER ATLETA (mai nella definizione)
 src/controller/controller.ts   JuggleController: esegue la tavola della fase corrente
 ```
@@ -36,6 +37,35 @@ ogni fase e portano a `recover`. Gli eventi del solver hanno sempre precedenza s
 (guard `calm` della statechart): un contatto reale o una perdita interrompono qualunque
 transizione temporizzata.
 
+### Storyboard → statechart (KDP-71)
+
+`createSimMachine(def)` (usata da `createSimActor` con `config.palleggio`) compila dalla definizione:
+
+- **fase iniziale**: `def.initial` è lo stato iniziale della regione `juggle.free.arms`;
+- **avanzamenti nominali**: per ogni fase con pallone libero (`lowering`, `rest`, `raising`,
+  `anticipate`) gli avanzamenti `catchSoon`, `standDown` e `elapsed` (qualunque chiave di
+  `timing`, convertita in tick da `palleggioMachineParams().durationTicks`) diventano le transizioni
+  `TICK` della fase, nello stesso ordine di precedenza. Un `advance: []` toglie davvero l'uscita.
+
+Restano **strutturali e prioritari** gli avanzamenti fisici: `handBall` → contact (regione `free`,
+qualunque fase libera), `ballRising`/`ballRisingNoContact`, `releaseReady`, `noHandBall`,
+`ballRespawned`, più le perdite (a terra, mancato, timeout di contatto). Ogni guard nominale include
+`calm`, quindi un contatto o una perdita nello stesso tick vincono sulla durata o su `catchSoon`.
+
+Varianti **rifiutate** (errore esplicito in `derivePalleggio` e, per definizioni costruite a mano,
+in `createSimMachine`/`createSimActor`; mai ignorate):
+
+- `initial` diversa da una fase con pallone libero (es. `contact`, `push`, `recover`);
+- avanzamento nominale da una fase di gestione o di recupero, verso una fase non libera, o verso
+  sé stessa;
+- avanzamenti fisici diversi da quelli di riferimento della fase (rimossi, aggiunti, deviati o
+  riordinati), es. `anticipate.advance` senza `handBall` → contact, `release` → `rest`.
+
+`armStartTick` è il tick d'ingresso nella fase corrente dello storyboard: aggiornato a ogni
+transizione nominale e anche all'ingresso in `contact`, `push` e `release` (prima solo per discesa e
+risalita), così blend e durate di qualunque fase partono dall'ingresso effettivo. Il comportamento
+della definizione base non cambia (nessun blend in quelle fasi).
+
 Intenzioni delle mani: `toRest` dalla posa d'ingresso (ritrazione di `posture.retractDrop` sotto la
 quota di presa, poi riposo con decadimento `timing.retractDecay`), `rest` oscillazione con la corsa,
 `toReady` interpolazione in spazio giunti verso la posa di ricezione (`reception.readyDrop` sotto la
@@ -49,7 +79,7 @@ quota di presa), `sync` discesa sincronizzata (`stroke.syncRatio`, `syncDepth`, 
 | --- | --- |
 | `JuggleController.compute` | tavola della fase: `hands`, `body.trunk`, `blend`, `interaction.grip/assist/releaseOnSpeed`; parametri `reception`, `posture`, `timing`, `stroke`, `interaction` |
 | `JuggleController` (costruttore, `makePlan`) | `target`, `drift`, `stroke`, `reception.catchHeight` |
-| `createSimActor` → statechart | `palleggioMachineParams`: `contactTimeout`, `lowerDuration`, `raiseDuration`, `prepMargin`, soglia di pallone mancato |
+| `createSimActor` → `createSimMachine(def)` | `initial`, `phases.*.advance` nominali (struttura); `palleggioMachineParams`: `durationTicks` (tutti i `timing`), `contactTimeout`, `raiseDuration + prepMargin`, soglia di pallone mancato |
 | `Simulation` (locomozione) | `postureFor(fase, gesto)` = `phases[fase].body.locomotion` |
 | `Simulation` (inseguimento, respawn, presa) | `reception.catchHeight`, `reception.contactForward`, `interaction.gripForceLimit`, `stroke.releaseHeight/maxReleaseSpeed` |
 | `Player` | variante per uomo dei soli semi (`target.seed`, `drift.seed`); l'uomo 1 usa la definizione della configurazione |
@@ -69,7 +99,19 @@ new Simulation(mj, xml, { ...DEFAULT_CONFIG, palleggio: rivisto });
 
 La variante è una copia validata e congelata: la base `PALLEGGIO` non cambia, il controllore non
 si modifica. Una definizione incoerente (fase o durata inesistente, assistenza senza presa, tempi
-negativi) viene rifiutata con un errore esplicito. La revisione non può trasformare contatti fisici
+negativi) o fuori dalle varianti supportate dalla statechart (vedi sopra) viene rifiutata con un
+errore esplicito. Esempi supportati: `derivePalleggio({ initial: 'rest' })` (l'attore parte a riposo
+e risale con `catchSoon`), `phases.rest.advance = []` (nessuna risalita: la palla viene persa e
+recuperata, sicurezza invariata), `raising` → `anticipate` dopo `contactGoal` invece di `raiseDuration`.
+
+### Blend del tronco
+
+Se una fase ha `blend`, il tronco interpola dall'inclinazione comandata **all'ingresso della fase**
+(`GestureState.fromLean`, acquisita a ogni cambio di fase) verso l'intenzione `body.trunk`. Prima di
+KDP-71 l'acquisizione avveniva solo entrando in fasi `toRest`/`toReady` (logica delle braccia): un
+blend in `rest` o `contact` partiva da una posa obsoleta, con salto del riferimento lombare. Le
+braccia restano interpolate solo in `toRest`/`toReady` (le altre intenzioni delle mani non hanno
+interpolazione dalla posa d'ingresso). La revisione non può trasformare contatti fisici
 in animazioni della palla: la definizione descrive solo intenzioni del corpo e limiti di interazione;
 il pallone resta mosso dal solver (contatti, vincolo di presa dopo contatto reale, assistenza
 limitata solo nelle fasi che la ammettono).
@@ -88,8 +130,12 @@ completo e il test verifica che la simulazione dopo un reset ripeta esattamente 
   quattro scenari deterministici, prima e dopo l'estrazione: singolo 12 s, palla resa
   irraggiungibile (`forceUnreachable`), squadra di 3 per 9 s, squadra di 2 con reset e pausa.
   Hash identici in tutti i casi.
-- `tests/fundamentals.test.ts`: validità e immutabilità della definizione; corrispondenza di ogni
-  avanzamento dello storyboard con una transizione della statechart; adattatori; consumo da parte
+- `tests/fundamentals.test.ts`: validità e immutabilità della definizione; attore reale
+  (`createSimActor`) che consuma `initial` e avanzamenti modificati/rimossi/riordinati, con contatto,
+  perdita e timeout prioritari; varianti non supportate rifiutate; blend del tronco da un ingresso
+  inclinato in `rest`/`contact` (continuità; il test fallisce sul controllore precedente);
+  simulazione completa con `initial: 'rest'` (nessuna perdita) e con `rest.advance = []` (perdite
+  recuperate, nessun errore); adattatori; consumo da parte
   del controllore (tronco, posa di ricezione, presa/assistenza, corse di frenata e spinta);
   varianti che cambiano l'esecuzione nel solver (inclinazione misurata del tronco, tempi di
   risalita) senza perdere il pallone; isolamento tra atleti (nessun oggetto di stato in comune);
@@ -105,6 +151,11 @@ prototipo precedente (`PALLEGGIO.source` lo dichiara). La revisione del moviment
 (osservazioni con riferimenti temporali) è demandata e si applicherà come variante o modifica
 della definizione.
 
-Altri limiti: la statechart resta scritta a mano; la corrispondenza con lo storyboard è verificata
-da test, non generata. Il titolo del video indica un palleggio in salto: il prototipo esegue un
+- **KDP-71**: stessi hash `qpos` prima/dopo la correzione su quattro scenari (singolo 8 s,
+  squadra di 3 per 6 s, palla irraggiungibile 9 s, squadra di 5 per 5 s).
+
+Altri limiti: solo la regione delle braccia con pallone libero e la fase iniziale sono compilate
+dallo storyboard; gestione (`contact`/`push`/`release`) e recupero restano strutturali e le loro
+transizioni fisiche non sono configurabili (validate per uguaglianza con il riferimento). Non è un
+interprete generico di storyboard. Il titolo del video indica un palleggio in salto: il prototipo esegue un
 palleggio sul posto (con corsa saltellata), e il salto non è modellato.

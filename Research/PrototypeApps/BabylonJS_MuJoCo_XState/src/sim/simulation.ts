@@ -28,6 +28,7 @@ import {
   jugglePhase,
   locomotionPhase,
   recoveryPhase,
+  createSimMachine,
   simMachine,
   topState,
   type BallPhase,
@@ -1294,7 +1295,8 @@ function spawnPose(slot: PlanarPose, others: readonly PlanarPose[]): PlanarPose 
 /** Crea e avvia l'attore XState (stato iniziale `loading`), con guard espressi in tick e metri. */
 export function createSimActor(config: SimulationConfig): Actor<typeof simMachine> {
   // Tempi e soglie dei guard dallo storyboard del fondamentale (adattatore verso la statechart).
-  const actor = createActor(simMachine, {
+  // Struttura (fase iniziale, avanzamenti nominali) dalla stessa definizione: varianti non supportate rifiutate.
+  const actor = createActor(createSimMachine(config.palleggio), {
     input: {
       ...palleggioMachineParams(config.palleggio, config.dt),
       groundTicks: Math.round(config.ball.groundDwell / config.dt),

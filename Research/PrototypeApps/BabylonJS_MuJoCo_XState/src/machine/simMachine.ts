@@ -1,5 +1,12 @@
 import { assign, setup, type AnyStateMachine } from 'xstate';
-import { PALLEGGIO_FREE_PHASES, type PalleggioPhase } from '../fundamentals/palleggio';
+import {
+  PALLEGGIO,
+  PALLEGGIO_FREE_PHASES,
+  validatePalleggioStoryboard,
+  type PalleggioDefinition,
+  type PalleggioPhase,
+} from '../fundamentals/palleggio';
+import { validateFundamental } from '../fundamentals/contract';
 
 /** Fasi delle braccia con il pallone libero (sottomacchina `juggle.free.arms`). */
 export type ArmPhase = 'lowering' | 'rest' | 'raising' | 'anticipate';
@@ -82,8 +89,8 @@ export interface SimContext {
   /** Parametri dei guard, espressi in tick, secondi e metri. */
   timeoutTicks: number;
   missHeight: number;
-  lowerTicks: number;
-  raiseTicks: number;
+  /** Tempi nominali del gesto in tick, per chiave (guard degli avanzamenti `elapsed` dello storyboard). */
+  durationTicks: Readonly<Record<string, number>>;
   /** La risalita delle braccia parte quando l'impatto previsto è entro questo tempo [s]. */
   raiseLead: number;
   /** Permanenza della palla persa sul pavimento prima della comparsa della nuova [tick]. */
@@ -97,7 +104,10 @@ export interface SimContext {
   respawns: number;
   /** Tick del primo contatto del ciclo corrente (-1 se assente). */
   contactStartTick: number;
-  /** Tick d'ingresso nella fase corrente delle braccia (discesa o risalita). */
+  /**
+   * Tick d'ingresso nella fase corrente dello storyboard (inizio di blend e degli avanzamenti
+   * `elapsed`). Il recupero (`recover`) è una sola fase: le sue sottofasi non lo aggiornano.
+   */
   armStartTick: number;
   fault: FaultReason | null;
   errorMessage: string | null;
@@ -119,8 +129,7 @@ export type SimEvent =
 export interface SimMachineInput {
   timeoutTicks: number;
   missHeight: number;
-  lowerTicks: number;
-  raiseTicks: number;
+  durationTicks: Readonly<Record<string, number>>;
   raiseLead: number;
   groundTicks: number;
 }
@@ -131,7 +140,7 @@ const contactTimedOut = (ctx: SimContext, e: SimEvent) =>
   isTick(e) && ctx.contactStartTick >= 0 && e.obs.tick - ctx.contactStartTick > ctx.timeoutTicks;
 /** Nessun evento del pallone che abbia precedenza (contatto o pallone perso): le regioni possono avanzare. */
 const calm = (ctx: SimContext, e: Tick) => !e.obs.handBall && !(e.obs.ballZ < ctx.missHeight);
-const armElapsed = (ctx: SimContext, e: Tick) => e.obs.tick - ctx.armStartTick;
+const phaseElapsed = (ctx: SimContext, e: Tick) => e.obs.tick - ctx.armStartTick;
 
 const FREE = '#sim.running.juggle.free';
 const RECOVERY = '#sim.running.juggle.recovery';
@@ -167,6 +176,7 @@ const LOSE_TIMEOUT = {
  *       `arms` lowering → rest → raising → anticipate (braccia a riposo durante il volo e
  *       risalita anticipata in base al tempo d'impatto previsto, con margine; se l'inseguimento
  *       prevede il pallone irraggiungibile le braccia restano in `rest`, nell'oscillazione della corsa);
+ *       stato iniziale e uscite di `arms` sono compilati dallo storyboard (`createSimMachine`);
  *     - `handling` (pallone nelle mani): contact (frenata) → push (spinta) → release;
  *     - `recovery` (pallone perso): dropping (caduta fisica) → grounded (sul pavimento, attesa
  *       `groundTicks`) → respawn (il simulatore pone una nuova palla e invia BALL_RESPAWNED) → free.
@@ -175,7 +185,7 @@ const LOSE_TIMEOUT = {
  * Restano arresti espliciti: `halted` per target irraggiungibile (configurazione), `error` per divergenza
  * numerica. Un contatto oltre il timeout è un rilancio fallito: la palla è persa e recuperata.
  */
-export const simMachine = setup({
+const machineSetup = setup({
   types: {
     context: {} as SimContext,
     events: {} as SimEvent,
@@ -202,8 +212,9 @@ export const simMachine = setup({
       !event.obs.standDown,
     // Squadra: un altro uomo è il ricevitore, le braccia tornano a riposo.
     standDown: ({ context, event }) => isTick(event) && calm(context, event) && event.obs.standDown === true,
-    loweringDone: ({ context, event }) => isTick(event) && calm(context, event) && armElapsed(context, event) >= context.lowerTicks,
-    raisingDone: ({ context, event }) => isTick(event) && calm(context, event) && armElapsed(context, event) >= context.raiseTicks,
+    // Avanzamento `elapsed` dello storyboard: durata nominale (chiave dei tempi) dall'ingresso nella fase.
+    elapsed: ({ context, event }, params: { duration: string }) =>
+      isTick(event) && calm(context, event) && phaseElapsed(context, event) >= context.durationTicks[params.duration],
     // Recupero del pallone perso.
     groundDwellDone: ({ context, event }) =>
       isTick(event) && context.groundTick >= 0 && event.obs.tick - context.groundTick >= context.groundTicks,
@@ -245,7 +256,49 @@ export const simMachine = setup({
       respawns: 0,
     }),
   },
-}).createMachine({
+});
+
+/** Guard nominali della regione `arms` compilati dagli avanzamenti dello storyboard. */
+type ArmGuard = 'catchSoon' | 'standDown' | { type: 'elapsed'; params: { duration: string } };
+
+/**
+ * Regione `arms` (pallone libero) compilata dalla definizione: per ogni fase libera gli avanzamenti
+ * nominali, nell'ordine dello storyboard. Ogni guard nominale include `calm`: contatto e perdita del
+ * pallone (transizioni fisiche della regione `free` e della gestione) hanno sempre la precedenza.
+ */
+function armStates(def: PalleggioDefinition) {
+  const states: Record<string, { on: { TICK: { guard: ArmGuard; target: string; actions: 'markArmStart' }[] } }> = {};
+  for (const p of PALLEGGIO_FREE_PHASES) {
+    const TICK: { guard: ArmGuard; target: string; actions: 'markArmStart' }[] = [];
+    for (const a of def.phases[p].advance) {
+      if (a.when.kind === 'elapsed') {
+        TICK.push({ guard: { type: 'elapsed', params: { duration: a.when.duration } }, target: a.to, actions: 'markArmStart' });
+      } else if (a.when.event === 'catchSoon' || a.when.event === 'standDown') {
+        TICK.push({ guard: a.when.event, target: a.to, actions: 'markArmStart' });
+      }
+      // Gli eventi fisici (es. `handBall` → contact) sono transizioni strutturali della regione `free`.
+    }
+    states[p] = { on: { TICK } };
+  }
+  return states;
+}
+
+/**
+ * Statechart per una definizione del palleggio: fase iniziale e avanzamenti nominali delle braccia sono
+ * letti dallo storyboard; le transizioni fisiche (contatto, frenata, rilascio, perdite, nuova palla)
+ * sono strutturali. Una definizione fuori dalle varianti supportate è rifiutata con un'eccezione.
+ */
+export function createSimMachine(def: PalleggioDefinition = PALLEGGIO) {
+  const cached = machines.get(def);
+  if (cached) return cached;
+  const errors = [...validateFundamental(def), ...validatePalleggioStoryboard(def)];
+  if (errors.length) throw new Error(`Storyboard del palleggio non supportato dalla statechart: ${errors.join('; ')}`);
+  const machine = buildMachine(def);
+  machines.set(def, machine);
+  return machine;
+}
+
+const buildMachine = (def: PalleggioDefinition) => machineSetup.createMachine({
   id: 'sim',
   initial: 'loading',
   context: ({ input }) => ({
@@ -312,7 +365,11 @@ export const simMachine = setup({
             free: {
               type: 'parallel',
               on: {
-                TICK: [LOSE_ON_FLOOR, { guard: 'handBall', target: 'handling', actions: 'markContactStart' }, LOSE_MISSED],
+                TICK: [
+                  LOSE_ON_FLOOR,
+                  { guard: 'handBall', target: 'handling', actions: ['markContactStart', 'markArmStart'] },
+                  LOSE_MISSED,
+                ],
               },
               states: {
                 ball: {
@@ -324,29 +381,9 @@ export const simMachine = setup({
                   },
                 },
                 arms: {
-                  // All'avvio le braccia salgono subito in posa di ricezione.
-                  initial: 'raising',
-                  states: {
-                    lowering: {
-                      on: {
-                        TICK: [
-                          // Volo breve: la risalita ha la precedenza sul completamento della discesa.
-                          { guard: 'catchSoon', target: 'raising', actions: 'markArmStart' },
-                          { guard: 'loweringDone', target: 'rest' },
-                        ],
-                      },
-                    },
-                    rest: { on: { TICK: { guard: 'catchSoon', target: 'raising', actions: 'markArmStart' } } },
-                    raising: {
-                      on: {
-                        TICK: [
-                          { guard: 'standDown', target: 'lowering', actions: 'markArmStart' },
-                          { guard: 'raisingDone', target: 'anticipate' },
-                        ],
-                      },
-                    },
-                    anticipate: { on: { TICK: { guard: 'standDown', target: 'lowering', actions: 'markArmStart' } } },
-                  },
+                  // Fase d'ingresso e avanzamenti nominali dallo storyboard (base: risalita immediata).
+                  initial: def.initial,
+                  states: armStates(def),
                 },
               },
             },
@@ -362,7 +399,7 @@ export const simMachine = setup({
                       LOSE_MISSED,
                       // Rimbalzo verso l'alto senza spinta: il ciclo prosegue come volo (apice registrato).
                       { guard: 'ballRisingNoContact', target: TO_FREE_AFTER_THROW, actions: ['clearContact', 'markArmStart'] },
-                      { guard: 'ballRising', target: 'push' },
+                      { guard: 'ballRising', target: 'push', actions: 'markArmStart' },
                     ],
                   },
                 },
@@ -370,7 +407,7 @@ export const simMachine = setup({
                   on: {
                     TICK: [
                       LOSE_TIMEOUT,
-                      { guard: 'releaseReady', target: 'release' },
+                      { guard: 'releaseReady', target: 'release', actions: 'markArmStart' },
                       { guard: 'noHandBall', target: TO_FREE_AFTER_THROW, actions: ['clearContact', 'markArmStart'] },
                     ],
                   },
@@ -418,6 +455,11 @@ export const simMachine = setup({
     },
   },
 });
+
+const machines = new WeakMap<PalleggioDefinition, ReturnType<typeof buildMachine>>();
+
+/** Statechart della definizione di riferimento (tipi, albero degli stati, test). */
+export const simMachine = createSimMachine(PALLEGGIO);
 
 export type TopState = 'loading' | 'ready' | 'running' | 'paused' | 'halted' | 'error';
 

@@ -72,6 +72,7 @@ export interface GestureState {
   prevPhase: PalleggioPhase | null;
   lastPose: [ArmPose, ArmPose] | null;
   fromPose: [ArmPose, ArmPose] | null;
+  /** Peso dell'inclinazione all'ingresso nella fase corrente (partenza del blend del tronco, ogni fase). */
   fromLean: number;
   retractPose: [ArmPose, ArmPose] | null;
   /** Peso dell'inclinazione all'ultimo tick (0 = eretto, 1 = ricezione). */

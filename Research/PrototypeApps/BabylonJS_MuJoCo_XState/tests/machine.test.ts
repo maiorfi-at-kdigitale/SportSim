@@ -16,8 +16,7 @@ import {
 const INPUT = {
   timeoutTicks: 200,
   missHeight: 1.6,
-  lowerTicks: 450,
-  raiseTicks: 450,
+  durationTicks: { lowerDuration: 450, raiseDuration: 450 },
   raiseLead: 0.7,
   groundTicks: 300,
 };

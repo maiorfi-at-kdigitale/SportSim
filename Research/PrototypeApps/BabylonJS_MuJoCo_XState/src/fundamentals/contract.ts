@@ -154,9 +154,15 @@ export interface FundamentalShape {
  * della base, che resta invariata. Gli array (es. `advance`, `sequence`) sono sostituiti per intero.
  * Il risultato è validato e congelato: un errore di coerenza lancia un'eccezione.
  */
-export function deriveFundamental<D extends FundamentalShape>(base: D, patch: DeepPartial<D>): D {
+export function deriveFundamental<D extends FundamentalShape>(
+  base: D,
+  patch: DeepPartial<D>,
+  /** Verifiche specifiche del fondamentale (varianti supportate dai suoi adattatori). */
+  validateSpecific: (def: D) => string[] = () => [],
+): D {
   const def = merge(base, patch) as D;
   const errors = validateFundamental(def);
+  if (!errors.length) errors.push(...validateSpecific(def));
   if (errors.length) throw new Error(`Definizione del fondamentale «${def.id}» non valida: ${errors.join('; ')}`);
   return deepFreeze(def) as D;
 }

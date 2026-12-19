@@ -1,17 +1,18 @@
 import type { MotionPosture } from './contract';
-import type { PalleggioDefinition, PalleggioPhase } from './palleggio';
+import type { PalleggioDefinition, PalleggioPhase, PalleggioTiming } from './palleggio';
 
 /**
  * Adattatori del palleggio verso statechart, locomozione e inseguimento. Dipendono dalla definizione
- * (dati del gesto), mai il contrario: nessun import da controllore o statechart.
+ * (dati del gesto), mai il contrario: nessun import da controllore o statechart. La STRUTTURA dello
+ * storyboard (fase iniziale e avanzamenti) è compilata nella statechart da `createSimMachine`.
  */
 
 /** Parametri dei guard della statechart (stessa forma di `SimMachineInput`), in tick, secondi e metri. */
 export interface PalleggioMachineParams {
   timeoutTicks: number;
   missHeight: number;
-  lowerTicks: number;
-  raiseTicks: number;
+  /** Ogni tempo nominale del gesto in tick (guard degli avanzamenti `elapsed`). */
+  durationTicks: Record<PalleggioTiming, number>;
   raiseLead: number;
 }
 
@@ -21,8 +22,10 @@ export function palleggioMachineParams(def: PalleggioDefinition, dt: number): Pa
   return {
     timeoutTicks: Math.round(timing.contactTimeout / dt),
     missHeight: reception.catchHeight - stroke.cushionDepth - interaction.missMargin,
-    lowerTicks: Math.round(timing.lowerDuration / dt),
-    raiseTicks: Math.round(timing.raiseDuration / dt),
+    durationTicks: Object.fromEntries(Object.entries(timing).map(([k, v]) => [k, Math.round(v / dt)])) as Record<
+      PalleggioTiming,
+      number
+    >,
     raiseLead: timing.raiseDuration + timing.prepMargin,
   };
 }

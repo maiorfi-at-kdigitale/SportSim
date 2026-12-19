@@ -9,9 +9,9 @@ import { derivePalleggio, PALLEGGIO, type PalleggioDefinition, type PalleggioPha
 import { palleggioInterceptParams, palleggioMachineParams, palleggioPosture } from '../src/fundamentals/adapters';
 import { JuggleController, type ArmMeasure, type ControllerInput } from '../src/controller/controller';
 import { createGestureState } from '../src/controller/gestureState';
-import { simMachine } from '../src/machine/simMachine';
+import { createSimMachine, jugglePhase, recoveryPhase, topState, type TickObservation } from '../src/machine/simMachine';
 import { DEFAULT_CONFIG, type SimulationConfig } from '../src/model/config';
-import { postureFor, Simulation } from '../src/sim/simulation';
+import { createSimActor, postureFor, Simulation } from '../src/sim/simulation';
 
 const PHASES: PalleggioPhase[] = ['lowering', 'rest', 'raising', 'anticipate', 'contact', 'push', 'release', 'recover'];
 
@@ -59,8 +59,15 @@ describe('adattatori verso statechart, locomozione e inseguimento', () => {
     expect(palleggioMachineParams(PALLEGGIO, 0.001)).toEqual({
       timeoutTicks: 200,
       missHeight: 2.08 - 0.1 - 0.35,
-      lowerTicks: 450,
-      raiseTicks: 450,
+      durationTicks: {
+        lowerDuration: 450,
+        raiseDuration: 450,
+        prepMargin: 250,
+        contactGoal: 120,
+        contactTimeout: 200,
+        retractDecay: 50,
+        horizontalBlend: 30,
+      },
       raiseLead: 0.45 + 0.25,
     });
     expect(palleggioInterceptParams(PALLEGGIO)).toEqual({ catchHeight: 2.08 });
@@ -85,45 +92,168 @@ describe('adattatori verso statechart, locomozione e inseguimento', () => {
     expect(postureFor('raising', v)).toBe('run');
     expect(postureFor('raising')).toBe('receive');
   });
+});
 
-  it('ogni avanzamento dello storyboard corrisponde a una transizione della statechart', () => {
-    type Node = { key: string; parent?: Node; states: Record<string, Node>; config: { on?: Record<string, unknown> } };
-    const running = (simMachine.root as unknown as Node).states.running;
-    const juggle = running.states.juggle;
-    const nodesOf = (p: PalleggioPhase): Node[] => {
-      if (p === 'recover') return Object.values(juggle.states.recovery.states);
-      const arms = juggle.states.free.states.arms.states[p];
-      return [arms ?? juggle.states.handling.states[p]];
-    };
-    // Transizioni del nodo e dei suoi antenati (eventi d'ambito più ampio, es. contatto in `free`).
-    const transitionsOf = (n: Node) => {
-      const out: { event: string; guard?: string; targets: string[] }[] = [];
-      for (let c: Node | undefined = n; c; c = c.parent) {
-        for (const [event, t] of Object.entries(c.config.on ?? {})) {
-          for (const tr of (Array.isArray(t) ? t : [t]) as { guard?: string; target?: string | string[] }[]) {
-            const targets = tr.target === undefined ? [] : Array.isArray(tr.target) ? tr.target : [tr.target];
-            out.push({ event, guard: tr.guard, targets });
-          }
-        }
+// --- Statechart compilata dallo storyboard: fase iniziale e avanzamenti nominali consumati ---------------
+
+const obs = (o: Partial<TickObservation>): TickObservation => ({
+  tick: 0,
+  time: 0,
+  ballZ: 3,
+  ballVz: -1,
+  handBall: false,
+  grip: false,
+  ballFloor: false,
+  releaseReady: false,
+  timeToCatch: 5,
+  catchUnreachable: false,
+  gait: { support: 'sx', stanceProgress: 0.1 },
+  ...o,
+});
+
+/** Attore reale (`createSimActor`) per una definizione, avviato e in `running`. */
+function actorFor(def: PalleggioDefinition = PALLEGGIO) {
+  const a = createSimActor({ ...DEFAULT_CONFIG, palleggio: def });
+  a.send({ type: 'LOADED' });
+  a.send({ type: 'START' });
+  let t = 0;
+  return {
+    actor: a,
+    phase: () => jugglePhase(a.getSnapshot().value),
+    /** Invia `n` tick consecutivi con la stessa osservazione; restituisce la fase finale. */
+    tick: (o: Partial<TickObservation> = {}, n = 1) => {
+      for (let i = 0; i < n; i++) {
+        t++;
+        a.send({ type: 'TICK', obs: obs({ tick: t, time: t * DEFAULT_CONFIG.dt, ...o }) });
       }
-      return out;
+      return jugglePhase(a.getSnapshot().value);
+    },
+    get t() {
+      return t;
+    },
+  };
+}
+
+/** Pallone lontano dalle mani, impatto previsto oltre il tempo di preparazione (nessun evento). */
+const FAR = { timeToCatch: 5 };
+/** Impatto vicino e raggiungibile: `catchSoon`. */
+const SOON = { timeToCatch: 0.5 };
+
+describe('statechart compilata dallo storyboard (attore)', () => {
+  it('fase iniziale dalla definizione: base in risalita, variante a riposo', () => {
+    expect(actorFor().phase()).toBe('raising');
+    const v = derivePalleggio({ initial: 'rest' });
+    const r = actorFor(v);
+    expect(r.phase()).toBe('rest');
+    // Dalla variante: in `rest` la risalita parte solo con `catchSoon`, come nello storyboard.
+    expect(r.tick(FAR, 100)).toBe('rest');
+    expect(r.tick(SOON)).toBe('raising');
+    expect(r.actor.getSnapshot().context.armStartTick).toBe(r.t);
+  });
+
+  it('avanzamenti rimossi o modificati cambiano davvero le transizioni', () => {
+    // rest.advance = []: il riposo non risale più, anche con impatto imminente (base: risale).
+    const base = actorFor(derivePalleggio({ initial: 'rest' }));
+    expect(base.tick(SOON)).toBe('raising');
+    const stay = actorFor(derivePalleggio({ initial: 'rest', phases: { rest: { advance: [] } } }));
+    expect(stay.tick(SOON, 2000)).toBe('rest');
+
+    // Risalita più breve per durata nominale diversa: anticipate dopo contactGoal (120 tick), non 450.
+    const short = actorFor(
+      derivePalleggio({
+        phases: {
+          raising: {
+            advance: [
+              { to: 'lowering', when: { kind: 'event', event: 'standDown' } },
+              { to: 'anticipate', when: { kind: 'elapsed', duration: 'contactGoal' } },
+            ],
+          },
+        },
+      }),
+    );
+    expect(short.tick(FAR, 119)).toBe('raising');
+    expect(short.tick(FAR)).toBe('anticipate');
+    const ref = actorFor();
+    expect(ref.tick(FAR, 449)).toBe('raising');
+    expect(ref.tick(FAR)).toBe('anticipate');
+
+    // Avanzamento temporizzato nuovo: dal riposo alla risalita dopo lowerDuration, senza catchSoon.
+    const timed = actorFor(
+      derivePalleggio({ initial: 'rest', phases: { rest: { advance: [{ to: 'raising', when: { kind: 'elapsed', duration: 'lowerDuration' } }] } } }),
+    );
+    expect(timed.tick(FAR, 449)).toBe('rest');
+    expect(timed.tick(FAR)).toBe('raising');
+
+    // Ordine di precedenza dallo storyboard: in discesa, fine discesa prima di catchSoon.
+    const order = (first: 'rest' | 'raising') => {
+      const adv = [
+        { to: 'raising' as const, when: { kind: 'event' as const, event: 'catchSoon' as const } },
+        { to: 'rest' as const, when: { kind: 'elapsed' as const, duration: 'lowerDuration' as const } },
+      ];
+      const a = actorFor(derivePalleggio({ initial: 'lowering', phases: { lowering: { advance: first === 'raising' ? adv : [adv[1], adv[0]] } } }));
+      a.tick(FAR, 449);
+      return a.tick(SOON);
     };
-    const leaf = (target: string) => (target === 'handling' ? 'contact' : target.split('.').pop());
-    const guardFor = (w: PalleggioDefinition['phases'][PalleggioPhase]['advance'][number]['when']) =>
-      w.kind === 'elapsed' ? (w.duration === 'lowerDuration' ? 'loweringDone' : 'raisingDone') : w.event;
-    for (const p of PHASES) {
-      for (const a of PALLEGGIO.phases[p].advance) {
-        const g = guardFor(a.when);
-        const found = nodesOf(p).some((n) =>
-          transitionsOf(n).some(
-            (t) =>
-              (g === 'ballRespawned' ? t.event === 'BALL_RESPAWNED' : t.event === 'TICK' && t.guard === g) &&
-              t.targets.some((x) => leaf(x) === a.to),
-          ),
-        );
-        expect(found, `${p} → ${a.to} (${g})`).toBe(true);
-      }
-    }
+    expect(order('raising')).toBe('raising');
+    expect(order('rest')).toBe('rest');
+  });
+
+  it('sicurezza preservata: contatto, perdita e timeout prevalgono sugli avanzamenti nominali', () => {
+    const v = derivePalleggio({
+      initial: 'rest',
+      phases: { rest: { advance: [{ to: 'raising', when: { kind: 'elapsed', duration: 'contactGoal' } }] } },
+    });
+    // Contatto reale nello stesso tick in cui scadrebbe la durata: vince il contatto.
+    const c = actorFor(v);
+    c.tick(FAR, 119);
+    expect(c.tick({ ...FAR, handBall: true, grip: true, ballVz: -2 })).toBe('contact');
+    // Contatto oltre il timeout: pallone perso, recupero.
+    c.tick({ handBall: true, grip: true, ballVz: -1 }, 200);
+    expect(c.tick({ handBall: true, grip: true, ballVz: -1 })).toBe('recover');
+    expect(c.actor.getSnapshot().context.lossReason).toBe('contactTimeout');
+    // Pallone mancato con avanzamenti vuoti: perdita comunque rilevata.
+    const m = actorFor(derivePalleggio({ initial: 'rest', phases: { rest: { advance: [] } } }));
+    expect(m.tick({ ballZ: 1.0, ballVz: -4 })).toBe('recover');
+    expect(m.actor.getSnapshot().context.lossReason).toBe('missed');
+    // A terra durante una fase nominale temporizzata: recupero sul pavimento.
+    const f = actorFor(v);
+    f.tick(FAR, 119);
+    expect(f.tick({ ...FAR, ballFloor: true, ballZ: 0.12 })).toBe('recover');
+    expect(recoveryPhase(f.actor.getSnapshot().value)).toBe('grounded');
+    expect(topState(f.actor.getSnapshot().value)).toBe('running');
+  });
+
+  it('varianti non supportate o incompatibili con gli invarianti sono rifiutate', () => {
+    const ev = (event: 'catchSoon' | 'handBall' | 'noHandBall') => ({ kind: 'event' as const, event });
+    // Fase iniziale con il pallone nelle mani o perso.
+    expect(() => derivePalleggio({ initial: 'contact' })).toThrow(/fase iniziale «contact» non supportata/);
+    expect(() => derivePalleggio({ initial: 'recover' })).toThrow(/fase iniziale «recover» non supportata/);
+    // Avanzamento nominale verso una fase con il pallone nelle mani.
+    expect(() => derivePalleggio({ phases: { rest: { advance: [{ to: 'push', when: ev('catchSoon') }] } } })).toThrow(
+      /verso «push» non supportato/,
+    );
+    // Avanzamento nominale da una fase di gestione.
+    expect(() =>
+      derivePalleggio({
+        phases: { release: { advance: [{ to: 'lowering', when: ev('noHandBall') }, { to: 'rest', when: { kind: 'elapsed', duration: 'lowerDuration' } }] } },
+      }),
+    ).toThrow(/fase «release»: avanzamento nominale/);
+    // Auto-transizione.
+    expect(() => derivePalleggio({ phases: { rest: { advance: [{ to: 'rest', when: ev('catchSoon') }] } } })).toThrow(/auto-transizione/);
+    // Transizioni fisiche rimosse, aggiunte o deviate.
+    expect(() => derivePalleggio({ phases: { anticipate: { advance: [] } } })).toThrow(/fase «anticipate»: transizioni fisiche non modificabili/);
+    expect(() => derivePalleggio({ phases: { rest: { advance: [{ to: 'contact', when: ev('handBall') }] } } })).toThrow(
+      /fase «rest»: transizioni fisiche/,
+    );
+    expect(() => derivePalleggio({ phases: { release: { advance: [{ to: 'rest', when: ev('noHandBall') }] } } })).toThrow(
+      /fase «release»: transizioni fisiche/,
+    );
+    // Definizione costruita a mano senza `derivePalleggio`: la statechart la rifiuta comunque.
+    const manual = { ...PALLEGGIO, initial: 'push' } as PalleggioDefinition;
+    expect(() => createSimMachine(manual)).toThrow(/non supportato dalla statechart/);
+    expect(() => createSimActor({ ...DEFAULT_CONFIG, palleggio: manual })).toThrow(/fase iniziale «push»/);
+    // La base resta valida e la statechart di riferimento è unica per definizione.
+    expect(createSimMachine(PALLEGGIO)).toBe(createSimMachine(PALLEGGIO));
   });
 });
 
@@ -221,6 +351,49 @@ describe('consumo della definizione da parte del controllore', () => {
     expect(c.zTarget).toBe(c.nominalTarget);
   });
 
+  it('blend del tronco in fasi diverse da toRest/toReady: parte dall\'inclinazione d\'ingresso, continua', () => {
+    const lean = (c: JuggleController, phase: PalleggioPhase, tick: number, start: number) =>
+      -c.compute({ ...syntheticInput(phase, tick), armPhaseStart: start * 0.001 }).command.jointTargets['a_lombare_flex'] /
+      PALLEGGIO.params.posture.backLean;
+    // Riposo con blend (tronco eretto) raggiunto direttamente dall'anticipazione (tronco inclinato),
+    // es. avanzamento `standDown` → rest: l'ultima acquisizione toRest/toReady (risalita, tronco eretto)
+    // è obsoleta e prima della correzione il tronco saltava subito a 0.
+    const restBlend = derivePalleggio({
+      phases: {
+        rest: { blend: 'lowerDuration' },
+        anticipate: {
+          advance: [
+            { to: 'rest', when: { kind: 'event', event: 'standDown' } },
+            { to: 'contact', when: { kind: 'event', event: 'handBall' } },
+          ],
+        },
+      },
+    });
+    const c = controller(restBlend);
+    for (let t = 0; t <= 450; t++) lean(c, 'raising', t, 0);
+    for (let t = 451; t <= 500; t++) expect(lean(c, 'anticipate', t, 451)).toBeCloseTo(1, 12);
+    const first = lean(c, 'rest', 501, 501);
+    expect(first).toBeCloseTo(1, 12); // continuità all'ingresso
+    let prev = first;
+    for (let t = 502; t <= 501 + 450; t++) {
+      const l = lean(c, 'rest', t, 501);
+      expect(l).toBeLessThanOrEqual(prev + 1e-12); // discesa monotona, senza salti
+      expect(prev - l).toBeLessThan(0.01);
+      prev = l;
+    }
+    expect(prev).toBeCloseTo(0, 12);
+
+    // Contatto con blend verso il tronco eretto, entrato da una risalita interrotta a metà.
+    const contactBlend = derivePalleggio({ phases: { contact: { blend: 'contactGoal', body: { trunk: 'upright' } } } });
+    const k = controller(contactBlend);
+    let mid = 0;
+    for (let t = 0; t <= 225; t++) mid = lean(k, 'raising', t, 0);
+    expect(mid).toBeGreaterThan(0.3);
+    expect(mid).toBeLessThan(0.7);
+    expect(lean(k, 'contact', 226, 226)).toBeCloseTo(mid, 12);
+    expect(lean(k, 'contact', 226 + 120, 226)).toBeCloseTo(0, 12);
+  });
+
   it('la variante non modifica la base né il controllore con la definizione di default', () => {
     const before = JSON.stringify(PALLEGGIO);
     const v = derivePalleggio({ params: { timing: { raiseDuration: 0.3 } } });
@@ -229,7 +402,7 @@ describe('consumo della definizione da parte del controllore', () => {
     expect(blendDuration(v, 'raising')).toBe(0.3);
     expect(blendDuration(PALLEGGIO, 'raising')).toBe(0.45);
     expect(blendDuration(PALLEGGIO, 'anticipate')).toBe(0);
-    expect(palleggioMachineParams(v, 0.001).raiseTicks).toBe(300);
+    expect(palleggioMachineParams(v, 0.001).durationTicks.raiseDuration).toBe(300);
   });
 });
 
@@ -281,6 +454,39 @@ describe('simulazione con il solver', () => {
     expect(b.telemetry.cycles.size).toBeGreaterThanOrEqual(1);
     a.dispose();
     b.dispose();
+  });
+
+  it('fase iniziale e avanzamenti della variante consumati dalla simulazione completa', () => {
+    // Avvio a riposo: le braccia risalgono solo con l'impatto imminente, il palleggio prosegue.
+    const sim = new Simulation(mj, MODEL_XML, { ...DEFAULT_CONFIG, palleggio: derivePalleggio({ initial: 'rest' }) });
+    sim.start();
+    expect(sim.status().phase).toBe('rest');
+    const seen = new Set<string>();
+    for (let i = 0; i < 5000; i++) {
+      sim.tick();
+      seen.add(String(sim.status().phase));
+    }
+    expect(seen).toContain('raising');
+    expect(seen).toContain('release');
+    expect(sim.status().losses).toBe(0);
+    sim.dispose();
+    // Riposo senza risalita: dopo il primo rilancio le braccia non tornano in ricezione, la palla è
+    // persa e recuperata; nessun errore né presa senza contatto (sicurezza invariata).
+    const stuck = new Simulation(mj, MODEL_XML, {
+      ...DEFAULT_CONFIG,
+      palleggio: derivePalleggio({ phases: { rest: { advance: [] } } }),
+    });
+    stuck.start();
+    let gripWithoutHands = 0;
+    for (let i = 0; i < 8000; i++) {
+      stuck.tick();
+      const st = stuck.status();
+      if (st.phase === 'rest' && stuck.players[0].controller.currentPlan) gripWithoutHands++;
+    }
+    expect(stuck.status().losses).toBeGreaterThanOrEqual(1);
+    expect(stuck.status().state).toBe('running');
+    expect(gripWithoutHands).toBe(0);
+    stuck.dispose();
   });
 
   it('isolamento tra atleti: definizioni immutabili, nessun oggetto di stato condiviso', () => {

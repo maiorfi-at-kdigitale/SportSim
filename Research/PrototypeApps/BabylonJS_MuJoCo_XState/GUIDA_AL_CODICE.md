@@ -1127,8 +1127,11 @@ asincroni: i timeout sono contati in tick simulati (`contactTimedOut` confronta
 modo a 0,25×, a 1× e in un test che esegue 60 000 tick in un ciclo `for`.
 
 Il context contiene i parametri dei guard già convertiti in tick e metri (`timeoutTicks`,
-`missHeight`, `lowerTicks`, `raiseTicks`, `raiseLead`), passati come `input` da
-`createSimActor`. La macchina non importa la configurazione.
+`missHeight`, `durationTicks` — ogni tempo nominale del palleggio in tick —, `raiseLead`), passati
+come `input` da `createSimActor`. La macchina non importa la configurazione: la sua struttura
+(stato iniziale e uscite della regione `arms`) è compilata dallo storyboard del palleggio con
+`createSimMachine(def)` (vedi `PALLEGGIO.md`, «Storyboard → statechart»); `simMachine` è la
+macchina della definizione di base.
 
 ### 12.3 Sottomacchina `locomotion`
 
@@ -1170,9 +1173,11 @@ verifica.
 - **Regione `ball`**: `rising → falling` quando `vz < 0` (apice). Parte da `falling` perché
   all'avvio il pallone viene lasciato cadere da fermo da 3,6 m.
 - **Regione `arms`**:
+  Le uscite seguenti sono quelle della definizione di base, generate da `phases.*.advance`
+  (`catchSoon`, `standDown`, `elapsed` con guard parametrica `elapsed`); una variante le cambia.
   - `lowering` (braccia che scendono dopo il rilascio):
     1. `catchSoon` → `raising` (volo breve: si risale senza finire la discesa);
-    2. `loweringDone` (450 tick trascorsi) → `rest`;
+    2. `elapsed(lowerDuration)` (450 tick trascorsi) → `rest`;
   - `rest` → `raising` quando `catchSoon`: il tempo balistico all'impatto è ≤
     `raiseLead = raiseDuration + prepMargin` = 0,70 s **e** il pallone non è previsto
     irraggiungibile (`obs.catchUnreachable`, dal piano d'inseguimento del tick precedente). Con il
@@ -1181,8 +1186,9 @@ verifica.
   - `raising` → `anticipate` dopo 450 tick;
   - `anticipate`: nessuna uscita propria. Si esce solo con il contatto (transizione di `free`).
 
-  Parte da `raising` perché all'avvio le braccia sono lungo i fianchi e devono salire.
-  `markArmStart` salva il tick d'inizio nel context; il controllore lo usa per l'interpolazione.
+  Parte da `def.initial` (base: `raising`, perché all'avvio le braccia sono lungo i fianchi e
+  devono salire). `markArmStart` salva il tick d'ingresso nella fase (ogni transizione nominale e
+  l'ingresso in `contact`/`push`/`release`); il controllore lo usa per blend e durate.
 
 **`handling`** (pallone nelle mani):
 
