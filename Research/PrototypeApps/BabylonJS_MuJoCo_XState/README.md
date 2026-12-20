@@ -35,7 +35,8 @@ margine prima che il pallone ricada. La quota target nominale è `zTestaRiferime
 (≈ 5,40 m dal suolo); a ogni rilancio la quota viene estratta da una gaussiana con
 σ = 1/3 m (±1 m = 3σ). La fisica è calcolata dal **solver MuJoCo WASM ufficiale**
 (`@mujoco/mujoco` 4.1.0, build single-thread); Babylon.js disegna le pose lette dal solver;
-XState governa l'applicazione e due sottomacchine concorrenti: la corsa sul posto e la gestione
+XState governa l'applicazione e due sottomacchine concorrenti: la locomozione (andatura e appoggio:
+attesa reattiva, camminata a 360°, rotazione, corsa orientata, frenata, salto) e la gestione
 del pallone. Una **cinematica inversa generica del corpo** (`src/ik/bodyIK.ts`) permette al codice
 applicativo di esprimere una «volontà» su un nodo del corpo (posizione, velocità o accelerazione,
 orientamento di un asse): il modulo la traduce in comandi per gli attuatori, rispettando limiti
@@ -64,11 +65,12 @@ npm run dev            # http://127.0.0.1:5174
 | Comando | Cosa fa |
 | --- | --- |
 | `npm run typecheck` | `vue-tsc --noEmit` su sorgenti, test e script |
-| `npm test` | Vitest: unità (moto generico nel piano, intercettazione, deriva, IK della gamba, IK analitica e generica, target gaussiano, ring buffer, passo fisso, macchina XState con recupero e osservazioni di squadra, aggiornamento HUD per frame, viste MuJoCo in cache, texture procedurali, formazione, destinatario e ricevitore) + test con il solver reale (locomozione fisica, palleggio con deriva, recupero del pallone, squadra: passaggi fra uomini diversi, un solo ricevitore, presa esclusiva, cambi di N e ciclo di vita) |
-| `npm run validate` | 5 s di riscaldamento + 60 s simulati con il solver reale → `validation/results.json`; direzioni e rotazione manuali, palleggio con yaw ≠ 0, 60 s con 4 palle perse → `validation/locomotion.json`; squadra: 60 s per N = 2…6 e cambi dinamici di N → `validation/team.json` |
+| `npm test` | Vitest: unità (moto generico nel piano, stato locomotorio deterministico: attesa senza deriva, soglia 4 km/h, otto direzioni con yaw ≠ 0, passi laterali e all'indietro, direzione locale in rotazione, allineamento prima della corsa, frenata/arrivo, reset/pausa, indipendenza tra atleti; intercettazione, deriva, IK della gamba, IK analitica e generica, target gaussiano, ring buffer, passo fisso, macchina XState con recupero e osservazioni di squadra, aggiornamento HUD per frame, viste MuJoCo in cache, texture procedurali, formazione, destinatario e ricevitore) + test con il solver reale (passo misurato nel solver: slittamento del piede in attesa, camminata a 4 km/h in 5 direzioni, rotazione, corsa e frenata; locomozione fisica, palleggio con deriva, recupero del pallone, squadra: passaggi fra uomini diversi, un solo ricevitore, presa esclusiva, cambi di N e ciclo di vita) |
+| `npm run validate` | 5 s di riscaldamento + 60 s simulati con il solver reale → `validation/results.json`; direzioni e rotazione manuali, palleggio con yaw ≠ 0, 60 s con 4 palle perse → `validation/locomotion.json`; squadra: 60 s per N = 2…6 e cambi dinamici di N → `validation/team.json`; passo nel solver (8 scenari, slittamento, appoggi, postura) → `validation/gait.json` |
 | `npm run build` | typecheck + build di produzione in `dist/` |
 | `npm run preview` | serve `dist/` su http://127.0.0.1:4174 |
 | `npm run smoke` | smoke test in Chromium reale (Playwright) sulla build → `validation/smoke.json` + screenshot |
+| `npm run smoke:gait` | smoke del passo in Chromium reale: attesa reattiva, camminata laterale a 4 km/h, ri-orientamento, corsa con volo, frenata e ritorno in attesa (HUD e screenshot laterali) → `validation/smoke-gait.json` + `screenshot-attesa-reattiva.png`, `screenshot-camminata-laterale.png`, `screenshot-riorientamento.png`, `screenshot-corsa-volo.png`, `screenshot-frenata.png`, `screenshot-ritorno-attesa.png` |
 | `npm run smoke:team` | smoke test della squadra in Chromium reale (porta 4175): numero di uomini da tastiera e pulsanti, valori non validi, uomo selezionato, cambi di N in esecuzione e in pausa, passaggi nel MuJoCo del browser, reset → `validation/smoke-team.json` + screenshot `screenshot-squadra-*.png` |
 | `npm run profile` | profilazione del frame (fisica, HUD, render, draw call) in Chromium → `validation/profile-swiftshader.json`; analisi in [`../PROFILAZIONE_FRAME_RATE.md`](../PROFILAZIONE_FRAME_RATE.md) |
 
@@ -96,8 +98,9 @@ mondo, velocità, orientamento mantenuto / verso la marcia / yaw fisso, *Ferma*)
 palla irraggiungibile** (scenario di recupero verificabile), camera che segue l'atleta. HUD
 **Locomozione e pallone**: posizione, yaw, velocità, politica di moto, esito dell'inseguimento,
 punto previsto di ricezione, pallone attivo (generazione e stato), palle perse / nuove palle, deriva
-dell'ultimo rilancio. HUD principale: stato, fase della corsa
-(appoggio sx/dx con ammortizzazione o spinta, volo), piedi al suolo secondo i contatti del
+dell'ultimo rilancio, andatura e velocità richiesta (soglia della corsa 4 km/h, «in
+ri-orientamento» finché il corpo non guarda dove va). HUD principale: stato, andatura e appoggio
+(doppio appoggio, appoggio sx/dx, volo solo in corsa/frenata/salto), piedi al suolo secondo i contatti del
 solver, fase di braccia e mani, stato del pallone (in salita, in discesa, nelle mani), impatto
 previsto, tempo simulato, target del rilancio corrente e target nominale, quota reale del
 pallone, riferimento testa (eretta) e testa attuale, apice dell'ultimo ciclo rispetto al suo
@@ -146,7 +149,9 @@ src/
   physics/engine.ts       PhysicsEngine: init modello, passo, contatti, attuazione, presa, snapshot, dispose
   locomotion/planarMotion.ts moto generico di un corpo nel piano (contratti, limiti, politiche; senza Babylon/MuJoCo)
   locomotion/mujocoRoot.ts adattatore MuJoCo del root planare (posa misurata, comandi root_x/y/yaw)
-  controller/gait.ts      corsa saltellata (appoggio singolo + volo), piedi riposizionati con il moto del bacino
+  controller/gait.ts      geometria e IK/FK delle gambe, contratto dei riferimenti di gambe e bacino
+  controller/stepping.ts  passo con appoggi ancorati nel mondo (funzioni pure): cadenza, atterraggi, oscillazione, quota del bacino, braccia dell'andatura
+  controller/locomotionState.ts stato locomotorio per atleta: intenzione → andatura (soglia 4 km/h, ri-orientamento prima della corsa), fase integrata, piedi, postura
   controller/intercept.ts inseguimento: punto previsto di ricezione → bersaglio del bacino (intenzione goTo)
   controller/kinematics.ts IK/FK analitica del braccio, apertura gomiti fattibile, cambio di riferimento
   controller/targets.ts   quota target per rilancio (gaussiana troncata) e deriva orizzontale per rilancio, riproducibili (mulberry32)
@@ -154,7 +159,7 @@ src/
   controller/gestureState.ts stato del gesto per atleta (piano di contatto, sincronizzazione, pose di transizione)
   ik/bodyIK.ts            BodyIK: cinematica inversa generica del corpo (volontà su posizione/velocità/accelerazione/asse dei nodi)
   ik/bodyIntents.ts       volontà del palleggio espresse con BodyIK: sguardo verso il pallone, braccia (sperimentale)
-  machine/simMachine.ts   statechart XState: app + sottomacchine corsa / gestione del pallone
+  machine/simMachine.ts   statechart XState: app + sottomacchine locomozione (andatura × appoggio) / gestione del pallone
   telemetry/telemetry.ts  RingBuffer, campioni per tick, CycleMetrics, export JSON
   sim/simulation.ts       Simulation: coordinatore della squadra; un tick = osserva → macchine → controllori → solver
   sim/player.ts           Player: un uomo (attore XState, controllore, IK, root, moto) con identità stabile
@@ -178,10 +183,10 @@ Corpi, giunti, geom, siti, tendini, vincoli e attuatori sono risolti **per nome*
 Sequenza di un tick (`Simulation.tick`, passo fisso `dt`):
 
 1. legge dal solver contatti (con forze `mj_contactForce`), stato del pallone, testa, spalle,
-   orientamento del tronco e piedi al suolo; calcola il tempo balistico all'impatto e la fase
-   del passo di riferimento;
+   orientamento del tronco e piedi al suolo; calcola il tempo balistico all'impatto; avanza lo
+   stato locomotorio di ogni uomo (fase, appoggi, postura) dal moto realizzato e dalla posa misurata;
 2. il controllore valuta la decisione di rilascio; la macchina XState riceve `TICK` con
-   l'osservazione e aggiorna corsa e gestione del pallone (eventi e timeout sono contati in
+   l'osservazione e aggiorna locomozione e gestione del pallone (eventi e timeout sono contati in
    **tick simulati**); ogni cambio di stato per regione finisce nel registro delle transizioni;
 3. il controllore calcola i riferimenti degli attuatori per la fase corrente; in ricezione e
    rilancio il riferimento del collo viene dalla volontà «guarda il pallone» risolta da `BodyIK`;
@@ -200,11 +205,10 @@ materiali e contesto WebGL.
 sim
 ├─ loading · ready · paused · halted · error
 └─ running                                   ∥ due sottomacchine concorrenti
-   ├─ locomotion (corsa sul posto)
-   │  ├─ leftStance  ─ absorb → pushOff       appoggio sinistro: ammortizzazione, spinta
-   │  ├─ flightAfterLeft                      volo
-   │  ├─ rightStance ─ absorb → pushOff
-   │  └─ flightAfterRight
+   ├─ locomotion (andatura × appoggio, dallo stato locomotorio dell'atleta)
+   │  ├─ ready | walking | turning ─ doubleSupport | leftStance | rightStance   (mai volo)
+   │  ├─ running | braking         ─ doubleSupport | leftStance | rightStance | flight
+   │  └─ jumping                   ─ doubleSupport | flight   (salto del fondamentale)
    └─ juggle (gestione del pallone)
       ├─ free                                 ∥ pallone libero
       │  ├─ ball: rising → falling            balistica (apice: vz < 0)
@@ -213,24 +217,26 @@ sim
       └─ recovery: dropping → grounded → respawn   pallone perso (vedi LOCOMOZIONE.md)
 ```
 
-- **Corsa**: guidata dalla fase del passo di riferimento (`gaitAt`): appoggio → `pushOff` dal
-  punto più basso dell'avvallamento (metà appoggio) → volo all'inizio della fase di volo →
-  appoggio dell'altro piede. I piedi al suolo misurati dal solver sono registrati a parte.
+- **Locomozione** (KDP-75, dettagli in LOCOMOZIONE.md §0): andatura realizzata e appoggio del
+  generatore di passo dell'atleta (`obs.gait`). Attesa reattiva e camminata hanno doppio appoggio
+  e nessuno stato di volo; il volo esiste solo in corsa, in frenata dalla corsa e nel salto. I
+  piedi al suolo misurati dal solver sono registrati a parte.
 - **Palleggio in salto (KDP-72)**: con l'impatto vicino (`jumpSoon`) l'atleta carica le gambe
   (`load`), stacca e riceve il pallone in volo (`anticipate` → `contact` → `push` → `release`),
   accompagna il rilascio estendendo le braccia sopra la testa (`follow`, KDP-73), atterra
   ammortizzando a braccia alte (`land`) e, se il volo successivo è breve, ricarica senza
-  abbassarle; con un volo lungo (`restWindow`) le braccia scendono e l'atleta torna a correre. Quota
+  abbassarle; con un volo lungo (`restWindow`) le braccia scendono e l'atleta torna all'andatura. Quota
   verticale del corpo cinematica (slide `root_z`), integrata con mani, inseguimento e tempi
   d'impatto; dettagli, mappatura dal video e limiti in PALLEGGIO.md. La descrizione seguente delle
   braccia vale per la variante sul posto (`palleggioSulPosto()`).
 - **Braccia**: dopo il rilascio (`release` → `free`) le braccia scendono a riposo
-  (`lowering`, 0,45 s) e restano lungo i fianchi (`rest`). Quando il tempo balistico previsto
+  (`lowering`, 0,45 s) nella postura dell'andatura (`rest`: davanti al corpo, leggermente flesse,
+  KDP-75). Quando il tempo balistico previsto
   fino alla quota di presa scende sotto `raiseDuration + prepMargin` = 0,45 + 0,25 s, salgono in
   posa di ricezione (`raising`, 0,45 s) e restano pronte (`anticipate`) almeno 0,25 s prima
   dell'impatto. Con un volo breve la risalita interrompe la discesa. Se l'inseguimento prevede il
   pallone irraggiungibile (`intercept = unreachable`), le braccia non risalgono: restano in `rest`,
-  con la sola oscillazione della corsa, finché il pallone torna raggiungibile o viene perso; anche
+  con la sola oscillazione dell'andatura, finché il pallone torna raggiungibile o viene perso; anche
   alla perdita (`recover`) restano basse, senza risalire verso il pallone che passa. Un
   contatto reale ha sempre la precedenza sulle transizioni delle braccia nello stesso tick.
 - **Pallone**: `rising` → `falling` all'apice; in `handling` la regione balistica non esiste e il
@@ -239,10 +245,10 @@ sim
   né forza; da qui il pallone rimbalza elastico); contatto col pavimento → `grounded`; dopo 0,3 s →
   `respawn`, in cui il simulatore passa la palla persa, con il suo moto, al deposito dei palloni a
   terra (dove continua a rimbalzare e rotolare), pone la nuova palla e invia `BALL_RESPAWNED` → `free` (pallone in discesa, braccia a riposo). Anche un
-  contatto oltre il timeout (rilancio fallito) porta a `dropping`. La regione `locomotion` resta il
-  passo della corsa (appoggi e voli); la locomozione nel piano non ha stati propri: la sua politica
-  dipende dalla fase delle braccia (vedi LOCOMOZIONE.md).
-- **Pausa**: una history profonda figlia di `running` ripristina insieme corsa e pallone (anche
+  contatto oltre il timeout (rilancio fallito) porta a `dropping`. La regione `locomotion` riporta
+  andatura e appoggio dello stato locomotorio; la politica di moto nel piano dipende dalla fase
+  delle braccia (vedi LOCOMOZIONE.md).
+- **Pausa**: una history profonda figlia di `running` ripristina insieme locomozione e pallone (anche
   durante il recupero).
 
 Telemetria della macchina (export JSON e `validation/results.json`): registro delle transizioni
@@ -327,16 +333,17 @@ I parametri del gesto stanno nella definizione del fondamentale `config.palleggi
 | H, massa corpo | 1,80 m, 75,35 kg | dimostrativi, non calibrazione anatomica |
 | pallone | Ø 0,21 m, 0,27 kg | guscio sottile (`shellinertia`), giunto libero senza smorzamento |
 | g | 9,81 m/s² | nessuna resistenza dell'aria (`density = viscosity = 0`) |
-| frequenza passi | 2,7 passi/s | `athlete.stepFrequency` |
-| appoggio / volo per passo | 65 % / 35 % (0,241 s / 0,130 s) | `athlete.stanceFraction`: nessun doppio appoggio |
-| ginocchio all'atterraggio, calcio del tallone, spinta di punta | 0,35 rad, +1,3 rad, 0,30 rad | `touchdownKnee`, `kneeLift`, `toePush` |
+| soglia camminata/corsa | 4 km/h (1,11 m/s) di velocità richiesta | `locomotion.gait.walkRunThreshold`; ri-orientamento prima della corsa (allineamento 0,25/0,60 rad) |
+| attesa reattiva | 2,2 passi/s, appoggio 62 % della falcata, piede alzato 4 cm, bacino −7 cm, busto +0,22 rad, braccia flessione 0,40 / gomito 0,80 rad | `locomotion.gait.ready`, `locomotion.gait.arms.ready` |
+| camminata | 2,2–3,8 passi/s (escursione dell'appoggio ≤ 0,44 m avanti, 0,36 indietro, 0,30 di lato), appoggio 58 % (52 % di lato) | `locomotion.gait.walk` |
+| corsa leggera | 2,8–3,2 passi/s, appoggio 32,5 % della falcata (volo), calcio del tallone 0,9 rad, spinta di punta 0,30 rad | `locomotion.gait.run` |
 | apertura gomiti (swivel) | ≤ 0,40 rad | `palleggio.params.posture.elbowSwivel`, ridotta se serve a restare nei limiti della spalla: gomiti a ≈ 0,46 m in presa (spalle 0,38 m) |
 | inclinazione schiena / collo | 0,18 rad (≈ 10,8° misurati) / sguardo IK verso il pallone | `posture.backLean`; con `ik.gaze = false` estensione fissa `posture.neckExtension` 0,82 rad; a riposo 0 / 0,25 rad |
 | IK generica | `ik.armSolver = 'analytic'`, `ik.gaze = true`, distanza minima 0,01 m | braccia: IK analitica (default) o generica (sperimentale); postura preferita delle braccia `ik.preferredArm` |
 | target nominale / σ / troncamento | 5,40 m / 1/3 m / ±1 m | `target.headMultiple`, `target.sigma`, `target.maxDeviation` |
 | punto ideale di ricezione | +0,03 m avanti (riferimento del corpo) | `reception.contactForward` rispetto alla testa eretta; nel mondo segue posa e yaw del bacino |
 | deriva orizzontale per rilancio | σ 0,12 m/s per asse, modulo ≤ 0,30 m/s, seme 20261216 | `palleggio.params.drift`; scenario forzato 2,0 m/s (`forcedSpeed`) |
-| locomozione | corsa 2,5 m/s, ricezione 1,2 m/s, manuale 2 m/s | `locomotion.policies` (`run`/`receive`/`hold`), `locomotion.manual`; limiti di accelerazione e yaw in LOCOMOZIONE.md |
+| locomozione | corsa 2,5 m/s, ricezione 1,11 m/s (si cammina con le mani alte), manuale 2 m/s | `locomotion.policies` (`run`/`receive`/`hold`), `locomotion.manual`; limiti di accelerazione e yaw in LOCOMOZIONE.md |
 | nuova palla | quota 5,62 m (caduta di 0,85 s fino alla presa), attesa a terra 0,3 s | `ball.respawnFallTime`, `ball.groundDwell` (nessun respawn senza contatto col pavimento) |
 | palla persa (pallone libero) | restituzione 0,75–0,77, attrito 0,6, rotolamento 0,002 m, aria Cd 0,47; fino a 8 palloni a terra | classe `pallone_rimbalzo` e corpi `pallone_a_terra_N` in `athlete.xml`; `ball.airDensity`, `ball.dragCoefficient` |
 | discesa / risalita braccia / margine | 0,45 s / 0,45 s / 0,25 s | `timing.lowerDuration`, `timing.raiseDuration`, `timing.prepMargin` |
@@ -400,18 +407,16 @@ motori PD: traslazioni orizzontali `root_x`/`root_y`, quota `root_z` e rotazione
 alla verticale. Beccheggio e rollio restano bloccati. La locomozione nel piano è prodotta da questi
 attuatori, che inseguono il riferimento del modulo di moto generico: è una spinta assistita sul
 bacino, non una propulsione dai piedi (dettagli e limiti in [`LOCOMOZIONE.md`](LOCOMOZIONE.md)). Il
-passo riposiziona i piedi in modo coerente con la velocità del bacino, così in appoggio strisciano
-poco: velocità mediana del piede 0,06 m/s in 60 s di palleggio. La corsa è una
-**corsa leggera saltellata** (sul posto se il corpo è fermo): ogni passo (2,7 passi/s) è un appoggio su un solo piede
-seguito da una breve fase di volo con entrambi i piedi staccati, così il peso passa da un piede
-all'altro con un piccolo saltello. Il riferimento del bacino è una parabola balistica in volo
-(accelerazione −g) e un avvallamento sinusoidale in appoggio (ammortizzazione e spinta), con
-velocità continua all'atterraggio e allo stacco. La gamba d'appoggio è risolta con IK (caviglia
-sotto l'anca, piede piatto, spinta di punta allo stacco); la gamba libera calcia indietro il
-tallone e si distende per atterrare. Misurato nel solver dai contatti piede↔suolo: 28 % dei tick
-in volo, 72 % in appoggio singolo, 0 % in doppio appoggio, 162 cambi di piede in 60 s;
-oscillazione verticale del bacino ≈ 7,4 cm, sollevamento dei piedi ≈ 0,29 m. È un riferimento
-cinematico imposto ai giunti e allo slide del bacino: il corpo non si regge da solo,
+passo (KDP-75) tiene i piedi d'appoggio **ancorati nel mondo** (le gambe sono risolte con l'IK dalla
+posa misurata del bacino) e li riposiziona in oscillazione verso il punto d'atterraggio previsto. Da
+fermo l'atleta è in **attesa reattiva**: passi piccoli alternati sul posto con doppio appoggio, peso
+che passa da un piede all'altro (oscillazione laterale del bacino ±1,2 cm a media nulla), bacino
+abbassato e indietro, busto in avanti, braccia davanti e leggermente flesse; nessuna fase di volo.
+Fino a 4 km/h **cammina** in qualsiasi direzione senza voltarsi; oltre si **ri-orienta** verso la
+direzione di viaggio e poi **corre** in souplesse (con fase di volo). Slittamento del piede misurato
+nel solver: attesa < 0,5 cm per appoggio, camminata a 4 km/h 1,8–2,8 cm in media per appoggio
+(avvio compreso), corsa 1,2 cm; dettagli e definizione in LOCOMOZIONE.md §0 e VALIDATION.md. Le
+quote sono riferimenti cinematico imposto ai giunti e allo slide del bacino: il corpo non si regge da solo,
 **non è equilibrio libero né locomozione validata**. La modalità è mostrata nell'HUD.
 
 **Braccia, schiena e sguardo**:
@@ -537,11 +542,12 @@ braccio, e richiederebbe una nuova messa a punto.
 
 - Proporzioni e masse plausibili ma non calibrate; geometrie primitive; nessun tessuto molle.
 - Attuatori PD con guadagni scelti per la stabilità numerica, non coppie fisiologiche.
-- Bacino assistito (vedi sopra); la corsa saltellata (fase di volo inclusa) è cinematica imposta
-  ai giunti e al root del bacino, non generata da un controllo d'equilibrio: la fase di volo
-  dell'atleta è un riferimento, non un salto prodotto dalle sole gambe. Traslazione e rotazione nel
-  piano sono spinte assistite sul bacino; il passo sposta i piedi ma resta la corsa sul posto
-  (frequenza fissa), non un'andatura di corsa validata (limiti in LOCOMOZIONE.md).
+- Bacino assistito (vedi sopra); attesa, camminata e corsa (fase di volo inclusa) sono cinematica
+  imposta ai giunti e al root del bacino, non generata da un controllo d'equilibrio: la fase di volo
+  della corsa è un riferimento, non un salto prodotto dalle sole gambe. Traslazione e rotazione nel
+  piano sono spinte assistite sul bacino; i piedi d'appoggio restano ancorati nel mondo e la
+  cadenza segue la velocità realizzata, ma non è un'andatura validata su dati biomeccanici (limiti
+  in LOCOMOZIONE.md §0.8).
 - Presa e assistenza orizzontale sono artifici di controllo dichiarati: il palleggio reale usa
   dita cedevoli e controllo visuo-motorio. L'ammortizzazione della presa dipende dal `solref`
   scelto (0,02 s), non da misure.

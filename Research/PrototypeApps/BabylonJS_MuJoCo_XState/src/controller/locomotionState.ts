@@ -469,7 +469,11 @@ export class AthleteLocomotion {
       // mentre l'altro piede è già a terra: si stacca invece di essere trascinato.
       const overReach =
         f.phase === 'stance' && other.phase === 'stance' && psi > 0.3 * p.duty && (this.frameRef?.now.clamped[side] ?? 0) > EARLY_LIFT_CLAMP;
-      if (f.phase === 'stance' && (psi >= p.duty || overReach) && !wrapped) {
+      // Andature a piedi: mai entrambi i piedi in oscillazione. Se l'altro è in volo (per esempio dopo uno
+      // stacco anticipato nello stesso tick, alla ripresa dal salto) l'appoggio si prolunga finché atterra.
+      const walkingGait = !this.runCycle && this.weights.run <= 0.5;
+      const mayLift = !walkingGait || other.phase === 'stance';
+      if (f.phase === 'stance' && mayLift && (psi >= p.duty || overReach) && !wrapped) {
         // Stacco (anche anticipato se l'appoggio si è accorciato cambiando andatura): oscillazione da qui.
         const tToTouch = ((1 - psi) * 2) / (p.cadence * this.boost);
         const target = this.reachableAtTouch(side, landingTarget(this.gc, side, refPose, m, p, tToTouch), refPose, m, tToTouch);

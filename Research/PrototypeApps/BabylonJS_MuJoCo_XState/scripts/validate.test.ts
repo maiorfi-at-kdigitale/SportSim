@@ -102,8 +102,8 @@ test('validazione 60 s simulati dopo riscaldamento', async () => {
     const onFloor = (['piede_sx', 'piede_dx'] as const).filter((f) =>
       sim.lastContacts.some((c) => (c.bodyA === f && c.bodyB === 'world') || (c.bodyB === f && c.bodyA === 'world')),
     );
-    // Corsa saltellata: solo i tick in cui le gambe sono in corsa (il salto a piedi pari, KDP-72, è
-    // contato a parte: appoggio bipodale voluto nel caricamento e nell'ammortizzazione).
+    // Andatura (attesa reattiva/camminata): solo i tick in cui le gambe sono dell'andatura (il salto a piedi
+    // pari, KDP-72, è contato a parte: appoggio bipodale voluto nel caricamento e nell'ammortizzazione).
     const jumpStage = sim.players[0].controller.legsInTransition ? 'transition' : sim.players[0].controller.jumpStage;
     if (jumpStage !== null) {
       jumpTicks[jumpStage] = (jumpTicks[jumpStage] ?? 0) + 1;
@@ -235,11 +235,13 @@ test('validazione 60 s simulati dopo riscaldamento', async () => {
       sim.lostBallForceViolations === 0,
     jointLimits: worstLimit.value < 0.05,
     ballistic: maxBallisticAccErr < 1e-6,
-    // Corsa saltellata: fasi di volo presenti, appoggi alternati, nessun doppio appoggio prolungato.
-    joggingFlightPhase: support.flight / (support.flight + support.single + support.double) > 0.15,
-    // Almeno 2 cambi d'appoggio per secondo di CORSA (il tempo in salto e nelle transizioni è escluso).
-    joggingAlternation: support.switches >= (support.flight + support.single + support.double) * dt * 2,
-    joggingNoDoubleSupport: support.double / (support.flight + support.single + support.double) < 0.02,
+    // Andatura nel palleggio (KDP-75): niente corsa sul posto. Passi alternati con doppio appoggio, senza
+    // fasi di volo da corsa (contatti del solver; il volo del salto è escluso), e nessuno stato di corsa.
+    gaitNoRunningFlight: support.flight / (support.flight + support.single + support.double) < 0.02,
+    // Almeno 1,5 cambi d'appoggio singolo per secondo d'andatura (il tempo in salto e nelle transizioni è escluso).
+    gaitAlternation: support.switches >= (support.flight + support.single + support.double) * dt * 1.5,
+    gaitDoubleSupport: support.double / (support.flight + support.single + support.double) > 0.05,
+    gaitNoRunStates: [...sim.telemetry.stateTicks.keys()].every((k) => !/^running\.locomotion\.(running|braking)\./.test(k)),
     // Target gaussiano per rilancio: entro ±1 m (3σ) dal nominale e realmente variabile.
     targetsWithin1m: cycles.every((c) => Math.abs(c.target - sim.nominalTargetZ) <= sim.config.palleggio.params.target.maxDeviation),
     targetsVary: stat(cycles.map((c) => c.target)).max - stat(cycles.map((c) => c.target)).min > 0.5,
@@ -262,12 +264,11 @@ test('validazione 60 s simulati dopo riscaldamento', async () => {
     noSelfPenetration: selfContact.worstPenetrationM < 0.03,
     // Tutti gli stati foglia di corsa e gestione del pallone visitati.
     allStatesVisited: [
-      'running.locomotion.leftStance.absorb',
-      'running.locomotion.leftStance.pushOff',
-      'running.locomotion.flightAfterLeft',
-      'running.locomotion.rightStance.absorb',
-      'running.locomotion.rightStance.pushOff',
-      'running.locomotion.flightAfterRight',
+      'running.locomotion.walking.leftStance',
+      'running.locomotion.walking.rightStance',
+      'running.locomotion.walking.doubleSupport',
+      'running.locomotion.jumping.doubleSupport',
+      'running.locomotion.jumping.flight',
       'running.juggle.free.ball.rising',
       'running.juggle.free.ball.falling',
       'running.juggle.free.arms.lowering',
@@ -342,7 +343,8 @@ test('validazione 60 s simulati dopo riscaldamento', async () => {
         jumpFeetOffByStage: jumpFeetOff,
         jumpContacts,
         supportSwitches: support.switches,
-        stepFrequencyHz: sim.config.athlete.stepFrequency,
+        cadenceStepsPerS: { ready: sim.config.locomotion.gait.ready.cadence, walkMax: sim.config.locomotion.gait.walk.maxCadence },
+        locomotionStateTicks: Object.fromEntries([...sim.telemetry.stateTicks].filter(([k]) => k.startsWith('running.locomotion.'))),
       },
       targets: {
         nominal: sim.nominalTargetZ,

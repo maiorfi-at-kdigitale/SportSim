@@ -15,7 +15,7 @@ const isLeaf = computed(() => props.node.children.length === 0);
   <li :class="{ active: isActive, remembered: isRemembered }" :aria-current="isActive && isLeaf ? 'true' : undefined">
     <span class="node">
       <span class="marker" aria-hidden="true">{{ isActive ? '●' : isRemembered ? '◐' : '○' }}</span>
-      {{ t.nodes[node.key] ?? node.key }}
+      {{ t.nodes[node.path] ?? t.nodes[node.key] ?? node.key }}
       <small v-if="node.type === 'parallel'" class="parallel">{{ t.parallel }}</small>
       <span v-if="isActive" class="sr-only">{{ t.activeState }}</span>
       <span v-else-if="isRemembered" class="sr-only">{{ t.historyState }}</span>

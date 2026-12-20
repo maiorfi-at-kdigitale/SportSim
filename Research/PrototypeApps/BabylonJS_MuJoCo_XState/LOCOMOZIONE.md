@@ -11,6 +11,171 @@ pallone, la verifica eseguita e i limiti. Gli esiti completi sono in [`VALIDATIO
 (sezione «Locomozione e recupero») e nei file `validation/results.json`, `validation/locomotion.json`
 e `validation/smoke.json`.
 
+## 0. Postura reattiva, camminata a 360° e corsa orientata (KDP-75)
+
+Sostituisce la «corsa saltellata sul posto» (fase di volo anche da fermi, piedi spostati con un
+clamp laterale di 7 cm). Le sezioni seguenti restano valide per il modulo di moto generico; dove
+descrivono il passo vecchio sono superate da questa.
+
+### 0.1 Comportamento
+
+| Velocità richiesta (dopo la politica) | Andatura | Orientamento | Appoggi |
+| --- | --- | --- | --- |
+| 0 | **attesa reattiva**: passi piccoli alternati sul posto (2,2 passi/s, piede alzato 4 cm), peso che passa da un piede all'altro, spostamento netto nullo; bacino 7 cm più basso e 2 cm dietro i piedi, busto +0,22 rad in avanti, braccia davanti e leggermente flesse | dell'intenzione | doppio appoggio (62 % della falcata per piede), **mai volo** |
+| ≤ 4 km/h (1,11 m/s) | **camminata** in postura reattiva, direzione continua a 360° indipendente dallo sguardo (avanti, laterale, indietro, diagonali); 45° a destra visti dall'alto = −π/4 nel riferimento locale | dell'intenzione: **nessuno yaw imposto** verso la marcia | doppio appoggio (58 %, 52 % nei passi laterali), mai volo |
+| > 4 km/h, corpo non allineato | **ri-orientamento** verso la direzione di viaggio (o il bersaglio), traslazione frenata: ≤ soglia·max(0,25; cos errore) | verso la direzione di viaggio | come la camminata |
+| > 4 km/h, corpo allineato | **corsa** leggera in souplesse (2,8–3,2 passi/s) | verso la direzione di viaggio | appoggio singolo + **volo** |
+| da corsa a ≤ soglia | **frenata** (decelerazione della politica), poi camminata/attesa e ritorno all'orientamento precedente la corsa (quello del fondamentale) | si continua a guardare dove si va finché la velocità supera la soglia | corsa finché la velocità realizzata è > soglia |
+
+Le transizioni sono continue da ogni stato (attesa, camminata, rotazione, corsa, frenata,
+palleggio/salto): fase integrata, pesi delle andature miscelati in 0,15–0,3 s, bersagli dei piedi a
+velocità limitata, gambe del fondamentale (salto) miscelate come prima (`legBlend`).
+
+### 0.2 Architettura
+
+| Livello | File | Responsabilità |
+| --- | --- | --- |
+| Integratore generico (invariato nell'interfaccia) | `src/locomotion/planarMotion.ts` | riferimento con limiti; aggiunti solo `goTo.speed` (crociera facoltativa) e `cruiseSpeedFor` |
+| Passo puro | `src/controller/stepping.ts` | cadenza, appoggio (`duty`), punto d'atterraggio, traiettoria d'oscillazione, quota e oscillazione laterale del bacino, IK della gamba dal piede nel mondo (suola piana, limite morbido d'estensione), braccia dell'andatura |
+| **Stato locomotorio per atleta** | `src/controller/locomotionState.ts` (`AthleteLocomotion`, uno per `Player`) | intenzione → andatura e limiti (`plan`), fase/appoggi/postura (`advance`), osservazione per la statechart |
+| Controllore del gesto | `src/controller/controller.ts` | usa i riferimenti di gambe e bacino dello stato locomotorio; compone postura e braccia con l'autorità del fondamentale |
+| Coordinatore | `src/sim/simulation.ts`, `src/sim/player.ts` | per tick e per uomo: `advanceLocomotion` → controllore → statechart → `plan` → integratore → root (con l'oscillazione laterale del bacino) |
+
+Nessuno stato condiviso fra atleti; pausa = nessuna chiamata (nulla cambia); `advance` e `update`
+integrano una sola volta per tick; `Player.resetState` riporta l'attesa con i piedi dove sono.
+
+### 0.3 Selezione dell'andatura, soglia, filtri e isteresi (espliciti)
+
+- **Selezione** dalla velocità RICHIESTA dopo la politica (`plan`): `move` → `speed`; `goTo` → la
+  crociera esplicita (`speed`, usata dall'inseguimento: la minima che arriva entro il 70 % del tempo
+  all'impatto) oppure, senza crociera, la velocità di frenata `√(2·dec·d)`, che vale come intenzione
+  di corsa solo oltre `minRunDistance` = 1 m (i piccoli riposizionamenti si camminano). Corsa se e
+  solo se velocità richiesta **> soglia** (`walkRunThreshold` = 4/3,6 m/s): a 4 km/h esatti si cammina
+  e il limite di velocità in camminata è la soglia stessa.
+- **Nessuna banda d'isteresi sulla velocità** (violerebbe il comportamento a 4 km/h). Il rimbalzo è
+  evitato da: (a) isteresi sull'**allineamento** (corsa ammessa sotto 0,25 rad di errore, persa sopra
+  0,60 rad); (b) **ciclo di corsa** (volo) che entra quando la velocità realizzata (anticipata di 0,3 s)
+  supera la soglia con la corsa richiesta e il corpo allineato, ed esce **solo al confine di passo**
+  con velocità realizzata ≤ soglia; (c) **miscela continua** dei parametri (entrata in 0,15 s, uscita in
+  0,3 s); (d) velocità che regola cadenza e postura a variazione limitata (6 m/s²).
+- **Fase e appoggi seguono il moto realizzato**: la cadenza usa la velocità del riferimento integrato
+  con i limiti (quello che il root insegue entro ~2 cm), non quella richiesta; la fase φ [passi] è
+  **integrata** (`φ += cadenza·dt`), quindi non salta quando la cadenza cambia.
+- **Direzione locale e rotazione**: in camminata il riferimento `local` resta vivo (la traslazione
+  segue lo yaw istante per istante). Per la corsa la direzione locale è **agganciata** al mondo quando
+  il comando grezzo cambia (non quando la postura impone temporaneamente l'arresto): ruotando verso
+  la direzione di viaggio la direzione non si sposta, niente inseguimento circolare.
+- **Ritorno all'orientamento**: con orientamento «mantieni» lo yaw di prima della corsa è
+  ripristinato a velocità di camminata, solo quando il comando non chiede più di correre.
+
+### 0.4 Appoggi ancorati, oscillazione e cadenza
+
+- Ogni piede ha uno stato discreto: **appoggio** (caviglia ferma nel mondo nel punto d'atterraggio) o
+  **oscillazione** (dal punto di stacco al punto d'atterraggio). Le gambe sono risolte con l'IK dalla
+  posa MISURATA del bacino: il piede non segue il corpo; la FK delle gambe comandate ritrova
+  l'appoggio entro 1e-6 m (test). Nessun clamp maschera lo slittamento: gli scarti imposti dai limiti
+  d'escursione (`clamped`) sono restituiti, registrati in telemetria (`stanceClamp`) e misurati.
+- **Punto d'atterraggio**: bacino estrapolato a metà del prossimo appoggio (velocità che converge verso
+  quella desiderata con l'accelerazione corrente, yaw con la velocità di rotazione) più l'offset
+  nominale del piede (±0,12 m, 0,02 m avanti; i piedi si allargano nei passi laterali per non
+  incrociarsi), riportato nella zona raggiungibile rispetto al bacino previsto all'atterraggio; il
+  bersaglio si sposta al più a 2 m/s (un cambio d'intenzione non fa saltare il piede in volo).
+- **Oscillazione**: sollevamento 16·u²(1−u)², u = s^0,75 (picco al 40 %); traslazione tra il 10 % e il
+  75 %, poi discesa verticale (atterraggio senza velocità orizzontale); in corsa calcio del tallone e
+  spinta di punta. Suola piana anche con anca ruotata/abdotta (`flatFootAnkle`); gamba mai tesa
+  (estensione satura in modo morbido tra 0,78 e 0,812 m: niente singolarità dell'IK).
+- **Cadenza** per escursioni raggiungibili: camminata 2,2–3,8 passi/s con escursione dell'appoggio
+  v·2·duty/cadenza ≤ 0,44 m avanti, 0,36 m indietro, 0,30 m di lato (ellisse) e rotazione ≤ 0,8 rad per
+  appoggio. **Accelerazioni**: la fase accelera fino a ×2,5 se il piede d'appoggio viene trascinato
+  oltre l'escursione mentre l'altro è in volo; un piede d'appoggio oltre l'escursione con l'altro a
+  terra si stacca in anticipo; all'avvio con moto laterale si stacca per primo il piede dal lato del
+  moto (salto di fase di un passo nell'istante di doppio appoggio a oscillazione laterale nulla: gambe
+  e quota del bacino invarianti).
+- **Mai entrambi i piedi in oscillazione a piedi** (attesa, camminata, rotazione): un piede d'appoggio
+  si stacca solo se l'altro è a terra, altrimenti l'appoggio si prolunga finché l'altro atterra. Alla
+  ripresa dopo il salto (appoggi riancorati, fase ferma) uno stacco anticipato e uno a fine appoggio
+  potevano cadere nello stesso tick: ~0,15 s di volo nel palleggio, ora escluso (test «ripresa della
+  camminata dopo le gambe del fondamentale»). In corsa il volo resta parte del ciclo.
+- **Bacino**: quota −crouch + oscillazione per passo (attesa 5 mm, camminata 1 cm); in corsa avvallamento
+  in appoggio e parabola balistica in volo. Trasferimento del peso: oscillazione laterale ±1,2 cm
+  (camminata ±1 cm, nulla in corsa e nel salto) sommata al riferimento del root, a media nulla.
+
+### 0.5 Composizione con il fondamentale
+
+- Tronco: dove lo storyboard chiede `trunk: 'upright'` (nessuna autorità) vale l'inclinazione
+  dell'andatura (busto avanti); in ricezione e salto vale quella del fondamentale, con la sua
+  transizione dall'ultima inclinazione comandata. Il collo compensa l'inclinazione in avanti (lo
+  sguardo resta quello del fondamentale).
+- Braccia: dove lo storyboard non le comanda (`rest`, `toRest`) vale la postura dell'andatura
+  (davanti e leggermente flesse in attesa/camminata, gomito flesso e oscillazione ampia in corsa);
+  discesa e risalita interpolano come prima da/verso questa posa.
+- Gambe: con il salto del fondamentale le gambe sono del salto (`legsHeld`): lo stato locomotorio
+  riancora gli appoggi ai piedi misurati e ferma la fase; al ritorno riparte dai piedi dove sono.
+- Politiche: in ricezione (`receive`) la velocità massima è ora 4 km/h (si cammina con le mani alte).
+
+### 0.6 Statechart, HUD, telemetria
+
+- Regione `locomotion`: `ready | walking | turning | running | braking | jumping`, ciascuna con
+  `doubleSupport | leftStance | rightStance` e `flight` solo in `running`, `braking`, `jumping`.
+- HUD: «Andatura» e «Velocità richiesta (soglia corsa 4 km/h)» (con «in ri-orientamento»); «Andatura ·
+  appoggio» nello stato della simulazione; albero degli stati e registro con le nuove etichette.
+- Telemetria per tick: `locomotion` (andatura.appoggio), `gait`, `requestedSpeed`, `stanceClamp`.
+
+### 0.7 Misure nel solver (`npm test` → `tests/gaitSolver.test.ts`, `npm run validate` → `validation/gait.json`)
+
+**Definizione.** Slittamento = spostamento orizzontale, tra due tick consecutivi con il piede in
+contatto col pavimento (contatti del solver, non i target analitici), del vertice più basso della suola
+(perno del piede; il cambio di perno, cioè il rullare, è escluso). Velocità in mm/s; scorrimento per
+appoggio = somma degli spostamenti in un contatto continuo (mm). Penetrazione = massima
+compenetrazione piede-pavimento. Scenari con pallone parcheggiato lontano, avvio da fermo, camminate
+con yaw 0,6 rad e direzione locale (`tests/gaitScenarios.ts`), `dt = 0,001 s`.
+
+| Scenario | Modi | Volo (solver) | Slitt. mediana / p95 (mm/s) | Scorr. medio / max per appoggio (mm) | Penetr. max (mm) | Inseguim. max (cm) | Spost. netto (m) | Δyaw (rad) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| attesa | ready | 0,0 % | 4,0 / 8,5 | 3,3 / 4,5 | 2,8 | 1,4 | 0,00 | 0,00 |
+| avanti 4 km/h | ready → walking | 0,4 % | 17,0 / 643 | 22,4 / 42,0 | 6,6 | 2,0 | 4,25 | 0,00 |
+| laterale destra 4 km/h | ready → walking | 1,8 % | 48,6 / 445 | 26,0 / 40,8 | 7,1 | 2,3 | 4,26 | 0,00 |
+| laterale sinistra 4 km/h | ready → walking | 1,8 % | 41,1 / 371 | 23,6 / 28,0 | 5,9 | 1,7 | 4,21 | 0,00 |
+| diagonale 45° destra 4 km/h | ready → walking | 1,8 % | 66,8 / 364 | 22,0 / 48,1 | 6,3 | 1,9 | 4,24 | −0,02 |
+| indietro 4 km/h | ready → walking | 0,8 % | 37,1 / 1069 | 14,5 / 36,5 | 3,9 | 2,2 | 4,24 | 0,02 |
+| rotazione sul posto 1,5 rad/s (accelerazione di yaw) | ready → turning | 0,5 % | 21,4 / 110 | 16,9 / 28,4 | 4,1 | 1,8 | 0,01 | 5,86 |
+| corsa orientata (comando indietro, 2,5 m/s), frenata e ritorno all'orientamento | ready → turning → running → braking → turning → ready | 12,8 % | 41,5 / 320 | 12,5 / 32,8 | 10,6 | 2,1 | 4,29 | 6,28 (π + π) |
+
+Postura misurata in attesa: bacino abbassato 7,7 cm, flessione lombare 0,22 rad, flessione di spalla
+0,40 rad, gomito 0,80 rad. Valori tutti finiti; ogni scenario termina in `running` senza perdite.
+Generato il 20 dicembre 2026 (`validation/gait.json`, con la configurazione del passo).
+
+**Tolleranze** (`tests/gaitSolver.test.ts`, tutte rispettate): attesa — spostamento netto < 2 cm,
+escursione < 3 cm, mediana < 20 mm/s, scorrimento max per appoggio < 10 mm, nessun volo, appoggio
+singolo > 30 % e doppio > 20 %; camminata (5 direzioni) — direzione entro 0,05 rad, yaw invariato
+entro 0,05 rad, volo < 3 %, mediana < 80 mm/s, scorrimento medio < 35 mm e max < 80 mm per appoggio,
+scarto dei limiti < 2 cm; rotazione — escursione < 5 cm, scorrimento medio < 30 mm e max < 60 mm;
+corsa e frenata — sequenza dei modi, volo > 8 % e > 100 tick di `running.flight`, velocità finale
+< 0,15 m/s, scorrimento medio < 30 mm e max < 60 mm; sempre penetrazione < 15 mm, salto massimo dei
+target articolari < 0,35 rad per tick, inseguimento < 5 cm.
+
+Il p95 della velocità di slittamento (fino a ~1 m/s nell'indietro) è l'urto dei primi millisecondi di
+contatto; lo scorrimento integrato per appoggio resta in media 1,2–2,6 cm e al più 4,8 cm in moto (vedi §0.8). Il «volo» dell'1,8 % nei
+passi laterali è dato da contatti persi per pochi ms dal piede in appoggio, non da fasi di volo
+pianificate (il modo resta `walking`). Validazione lunga del palleggio (60 s, `results.json`): volo
+1,0 % del tempo d'andatura, appoggio singolo 79,9 %, doppio 19,1 %, 37 cambi d'appoggio, nessuno stato
+di corsa.
+
+### 0.8 Limiti residui (dichiarati)
+
+- Propulsione e sostegno restano **assistiti sul root** (§10): i piedi non spingono il corpo. Il passo è
+  un riferimento cinematico coerente con il moto, non un controllo d'equilibrio.
+- Lo slittamento residuo è concentrato nei primi ~20 ms dell'appoggio (urto di un piede rigido a
+  riferimenti di posizione) e, in corsa, nell'entrata nel ciclo di corsa; nessun modello di attrito
+  piede-suolo dedicato.
+- Parametri (cadenze, escursioni, posture) plausibili ma non tarati su dati biomeccanici; la camminata
+  laterale a 4 km/h è un passo accostato rapido (3,8 passi/s).
+- La rotazione d'anca segue lo yaw fino a ±0,5 rad per appoggio: rotazioni più rapide di ~2,5 rad/s
+  in camminata accorciano gli appoggi al limite della cadenza.
+- Il salto del fondamentale parte dall'appoggio reattivo (piedi a ±12 cm, il salto li porta sotto le
+  anche a ±9 cm) e la discesa di caricamento misurata è ~1 cm meno profonda di prima; i criteri del
+  palleggio in salto restano tutti soddisfatti (VALIDATION).
+
 ## 1. Strati e responsabilità
 
 | Strato | File | Dipende da | Responsabilità |
@@ -106,7 +271,7 @@ La politica attiva dipende dallo stato della simulazione (`postureFor` in `simul
 | Fase delle braccia/mani | Postura | `translate` / `rotate` | Limiti predefiniti (v, a, dec, ω, α) |
 | --- | --- | --- | --- |
 | `lowering`, `rest`, `recover` | `run` | sì / sì | 2,5 m/s · 4 · 5 m/s² · 2,5 rad/s · 10 rad/s² |
-| `raising`, `anticipate` | `receive` | sì / sì | 1,2 m/s · 3 · 5 m/s² · 1,5 rad/s · 8 rad/s² |
+| `raising`, `anticipate` | `receive` | sì / sì | 1,11 m/s (4 km/h) · 3 · 5 m/s² · 1,5 rad/s · 8 rad/s² |
 | `contact`, `push`, `release` | `hold` | no / no | arresto con decelerazione ≤ 6 m/s² |
 
 In modalità manuale valgono gli stessi permessi (`translate`/`rotate`), con i limiti
@@ -137,7 +302,8 @@ Il moto è dinamico: MuJoCo integra forze, contatti dei piedi e limiti degli att
 viene mai riposizionato direttamente (nessun teletrasporto). Nelle prove il bacino ha seguito il
 riferimento entro 1,4 cm in automatico (60 s) e 1,7 cm in manuale a 1 m/s.
 
-**Passo coerente con il moto** (`gaitAt(t, cfg, motion)`). In appoggio il piede deve restare fermo
+**Passo coerente con il moto** (versione KDP-65, *superata* da §0: ora gli appoggi sono ancorati nel
+mondo e il passo non è più la corsa sul posto) (`gaitAt(t, cfg, motion)`). In appoggio il piede deve restare fermo
 nel mondo: nel riferimento del bacino arretra quindi alla velocità del corpo, da `+v·tS/2` a
 `−v·tS/2`, e ruota in senso opposto allo yaw tramite la rotazione d'anca. In oscillazione torna
 avanti per l'appoggio successivo. La gamba è risolta con un'IK 3D (flessione, abduzione, ginocchio,
@@ -290,6 +456,9 @@ juggle
 | Smoke in Chromium (`npm run smoke`) | modalità manuale dai controlli: direzione 37° nel mondo misurata a 37,3°, yaw 90,0°; scenario «palla irraggiungibile» dal pulsante: persa → nuova palla → ripresa; la palla persa resta visibile nella scena e contata nel pannello («Palloni persi in campo»); screenshot `screenshot-manuale.png`, `screenshot-recupero.png`, `screenshot-palloni-a-terra.png` (palla persa a metà rimbalzo mentre scende la nuova) |
 
 ## 10. Limiti biomeccanici e di modello (dichiarati)
+
+(I punti sul passo — corsa saltellata sul posto, piedi limitati a ±7 cm, frequenza fissa — sono
+superati da §0; restano validi quelli sul root assistito, sull'inseguimento e sul pallone.)
 
 - La traslazione e la rotazione del bacino sono prodotte da **attuatori assistiti sul root**, non
   dalle reazioni del suolo: il corpo non si regge né si spinge da solo, e la locomozione non è

@@ -13,6 +13,7 @@ import {
   type PlanarVector,
 } from '../locomotion/planarMotion';
 import type { MujocoPlanarRoot } from '../locomotion/mujocoRoot';
+import type { LocomotionMode as GaitMode } from '../controller/locomotionState';
 import type { MotionPosture } from '../model/config';
 import { palleggioContactHeight, palleggioInterceptParams, palleggioMachineParams, palleggioPosture } from '../fundamentals/adapters';
 import { PALLEGGIO, type PalleggioDefinition } from '../fundamentals/palleggio';
@@ -81,6 +82,12 @@ export interface BodyStatus {
   yawRate: number;
   posture: MotionPosture;
   mode: LocomotionMode;
+  /** Andatura realizzata dallo stato locomotorio (attesa, camminata, rotazione, corsa, frenata, salto). */
+  gait: GaitMode;
+  /** Velocità richiesta dopo la politica [m/s], corsa richiesta e corpo allineato alla direzione di viaggio. */
+  requestedSpeed: number;
+  runRequested: boolean;
+  aligned: boolean;
 }
 
 /** Ruolo di un uomo nel tick corrente (per HUD, vista e diagnostica). */
@@ -985,6 +992,9 @@ export class Simulation {
       phase: phases[si],
       state: this.state,
       locomotion: s.regionState.locomotion,
+      gait: s.locomotion.mode,
+      requestedSpeed: s.locomotion.lastPlan?.requestedSpeed ?? 0,
+      stanceClamp: s.locomotion.frame?.stanceClamp ?? 0,
       ball: s.regionState.ball,
       feet: s.feet,
       targetZ: this.targetZ,
@@ -1192,6 +1202,10 @@ export class Simulation {
         yawRate: s.motion.velocity.wz,
         posture: s.posture,
         mode: s.mode,
+        gait: s.locomotion.mode,
+        requestedSpeed: s.locomotion.lastPlan?.requestedSpeed ?? 0,
+        runRequested: s.locomotion.lastPlan?.run ?? false,
+        aligned: s.locomotion.lastPlan?.aligned ?? false,
       },
       idealPoint: { ...s.controller.axis },
       intercept: s.interceptPlan?.status ?? null,

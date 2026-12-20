@@ -332,4 +332,30 @@ describe('continuità, reset, pausa e indipendenza', () => {
     expect(a.loco.mode).toBe('running');
     expect(footPsi(a.loco.stepPhase, 'sx')).not.toBe(footPsi(b.loco.stepPhase, 'sx'));
   });
+
+  it('ripresa della camminata dopo le gambe del fondamentale: mai entrambi i piedi in oscillazione', () => {
+    // Il fondamentale (salto) riancora gli appoggi ai piedi misurati con la fase ferma; alla ripresa un
+    // piede può staccarsi in anticipo (fuori portata) nello stesso tick in cui l'altro raggiunge la fine
+    // dell'appoggio. Piedi riancorati arretrati di 25 cm (fuori portata), ripresa a ogni fase del passo.
+    const want = move(0, THR);
+    let walkingTicks = 0;
+    for (let k = 0; k < 12; k++) {
+      const a = new Athlete();
+      a.run(want, 1 + k * 0.037);
+      const held = a.loco.footStates;
+      const back = (s: 'sx' | 'dx') => ({ x: held[s].anchor.x - 0.25, y: held[s].anchor.y, yaw: held[s].anchor.yaw });
+      const feet = { sx: back('sx'), dx: back('dx') };
+      for (let i = 0; i < 40; i++) {
+        a.loco.advance(a.tick, dt, a.motion.output, a.pose, true, false, feet);
+        a.motion.update(a.tick, a.motion.reference, want, RUN.limits, dt);
+        a.tick++;
+      }
+      a.run(want, 1.5, (b) => {
+        if (b.loco.mode !== 'walking' && b.loco.mode !== 'ready') return;
+        walkingTicks++;
+        expect(b.loco.frame!.now.support).not.toBeNull();
+      });
+    }
+    expect(walkingTicks).toBeGreaterThan(1000);
+  });
 });

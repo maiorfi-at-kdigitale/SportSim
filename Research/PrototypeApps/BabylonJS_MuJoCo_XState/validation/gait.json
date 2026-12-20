@@ -1,0 +1,589 @@
+{
+  "generatedAt": "2026-12-20T11:24:10.031Z",
+  "definition": "Slittamento = spostamento orizzontale, tra due tick consecutivi con il piede in contatto col pavimento, del vertice più basso della suola (perno del piede; il cambio di perno, cioè il rullare, è escluso). Velocità in m/s; scorrimento per appoggio = somma degli spostamenti in un contatto continuo (m).",
+  "gaitConfig": {
+    "walkRunThreshold": 1.1111111111111112,
+    "minRunDistance": 1,
+    "alignEnter": 0.25,
+    "alignExit": 0.6,
+    "turnSpeedFloor": 0.25,
+    "blendTime": 0.3,
+    "readySpeed": 0.06,
+    "turnRate": 0.5,
+    "stanceHalfWidth": 0.12,
+    "footForward": 0.02,
+    "innerFootY": 0.07,
+    "outerFootY": 0.42,
+    "reachForward": 0.34,
+    "reachBackward": 0.3,
+    "maxHipRot": 0.5,
+    "ready": {
+      "cadence": 2.2,
+      "duty": 0.62,
+      "swingHeight": 0.04,
+      "crouch": 0.07,
+      "bob": 0.005,
+      "sway": 0.012,
+      "trunkLean": 0.22
+    },
+    "walk": {
+      "minCadence": 2.2,
+      "maxCadence": 3.8,
+      "duty": 0.58,
+      "swingHeight": 0.075,
+      "crouch": 0.055,
+      "bob": 0.01,
+      "sway": 0.01,
+      "trunkLean": 0.18,
+      "sweepForward": 0.44,
+      "sweepBackward": 0.36,
+      "sweepLateral": 0.3,
+      "sweepYaw": 0.8,
+      "lateralDuty": 0.52,
+      "lateralCrouch": 0.025
+    },
+    "run": {
+      "cadence": 2.8,
+      "cadencePerSpeed": 0.2,
+      "maxCadence": 3.2,
+      "duty": 0.325,
+      "swingHeight": 0.1,
+      "crouch": 0.02,
+      "trunkLean": 0.12,
+      "kneeLift": 0.9,
+      "hipSwing": 0.35,
+      "toePush": 0.3,
+      "touchdownKnee": 0.35
+    },
+    "arms": {
+      "ready": {
+        "abd": 0.2,
+        "flex": 0.4,
+        "rot": 0,
+        "elbow": 0.8,
+        "wristFlex": 0,
+        "wristDev": 0
+      },
+      "run": {
+        "abd": 0.15,
+        "flex": 0.1,
+        "rot": 0,
+        "elbow": 1.45,
+        "wristFlex": 0,
+        "wristDev": 0
+      },
+      "walkSwing": 0.1,
+      "runSwing": 0.45
+    }
+  },
+  "scenarios": [
+    {
+      "name": "attesa",
+      "slip": {
+        "samples": 7767,
+        "medianSlipSpeed": 0.003997318736347976,
+        "p95SlipSpeed": 0.008542714836960274,
+        "maxSlipSpeed": 0.12745922006844854,
+        "stances": 14,
+        "meanStanceSlip": 0.0032608899849118854,
+        "maxStanceSlip": 0.004519658782368985,
+        "maxPenetration": 0.002751089718521442,
+        "maxLegJointSpeed": 1.9026626348976188,
+        "maxLegTargetStep": 0.04479936724680467,
+        "finite": true,
+        "byTag": {
+          "ready": {
+            "stances": 12,
+            "mean": 0.003444825490044041,
+            "max": 0.004519658782368985
+          }
+        }
+      },
+      "solverSupport": {
+        "flight": 0,
+        "single": 0.5825454545454546,
+        "double": 0.41745454545454547
+      },
+      "states": {
+        "ready.doubleSupport": 1509,
+        "ready.leftStance": 2416,
+        "ready.rightStance": 2075
+      },
+      "modes": [
+        "ready"
+      ],
+      "start": {
+        "x": 0,
+        "y": 0,
+        "yaw": 0
+      },
+      "end": {
+        "x": 0.0016045015511760425,
+        "y": -0.0025107344509428015,
+        "yaw": -0.0013178005328859138
+      },
+      "maxTrackError": 0.013508749326776,
+      "maxStanceClamp": 0,
+      "maxRootSpeedStep": 0.1243536170779596,
+      "posture": {
+        "pelvisDrop": 0.07698855838565244,
+        "lumbar": 0.22264183612605432,
+        "elbow": 0.7988528352007851,
+        "shoulderFlex": 0.39874642001648974
+      },
+      "maxExcursion": 0.013508749326776,
+      "finalSpeed": 0.08728699129997872,
+      "state": "running",
+      "losses": 0
+    },
+    {
+      "name": "avanti 4 km/h",
+      "slip": {
+        "samples": 4407,
+        "medianSlipSpeed": 0.01696678016720218,
+        "p95SlipSpeed": 0.643247071349538,
+        "maxSlipSpeed": 2.1841134936641042,
+        "stances": 15,
+        "meanStanceSlip": 0.02236966768819847,
+        "maxStanceSlip": 0.042031995906242486,
+        "maxPenetration": 0.006581034054044178,
+        "maxLegJointSpeed": 13.30180202763981,
+        "maxLegTargetStep": 0.14037132799162388,
+        "finite": true,
+        "byTag": {
+          "walking": {
+            "stances": 14,
+            "mean": 0.022297582433547156,
+            "max": 0.042031995906242486
+          }
+        }
+      },
+      "solverSupport": {
+        "flight": 0.004,
+        "single": 0.86475,
+        "double": 0.13125
+      },
+      "states": {
+        "ready.leftStance": 21,
+        "walking.leftStance": 1591,
+        "walking.doubleSupport": 673,
+        "walking.rightStance": 1715
+      },
+      "modes": [
+        "ready",
+        "walking"
+      ],
+      "start": {
+        "x": -0.005611425782884704,
+        "y": 0.01117635892956782,
+        "yaw": 0.6016538760534538
+      },
+      "end": {
+        "x": 3.5033486915925245,
+        "y": 2.401851073108257,
+        "yaw": 0.5974804909185446
+      },
+      "maxTrackError": 0.020246694538910148,
+      "maxStanceClamp": 0.0016673678674898884,
+      "maxRootSpeedStep": 0.015806609876597214,
+      "posture": {
+        "pelvisDrop": 0.06431315747024491,
+        "lumbar": 0.18381351981206998,
+        "elbow": 0.798984614970542,
+        "shoulderFlex": 0.3992115827348477
+      },
+      "maxExcursion": 4.245954155940052,
+      "finalSpeed": 1.0324291489765587,
+      "state": "running",
+      "losses": 0
+    },
+    {
+      "name": "laterale destra 4 km/h",
+      "slip": {
+        "samples": 4282,
+        "medianSlipSpeed": 0.04858813390542947,
+        "p95SlipSpeed": 0.4448216562557324,
+        "maxSlipSpeed": 1.401548075358992,
+        "stances": 17,
+        "meanStanceSlip": 0.025999745128087122,
+        "maxStanceSlip": 0.04080607992753986,
+        "maxPenetration": 0.007091619529809946,
+        "maxLegJointSpeed": 12.170441999148325,
+        "maxLegTargetStep": 0.15663655291405354,
+        "finite": true,
+        "byTag": {
+          "walking": {
+            "stances": 16,
+            "mean": 0.026415909034242523,
+            "max": 0.04080607992753986
+          }
+        }
+      },
+      "solverSupport": {
+        "flight": 0.018,
+        "single": 0.871,
+        "double": 0.111
+      },
+      "states": {
+        "ready.leftStance": 21,
+        "walking.leftStance": 1896,
+        "walking.doubleSupport": 191,
+        "walking.rightStance": 1892
+      },
+      "modes": [
+        "ready",
+        "walking"
+      ],
+      "start": {
+        "x": -0.005611425782884704,
+        "y": 0.01117635892956782,
+        "yaw": 0.6016538760534538
+      },
+      "end": {
+        "x": 2.395259280584141,
+        "y": -3.5059189679728684,
+        "yaw": 0.6015831301922928
+      },
+      "maxTrackError": 0.0226370125067019,
+      "maxStanceClamp": 0.010134925454001242,
+      "maxRootSpeedStep": 0.018055721783280902,
+      "posture": {
+        "pelvisDrop": 0.0789692657304546,
+        "lumbar": 0.18116064814754143,
+        "elbow": 0.7989247161662785,
+        "shoulderFlex": 0.3986071449196244
+      },
+      "maxExcursion": 4.258419858023661,
+      "finalSpeed": 1.0228060396011764,
+      "state": "running",
+      "losses": 0
+    },
+    {
+      "name": "laterale sinistra 4 km/h",
+      "slip": {
+        "samples": 4389,
+        "medianSlipSpeed": 0.041097608707602054,
+        "p95SlipSpeed": 0.37046929285247027,
+        "maxSlipSpeed": 1.4017983024611522,
+        "stances": 17,
+        "meanStanceSlip": 0.023599756645660844,
+        "maxStanceSlip": 0.02801080796527047,
+        "maxPenetration": 0.005909534518583857,
+        "maxLegJointSpeed": 12.179593513495325,
+        "maxLegTargetStep": 0.15028296598654256,
+        "finite": true,
+        "byTag": {
+          "walking": {
+            "stances": 16,
+            "mean": 0.023676655780909227,
+            "max": 0.02801080796527047
+          }
+        }
+      },
+      "solverSupport": {
+        "flight": 0.0185,
+        "single": 0.8475,
+        "double": 0.134
+      },
+      "states": {
+        "ready.leftStance": 21,
+        "walking.leftStance": 1897,
+        "walking.doubleSupport": 192,
+        "walking.rightStance": 1890
+      },
+      "modes": [
+        "ready",
+        "walking"
+      ],
+      "start": {
+        "x": -0.005611425782884704,
+        "y": 0.01117635892956782,
+        "yaw": 0.6016538760534538
+      },
+      "end": {
+        "x": -2.3825799920270585,
+        "y": 3.4907638068435425,
+        "yaw": 0.597704027612869
+      },
+      "maxTrackError": 0.017482532291434205,
+      "maxStanceClamp": 0.010037805128117958,
+      "maxRootSpeedStep": 0.018849312278409105,
+      "posture": {
+        "pelvisDrop": 0.06649071219091662,
+        "lumbar": 0.1809014597421101,
+        "elbow": 0.7992537155115835,
+        "shoulderFlex": 0.39908645346861404
+      },
+      "maxExcursion": 4.213965872262538,
+      "finalSpeed": 1.0914574526642242,
+      "state": "running",
+      "losses": 0
+    },
+    {
+      "name": "diagonale 45° destra 4 km/h",
+      "slip": {
+        "samples": 4271,
+        "medianSlipSpeed": 0.06678619120489773,
+        "p95SlipSpeed": 0.36348007781288655,
+        "maxSlipSpeed": 1.3885839269863678,
+        "stances": 17,
+        "meanStanceSlip": 0.021950438352253968,
+        "maxStanceSlip": 0.04806050636851772,
+        "maxPenetration": 0.006280537987161043,
+        "maxLegJointSpeed": 13.19522749356617,
+        "maxLegTargetStep": 0.14912775779547882,
+        "finite": true,
+        "byTag": {
+          "walking": {
+            "stances": 16,
+            "mean": 0.022544480264398935,
+            "max": 0.04806050636851772
+          }
+        }
+      },
+      "solverSupport": {
+        "flight": 0.01825,
+        "single": 0.8735,
+        "double": 0.10825
+      },
+      "states": {
+        "ready.leftStance": 20,
+        "walking.leftStance": 1754,
+        "walking.doubleSupport": 426,
+        "walking.rightStance": 1800
+      },
+      "modes": [
+        "ready",
+        "walking"
+      ],
+      "start": {
+        "x": -0.005611425782884704,
+        "y": 0.01117635892956782,
+        "yaw": 0.6016538760534538
+      },
+      "end": {
+        "x": 4.165729370872765,
+        "y": -0.7757479204588118,
+        "yaw": 0.5794394384395848
+      },
+      "maxTrackError": 0.018887071135604408,
+      "maxStanceClamp": 0.002601927553186223,
+      "maxRootSpeedStep": 0.014183087202304356,
+      "posture": {
+        "pelvisDrop": 0.07251468733235533,
+        "lumbar": 0.18379841951289833,
+        "elbow": 0.7985628866009314,
+        "shoulderFlex": 0.39851795370804716
+      },
+      "maxExcursion": 4.244918593251785,
+      "finalSpeed": 0.9454973877214007,
+      "state": "running",
+      "losses": 0
+    },
+    {
+      "name": "indietro 4 km/h",
+      "slip": {
+        "samples": 4171,
+        "medianSlipSpeed": 0.03711071560335364,
+        "p95SlipSpeed": 1.0693081782943448,
+        "maxSlipSpeed": 6.445123407766644,
+        "stances": 20,
+        "meanStanceSlip": 0.014542125757317994,
+        "maxStanceSlip": 0.036543065039961097,
+        "maxPenetration": 0.003889274315085109,
+        "maxLegJointSpeed": 10.40311709238183,
+        "maxLegTargetStep": 0.18859319697496002,
+        "finite": true,
+        "byTag": {
+          "walking": {
+            "stances": 19,
+            "mean": 0.014481057005352904,
+            "max": 0.036543065039961097
+          }
+        }
+      },
+      "solverSupport": {
+        "flight": 0.0075,
+        "single": 0.89675,
+        "double": 0.09575
+      },
+      "states": {
+        "ready.leftStance": 21,
+        "walking.leftStance": 1691,
+        "walking.doubleSupport": 646,
+        "walking.rightStance": 1642
+      },
+      "modes": [
+        "ready",
+        "walking"
+      ],
+      "start": {
+        "x": -0.005611425782884704,
+        "y": 0.01117635892956782,
+        "yaw": 0.6016538760534538
+      },
+      "end": {
+        "x": -3.5010995832462477,
+        "y": -2.382336728457913,
+        "yaw": 0.6180580944034962
+      },
+      "maxTrackError": 0.02225901378183202,
+      "maxStanceClamp": 0.0003384304517941583,
+      "maxRootSpeedStep": 0.022819899896629116,
+      "posture": {
+        "pelvisDrop": 0.05104500594480388,
+        "lumbar": 0.18285770114761646,
+        "elbow": 0.7997886542417805,
+        "shoulderFlex": 0.40034111133721084
+      },
+      "maxExcursion": 4.236430379277083,
+      "finalSpeed": 1.1165104476742294,
+      "state": "running",
+      "losses": 0
+    },
+    {
+      "name": "rotazione sul posto 1,5 rad/s",
+      "slip": {
+        "samples": 4945,
+        "medianSlipSpeed": 0.02141762850567129,
+        "p95SlipSpeed": 0.10999067175067737,
+        "maxSlipSpeed": 0.5963017586169793,
+        "stances": 10,
+        "meanStanceSlip": 0.01685215133559558,
+        "maxStanceSlip": 0.02842462929249255,
+        "maxPenetration": 0.004079517425238197,
+        "maxLegJointSpeed": 17.210531900966753,
+        "maxLegTargetStep": 0.0787806816106178,
+        "finite": true,
+        "byTag": {
+          "turning": {
+            "stances": 9,
+            "mean": 0.01759793361070388,
+            "max": 0.02842462929249255
+          }
+        }
+      },
+      "solverSupport": {
+        "flight": 0.00525,
+        "single": 0.7455,
+        "double": 0.24925
+      },
+      "states": {
+        "ready.doubleSupport": 63,
+        "turning.doubleSupport": 602,
+        "turning.leftStance": 1788,
+        "turning.rightStance": 1547
+      },
+      "modes": [
+        "ready",
+        "turning"
+      ],
+      "start": {
+        "x": 0,
+        "y": 0,
+        "yaw": 0
+      },
+      "end": {
+        "x": 0.00903752357683041,
+        "y": 0.007130149249637274,
+        "yaw": 5.861835494410849
+      },
+      "maxTrackError": 0.018244839818004965,
+      "maxStanceClamp": 0.010031774420890828,
+      "maxRootSpeedStep": 0.12435313628784306,
+      "posture": {
+        "pelvisDrop": 0.05313899763915286,
+        "lumbar": 0.1819349397215543,
+        "elbow": 0.799046675078702,
+        "shoulderFlex": 0.39895678150644154
+      },
+      "maxExcursion": 0.018244839818004965,
+      "finalSpeed": 0.06146032503154195,
+      "state": "running",
+      "losses": 0
+    },
+    {
+      "name": "corsa orientata (comando all'indietro, 2,5 m/s) e frenata",
+      "slip": {
+        "samples": 4960,
+        "medianSlipSpeed": 0.041474206581825705,
+        "p95SlipSpeed": 0.31958303782852016,
+        "maxSlipSpeed": 1.5240530793282023,
+        "stances": 28,
+        "meanStanceSlip": 0.012474199743271191,
+        "maxStanceSlip": 0.03276542686979224,
+        "maxPenetration": 0.010599200664437203,
+        "maxLegJointSpeed": 22.785681214033296,
+        "maxLegTargetStep": 0.2835339664881277,
+        "finite": true,
+        "byTag": {
+          "turning": {
+            "stances": 12,
+            "mean": 0.01915473546914975,
+            "max": 0.03276542686979224
+          },
+          "running": {
+            "stances": 13,
+            "mean": 0.0073465712594984805,
+            "max": 0.018854551590512605
+          },
+          "braking": {
+            "stances": 2,
+            "mean": 0.007972244321797411,
+            "max": 0.01306860177674004
+          }
+        }
+      },
+      "solverSupport": {
+        "flight": 0.1275,
+        "single": 0.7644230769230769,
+        "double": 0.10807692307692307
+      },
+      "states": {
+        "ready.doubleSupport": 1,
+        "turning.doubleSupport": 404,
+        "turning.leftStance": 1190,
+        "turning.rightStance": 1474,
+        "running.doubleSupport": 1,
+        "running.leftStance": 620,
+        "running.flight": 571,
+        "running.rightStance": 437,
+        "braking.flight": 141,
+        "braking.rightStance": 226,
+        "braking.leftStance": 117,
+        "ready.leftStance": 18
+      },
+      "modes": [
+        "ready",
+        "turning",
+        "running",
+        "braking",
+        "turning",
+        "ready"
+      ],
+      "start": {
+        "x": 0,
+        "y": 0,
+        "yaw": 0
+      },
+      "end": {
+        "x": -4.289114495074761,
+        "y": 0.01275276487937597,
+        "yaw": 6.277648855168799
+      },
+      "maxTrackError": 0.021359970799106873,
+      "maxStanceClamp": 0.03249707812228007,
+      "maxRootSpeedStep": 0.13040036680535766,
+      "posture": {
+        "pelvisDrop": 0.049493209753986855,
+        "lumbar": 0.18167037503053293,
+        "elbow": 0.79912985782077,
+        "shoulderFlex": 0.3989316430612006
+      },
+      "maxExcursion": 4.31000240923323,
+      "finalSpeed": 0.051418424372110264,
+      "state": "running",
+      "losses": 0
+    }
+  ]
+}

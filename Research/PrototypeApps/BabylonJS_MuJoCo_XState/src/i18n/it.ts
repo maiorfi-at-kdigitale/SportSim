@@ -1,3 +1,19 @@
+/** Andature della regione `locomotion` (stato locomotorio dell'atleta). */
+const GAITS: Record<string, string> = {
+  ready: 'Attesa reattiva',
+  walking: 'Camminata',
+  turning: 'Rotazione / ri-orientamento',
+  running: 'Corsa',
+  braking: 'Frenata',
+  jumping: 'Salto del fondamentale',
+};
+const SUPPORTS: Record<string, string> = {
+  doubleSupport: 'doppio appoggio',
+  leftStance: 'appoggio sinistro',
+  rightStance: 'appoggio destro',
+  flight: 'volo',
+};
+
 /** Testi dell'interfaccia. Italiano predefinito; le chiavi permettono altre lingue in futuro. */
 export const it = {
   title: 'Corsa, inseguimento, palleggio e passaggi — Babylon.js + MuJoCo + XState',
@@ -14,7 +30,7 @@ export const it = {
   hud: 'Stato della simulazione',
   state: 'Stato',
   phase: 'Braccia / mani',
-  locomotion: 'Passo (corsa)',
+  locomotion: 'Andatura · appoggio',
   ballPhase: 'Pallone',
   feet: 'Piedi al suolo (contatti solver)',
   timeToCatch: 'Impatto previsto tra',
@@ -137,7 +153,7 @@ export const it = {
   } as Record<string, string>,
   phases: {
     lowering: 'Discesa a riposo',
-    rest: 'A riposo lungo i fianchi',
+    rest: 'A riposo (postura reattiva, braccia davanti)',
     raising: 'Mani sopra la fronte',
     load: 'Caricamento e stacco',
     anticipate: 'Volo, estensione verso il pallone',
@@ -155,16 +171,17 @@ export const it = {
     'lost.grounded': 'Persa · a terra',
     'lost.respawn': 'Nuova palla in arrivo',
   } as Record<string, string>,
-  locomotionPhases: {
-    'leftStance.absorb': 'Appoggio sinistro · ammortizzazione',
-    'leftStance.pushOff': 'Appoggio sinistro · spinta',
-    flightAfterLeft: 'Volo (dopo il sinistro)',
-    'rightStance.absorb': 'Appoggio destro · ammortizzazione',
-    'rightStance.pushOff': 'Appoggio destro · spinta',
-    flightAfterRight: 'Volo (dopo il destro)',
-  } as Record<string, string>,
+  locomotionPhases: Object.fromEntries(
+    Object.entries(GAITS).flatMap(([g, gl]) => Object.entries(SUPPORTS).map(([k, sl]) => [`${g}.${k}`, `${gl} · ${sl}`])),
+  ) as Record<string, string>,
+  gaits: GAITS,
+  gait: 'Andatura',
+  requestedSpeed: 'Velocità richiesta (soglia corsa 4 km/h)',
+  requestedRun: 'corsa',
+  requestedWalk: 'camminata',
+  notAligned: 'in ri-orientamento',
   feetStates: { none: 'nessuno (volo)', sx: 'sinistro', dx: 'destro', both: 'entrambi' } as Record<string, string>,
-  regions: { app: 'App', locomotion: 'Corsa', ball: 'Pallone', arms: 'Braccia' } as Record<string, string>,
+  regions: { app: 'App', locomotion: 'Locomozione', ball: 'Pallone', arms: 'Braccia' } as Record<string, string>,
   /** Etichette dei nodi della macchina (chiave del nodo). */
   nodes: {
     loading: 'loading · caricamento',
@@ -173,13 +190,17 @@ export const it = {
     paused: 'paused · in pausa',
     halted: 'halted · fermato',
     error: 'error · errore',
-    locomotion: 'locomotion · passo della corsa',
+    locomotion: 'locomotion · andatura e appoggio',
+    'running.locomotion.ready': 'ready · attesa reattiva',
+    walking: 'walking · camminata (≤ 4 km/h, 360°)',
+    turning: 'turning · rotazione / ri-orientamento',
+    'running.locomotion.running': 'running · corsa',
+    braking: 'braking · frenata',
+    jumping: 'jumping · salto del fondamentale',
+    doubleSupport: 'doubleSupport · doppio appoggio',
     leftStance: 'leftStance · appoggio sinistro',
     rightStance: 'rightStance · appoggio destro',
-    absorb: 'absorb · ammortizzazione',
-    pushOff: 'pushOff · spinta',
-    flightAfterLeft: 'flightAfterLeft · volo',
-    flightAfterRight: 'flightAfterRight · volo',
+    flight: 'flight · volo',
     juggle: 'juggle · gestione del pallone',
     free: 'free · pallone libero',
     ball: 'ball · balistica',
@@ -187,7 +208,7 @@ export const it = {
     falling: 'falling · in discesa',
     arms: 'arms · braccia',
     lowering: 'lowering · discesa a riposo',
-    rest: 'rest · riposo lungo i fianchi',
+    rest: 'rest · braccia nella postura dell\'andatura',
     raising: 'raising · mani sopra la fronte',
     load: 'load · caricamento e stacco',
     anticipate: 'anticipate · volo, sincronizzazione',

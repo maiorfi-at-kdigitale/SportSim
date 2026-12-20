@@ -57,8 +57,13 @@ export interface TelemetrySample {
   contactDuration: number;
   phase: string;
   state: string;
-  /** Stato della sottomacchina della corsa (es. `leftStance.absorb`). */
+  /** Stato della sottomacchina della locomozione: andatura e appoggio (es. `walking.leftStance`). */
   locomotion: string | null;
+  /** Andatura realizzata dallo stato locomotorio e velocità richiesta dopo la politica [m/s]. */
+  gait?: string;
+  requestedSpeed?: number;
+  /** Scarto dei limiti d'escursione sulle caviglie in appoggio (bersaglio analitico) [m]. */
+  stanceClamp?: number;
   /** Stato balistico del pallone (`rising`, `falling`, `held`). */
   ball: string | null;
   /** Piedi al suolo misurati dai contatti del solver. */

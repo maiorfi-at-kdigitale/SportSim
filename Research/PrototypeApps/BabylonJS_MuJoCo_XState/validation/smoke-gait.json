@@ -1,0 +1,92 @@
+{
+  "url": "http://127.0.0.1:4174/",
+  "startedAt": "2026-12-20T11:29:14.719Z",
+  "checks": {
+    "readyHud": true,
+    "lateralWalkHud": true,
+    "lateralWalkKeepsYaw": true,
+    "runFlightHud": true,
+    "brakingThenReady": true,
+    "allStatesReached": true,
+    "noErrors": true
+  },
+  "states": {
+    "attesa": {
+      "reached": true,
+      "mode": "ready",
+      "support": "sx",
+      "speed": 0.0573969367316508,
+      "yaw": 0.0004633243208394317,
+      "time": 1.9989999999998906,
+      "hudGait": "Attesa reattiva",
+      "hudLocomotion": "Attesa reattiva · appoggio sinistro",
+      "hudRequested": "0.00 m/s (0.0 km/h) · camminata",
+      "screenshot": "screenshot-attesa-reattiva.png"
+    },
+    "camminataLaterale": {
+      "reached": true,
+      "mode": "walking",
+      "support": "dx",
+      "speed": 1.047184268609412,
+      "yaw": 0.000643288924858096,
+      "time": 2.498999999999836,
+      "hudGait": "Camminata",
+      "hudLocomotion": "Camminata · appoggio destro",
+      "hudRequested": "1.11 m/s (4.0 km/h) · camminata",
+      "screenshot": "screenshot-camminata-laterale.png"
+    },
+    "rotazione": {
+      "reached": true,
+      "mode": "turning",
+      "support": "sx",
+      "speed": 0.8822328608502102,
+      "yaw": 0.032945556694551,
+      "time": 2.6989999999998138,
+      "hudGait": "Rotazione / ri-orientamento",
+      "hudLocomotion": "Rotazione / ri-orientamento · appoggio sinistro",
+      "hudRequested": "2.00 m/s (7.2 km/h) · corsa, in ri-orientamento",
+      "screenshot": "screenshot-riorientamento.png"
+    },
+    "corsaVolo": {
+      "reached": true,
+      "mode": "running",
+      "support": null,
+      "speed": 1.8316233902235153,
+      "yaw": 3.152258241572483,
+      "time": 4.398999999999804,
+      "hudGait": "Corsa",
+      "hudLocomotion": "Corsa · volo",
+      "hudRequested": "2.00 m/s (7.2 km/h) · corsa",
+      "screenshot": "screenshot-corsa-volo.png"
+    },
+    "frenata": {
+      "reached": true,
+      "mode": "braking",
+      "support": "dx",
+      "speed": 1.721666494684947,
+      "yaw": 3.147241039103504,
+      "time": 4.5989999999998705,
+      "hudGait": "Frenata",
+      "hudLocomotion": "Frenata · appoggio destro",
+      "hudRequested": "0.00 m/s (0.0 km/h) · camminata",
+      "screenshot": "screenshot-frenata.png"
+    },
+    "ritornoAttesa": {
+      "reached": true,
+      "mode": "ready",
+      "support": "sx",
+      "speed": 0.0285394339345317,
+      "yaw": 6.284614008339275,
+      "time": 6.499000000000505,
+      "hudGait": "Attesa reattiva",
+      "hudLocomotion": "Attesa reattiva · appoggio sinistro",
+      "hudRequested": "0.00 m/s (0.0 km/h) · camminata",
+      "screenshot": "screenshot-ritorno-attesa.png"
+    }
+  },
+  "consoleErrors": [],
+  "pageErrors": [],
+  "browser": "chromium 160.0.8195.19",
+  "ok": true,
+  "finishedAt": "2026-12-20T11:31:01.130Z"
+}
