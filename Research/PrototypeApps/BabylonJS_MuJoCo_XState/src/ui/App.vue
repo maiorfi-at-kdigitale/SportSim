@@ -179,6 +179,8 @@ function exportJson() {
         <fieldset>
           <legend>{{ t.speed }}</legend>
           <label><input type="radio" name="speed" value="0.25" :checked="s?.speed === 0.25" @change="onSpeed" /> 0,25×</label>
+          <label><input type="radio" name="speed" value="0.5" :checked="s?.speed === 0.5" @change="onSpeed" /> 0,5×</label>
+          <label><input type="radio" name="speed" value="0.75" :checked="s?.speed === 0.75" @change="onSpeed" /> 0,75×</label>
           <label><input type="radio" name="speed" value="1" :checked="s?.speed === 1" @change="onSpeed" /> 1×</label>
           <small>{{ t.speedHint }}</small>
         </fieldset>
