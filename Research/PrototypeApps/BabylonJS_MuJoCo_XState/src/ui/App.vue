@@ -52,6 +52,12 @@ const stateLabel = (region: string, v: string | null) => {
   if (region === 'arms') return t.phases[v.replace('handling.', '')] ?? v;
   return t.states[v] ?? v;
 };
+const requestedSpeed = computed(() => {
+  const b = s.value?.body;
+  if (!b) return t.none;
+  const kind = b.runRequested ? (b.aligned ? t.requestedRun : `${t.requestedRun}, ${t.notAligned}`) : t.requestedWalk;
+  return `${b.requestedSpeed.toFixed(2)} m/s (${(b.requestedSpeed * 3.6).toFixed(1)} km/h) · ${kind}`;
+});
 const sec = (v: number | undefined) => (v === undefined || !Number.isFinite(v) ? t.none : `${v.toFixed(2)} s`);
 
 function toggleRun() {
@@ -315,6 +321,10 @@ function exportJson() {
           <dd data-testid="hud-body-pos">{{ xy(s?.body) }}</dd>
           <dt>{{ t.bodyYaw }}</dt>
           <dd data-testid="hud-body-yaw">{{ degOf(s?.body?.yaw) }}</dd>
+          <dt>{{ t.gait }}</dt>
+          <dd data-testid="hud-gait">{{ s?.body ? t.gaits[s.body.gait] : t.none }}</dd>
+          <dt>{{ t.requestedSpeed }}</dt>
+          <dd data-testid="hud-requested-speed">{{ requestedSpeed }}</dd>
           <dt>{{ t.bodySpeed }}</dt>
           <dd data-testid="hud-body-speed">{{ s?.body ? `${s.body.speed.toFixed(2)} m/s` : t.none }}</dd>
           <dt>{{ t.posture }}</dt>

@@ -89,7 +89,14 @@ export type MotionIntent =
    * Raggiungi un punto del mondo e fermati: la velocità richiesta cala avvicinandosi al punto
    * (profilo di frenata compatibile con `maxDeceleration`), così l'arrivo è senza sorpasso.
    */
-  | { kind: 'goTo'; target: PlanarVector; arriveRadius?: number; heading?: Heading };
+  | {
+      kind: 'goTo';
+      target: PlanarVector;
+      arriveRadius?: number;
+      /** Velocità di crociera massima richiesta [m/s] (facoltativa; comunque ≤ `maxSpeed`). */
+      speed?: number;
+      heading?: Heading;
+    };
 
 /**
  * Politica di moto associata a uno stato/postura dell'applicazione: limiti e movimenti ammessi.
@@ -175,6 +182,28 @@ export function minTravelTime(distance: number, limits: Pick<MotionLimits, 'maxS
   // Profilo triangolare: picco vp con vp²/(2a) + vp²/(2b) = d.
   const vp = Math.sqrt((2 * d * a * b) / (a + b));
   return vp / a + vp / b;
+}
+
+/**
+ * Velocità di crociera minima [m/s] che percorre `distance` da fermo a fermo entro `time` con i limiti
+ * dati (al più `maxSpeed`; `maxSpeed` se nemmeno così si arriva in tempo).
+ */
+export function cruiseSpeedFor(
+  distance: number,
+  time: number,
+  limits: Pick<MotionLimits, 'maxSpeed' | 'maxAcceleration' | 'maxDeceleration'>,
+): number {
+  const vmax = Math.max(0, limits.maxSpeed);
+  if (!(distance > 0)) return 0;
+  if (!(time > 0) || minTravelTime(distance, limits) >= time) return vmax;
+  let lo = 0;
+  let hi = vmax;
+  for (let k = 0; k < 40; k++) {
+    const mid = (lo + hi) / 2;
+    if (minTravelTime(distance, { ...limits, maxSpeed: mid }) > time) lo = mid;
+    else hi = mid;
+  }
+  return hi;
 }
 
 const finite = (...xs: number[]) => xs.every(Number.isFinite);
@@ -320,7 +349,8 @@ export class BodyMotionController {
         const r = Math.max(0, intent.arriveRadius ?? 0.005);
         if (dist <= r) return { x: 0, y: 0 };
         // Velocità che consente di fermarsi sul punto con la decelerazione massima.
-        const s = Math.min(vmax, Math.sqrt(2 * Math.max(0, limits.maxDeceleration) * (dist - r)));
+        const cruise = intent.speed !== undefined && Number.isFinite(intent.speed) ? Math.max(0, intent.speed) : Infinity;
+        const s = Math.min(vmax, cruise, Math.sqrt(2 * Math.max(0, limits.maxDeceleration) * (dist - r)));
         return { x: (s * dx) / dist, y: (s * dy) / dist };
       }
     }

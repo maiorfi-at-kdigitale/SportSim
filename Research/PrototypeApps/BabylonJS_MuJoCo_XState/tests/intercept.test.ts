@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { descendingRootTime, planIntercept, type InterceptInput } from '../src/controller/intercept';
 import { DriftSampler } from '../src/controller/targets';
-import { gaitAt, legIK, MAX_FOOT_LATERAL, SHIN, THIGH } from '../src/controller/gait';
+import { HIP_HALF_WIDTH, HIP_HEIGHT0, legFK, legIK } from '../src/controller/gait';
+import { AthleteLocomotion } from '../src/controller/locomotionState';
+import { BodyMotionController, bodyId, worldToLocal } from '../src/locomotion/planarMotion';
 import { DEFAULT_CONFIG } from '../src/model/config';
 
 const LIM = DEFAULT_CONFIG.locomotion.policies.run.limits;
@@ -73,15 +75,6 @@ describe('deriva orizzontale per rilancio', () => {
   });
 });
 
-/** Cinematica diretta della caviglia sinistra rispetto all'anca (catena di athlete.xml). */
-function legFK(hip: number, abd: number, rot: number, knee: number): [number, number, number] {
-  const shank = [-SHIN * Math.sin(knee), 0, -SHIN * Math.cos(knee)];
-  let v = [shank[0], shank[1], shank[2] - THIGH];
-  v = [v[0] * Math.cos(rot) - v[1] * Math.sin(rot), v[0] * Math.sin(rot) + v[1] * Math.cos(rot), v[2]];
-  v = [v[0], v[1] * Math.cos(abd) - v[2] * Math.sin(abd), v[1] * Math.sin(abd) + v[2] * Math.cos(abd)];
-  return [v[0] * Math.cos(hip) - v[2] * Math.sin(hip), v[1], v[0] * Math.sin(hip) + v[2] * Math.cos(hip)];
-}
-
 describe('passo con il bacino in moto', () => {
   it('IK 3D della gamba: la cinematica diretta ritrova la caviglia richiesta', () => {
     for (const [x, y, z, rot] of [
@@ -98,27 +91,51 @@ describe('passo con il bacino in moto', () => {
     }
   });
 
-  it('in appoggio il piede arretra alla velocità del bacino (nessuno strisciamento ideale)', () => {
-    const a = DEFAULT_CONFIG.athlete;
-    const T = 1 / a.stepFrequency;
-    const tS = a.stanceFraction * T;
-    const v = { vx: 1.2, vy: 0.3, wz: 0 };
-    // Caviglia sinistra rispetto all'anca, in due istanti dell'appoggio sinistro.
-    const foot = (t: number) => {
-      const l = gaitAt(t, a, v).left;
-      return legFK(l.hip, l.abd, l.rot, l.knee);
+  it('in appoggio la caviglia resta ferma nel mondo mentre il bacino avanza (IK verificata con la FK)', () => {
+    // Bacino che cammina a 1,0 m/s in diagonale con yaw 0,7: l'atleta segue il riferimento esattamente
+    // (posa misurata = riferimento), quindi la FK delle gambe comandate dà la caviglia nel mondo.
+    const cfg = DEFAULT_CONFIG;
+    const yaw = 0.7;
+    const motion = new BodyMotionController(bodyId('t'), { x: 0, y: 0, yaw });
+    const loco = new AthleteLocomotion(cfg, { x: 0, y: 0, yaw });
+    const policy = cfg.locomotion.policies.run;
+    const dt = cfg.dt;
+    const world = (side: 'sx' | 'dx', leg: { hip: number; abd: number; rot: number; knee: number }, pose: { x: number; y: number; yaw: number }) => {
+      const sgn = side === 'sx' ? 1 : -1;
+      const p = legFK(leg.hip, leg.abd, sgn * leg.rot, leg.knee);
+      const lx = p[0];
+      const ly = sgn * (p[1] + HIP_HALF_WIDTH);
+      return { x: pose.x + Math.cos(pose.yaw) * lx - Math.sin(pose.yaw) * ly, y: pose.y + Math.sin(pose.yaw) * lx + Math.cos(pose.yaw) * ly, z: p[2] };
     };
-    const t1 = 0.3 * tS;
-    const t2 = 0.5 * tS;
-    const dx = foot(t2)[0] - foot(t1)[0];
-    const dy = foot(t2)[1] - foot(t1)[1];
-    expect(dx / (t2 - t1)).toBeCloseTo(-1.2, 1);
-    // Spostamento laterale limitato (piedi che non si incrociano): saturato a ±MAX_FOOT_LATERAL.
-    expect(Math.abs(foot(0.01)[1])).toBeLessThanOrEqual(MAX_FOOT_LATERAL + 1e-6);
-    expect(Math.abs(dy)).toBeLessThan(0.1);
-    // Fermo: stessa corsa sul posto di prima (abduzione e rotazione nulle).
-    const still = gaitAt(0.1, a);
-    expect(still.left.abd).toBeCloseTo(0, 12);
-    expect(still.left.rot).toBe(0);
+    let anchored = 0;
+    let maxDrift = 0;
+    let prev: Record<string, { x: number; y: number } | null> = { sx: null, dx: null };
+    for (let tick = 0; tick < 3000; tick++) {
+      const pose = motion.output?.pose ?? { x: 0, y: 0, yaw };
+      const frame = loco.advance(tick, dt, motion.output, pose);
+      for (const side of ['sx', 'dx'] as const) {
+        const leg = side === 'sx' ? frame.now.left : frame.now.right;
+        const w = world(side, leg, pose);
+        const st = loco.footStates[side];
+        if (st.phase === 'stance' && frame.now.clamped[side] === 0) {
+          // La caviglia della FK coincide con l'appoggio e non si muove nel mondo tra due tick.
+          expect(Math.hypot(w.x - st.anchor.x, w.y - st.anchor.y)).toBeLessThan(1e-6);
+          if (prev[side]) maxDrift = Math.max(maxDrift, Math.hypot(w.x - prev[side]!.x, w.y - prev[side]!.y));
+          prev[side] = { x: w.x, y: w.y };
+          // Quota: la caviglia è alla quota d'appoggio (suolo + altezza della caviglia − precarico).
+          expect(HIP_HEIGHT0 + frame.now.rootZ + w.z).toBeCloseTo(0.076, 6);
+          anchored++;
+        } else prev[side] = null;
+      }
+      const plan = loco.plan({ kind: 'move', direction: -Math.PI / 4, frame: 'local', speed: 1.0, heading: { mode: 'hold' } }, policy, motion.reference, Math.hypot(motion.velocity.vx, motion.velocity.vy));
+      motion.update(tick, motion.reference, plan.intent, plan.limits, dt);
+    }
+    expect(anchored).toBeGreaterThan(2000);
+    expect(maxDrift).toBeLessThan(1e-6);
+    // Il corpo si è spostato a 45° a destra del suo avanti (−π/4 nel riferimento locale), senza voltarsi.
+    const end = motion.reference;
+    const d = worldToLocal({ x: end.x, y: end.y }, yaw);
+    expect(Math.atan2(d.y, d.x)).toBeCloseTo(-Math.PI / 4, 2);
+    expect(end.yaw).toBeCloseTo(yaw, 9);
   });
 });

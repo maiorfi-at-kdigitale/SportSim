@@ -1,5 +1,48 @@
 # Validazione — esiti effettivi
 
+## Postura reattiva, camminata a 360° e corsa orientata (KDP-75, 20 dicembre 2026)
+
+Stesso ambiente e stessi semi delle sezioni successive (`dt = 0,001 s`). Descrizione, definizione
+dello slittamento, tabella completa delle misure nel solver e tolleranze: [`LOCOMOZIONE.md`](LOCOMOZIONE.md)
+§0 (in particolare §0.7 e i limiti residui in §0.8). Prove grezze: `validation/gait.json`,
+`validation/results.json`, `validation/smoke-gait.json` e gli screenshot dei nuovi stati.
+
+| Comando | Esito |
+| --- | --- |
+| `npm run typecheck` | ok |
+| `npm test` | **189/189 test superati** (17 file; nuovi `locomotionState` — stato locomotorio deterministico — e `gaitSolver` — passo misurato nel solver) |
+| `npm run validate` | **4/4 superati**: 60 s (30 criteri, tutti ✅), locomozione/recupero, squadra, passo nel solver (`gait.json`) |
+| `npm run build` | ok; bundle JS 1,74 MB (459 kB gzip) |
+| `npm run smoke` | **ok**, 24 controlli booleani tutti veri, 0 errori in console e di pagina |
+| `npm run smoke:gait` | **ok**, 7/7: attesa reattiva, camminata laterale a 4 km/h con yaw invariato, ri-orientamento, corsa con volo, frenata e ritorno in attesa (HUD e screenshot) |
+| `npm run smoke:team` | **ok**, 20/20 |
+
+**Criteri della validazione lunga cambiati e perché.** La corsa sul posto non esiste più: i criteri
+`joggingFlightPhase` (volo > 15 %), `joggingAlternation` e `joggingNoDoubleSupport` presupponevano la
+corsa saltellata e sono sostituiti da `gaitNoRunningFlight` (volo < 2 % del tempo d'andatura, misurato
+sui contatti del solver), `gaitAlternation` (≥ 1,5 cambi d'appoggio singolo al secondo d'andatura),
+`gaitDoubleSupport` (doppio appoggio > 5 %) e `gaitNoRunStates` (nessuno stato di corsa o frenata nel
+palleggio). Gli stati foglia attesi sono quelli della nuova statechart (`walking.*`, `jumping.*`).
+Misurato: volo 1,0 %, appoggio singolo 79,9 %, doppio 19,1 %, 37 cambi d'appoggio; 34 rilanci, 0
+palle perse, ricezione 11–21 mm dal punto ideale, inseguimento del riferimento ≤ 1,8 cm.
+
+**Difetto trovato dalla validazione e corretto.** Con gli appoggi d'attesa a ±12 cm la prima esecuzione
+dava volo 2,2 % (> 2 %): alla ripresa dopo il salto (appoggi riancorati, fase ferma) uno stacco
+anticipato del piede fuori portata e lo stacco a fine appoggio dell'altro cadevano nello stesso tick,
+con entrambi i piedi in oscillazione per 0,1–0,15 s (diagnosi per stato: 272 dei 353 tick di volo con
+appoggio pianificato nullo in `walking`). Ora a piedi un piede si stacca solo se l'altro è a terra; test
+di regressione in `tests/locomotionState.test.ts` (fallisce senza la correzione). Il criterio non è
+stato allentato.
+
+**Slittamento in appoggio (solver).** Attesa: scorrimento ≤ 4,5 mm per appoggio, spostamento netto
+nullo; camminata a 4 km/h avanti/laterale/diagonale/indietro con yaw 0,6 rad: 1,5–2,6 cm medi, ≤ 4,8 cm
+per appoggio; rotazione 1,5 rad/s: 1,7 / 2,8 cm; corsa orientata e frenata: 1,3 / 3,3 cm; penetrazione
+≤ 10,6 mm (corsa), ≤ 7,1 mm a piedi; valori finiti, salto dei target articolari < 0,35 rad per tick.
+
+**Ambiente dello smoke.** Chromium 160 headless (SwiftShader) con librerie di sistema e font estratti
+localmente (`LD_LIBRARY_PATH`, `FONTCONFIG_FILE`) perché il contenitore non li fornisce; senza font la
+pagina del prototipo fa chiudere il renderer.
+
 ## La palla persa resta nel mondo e rimbalza (KDP-65, 18 dicembre 2026)
 
 Stesso ambiente e stessi semi della sezione successiva. Una palla persa che cade a terra non viene

@@ -111,9 +111,10 @@ describe('recupero del pallone perso (solver reale)', () => {
     for (const f of lostFlights) {
       expect(f).toEqual(['lowering', 'rest', 'recover']);
     }
-    // Anche alla perdita (`rest` → `recover`) le braccia restano basse, nell'oscillazione della corsa
-    // (~0,80–0,86 m): nessuna ritrazione alla quota di presa (~1,9 m) che le farebbe risalire.
-    expect(maxPalmZLost).toBeLessThan(1.0);
+    // Anche alla perdita (`rest` → `recover`) le braccia restano nella postura dell'andatura (davanti al
+    // corpo, leggermente flesse, ~0,95–1,2 m; in corsa con il gomito flesso): nessuna ritrazione alla quota
+    // di presa (~1,9 m) che le farebbe risalire verso il pallone. Margine ≥ 0,6 m dalla quota di presa.
+    expect(maxPalmZLost).toBeLessThan(1.3);
     const st = sim.status();
     expect(st.losses).toBe(2);
     expect(st.respawns).toBe(2);

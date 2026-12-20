@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { armFK, armFK4, armIK, armIKSwivel, wristForVerticalHand, UPPER_ARM, FOREARM } from '../src/controller/kinematics';
-import { gaitAt, HIP_HEIGHT0, legVerticalExtent } from '../src/controller/gait';
+import { HIP_HEIGHT0, legVerticalExtent } from '../src/controller/gait';
+import { AthleteLocomotion } from '../src/controller/locomotionState';
+import { BodyMotionController, bodyId } from '../src/locomotion/planarMotion';
 import { DEFAULT_CONFIG, releaseSpeed } from '../src/model/config';
 
 describe('cinematica del braccio', () => {
@@ -58,34 +60,66 @@ describe('cinematica del braccio', () => {
 });
 
 describe('corsa e balistica', () => {
-  it('corsa saltellata: appoggi alternati separati da fasi di volo, oscillazione limitata', () => {
-    const T = 1 / DEFAULT_CONFIG.athlete.stepFrequency;
+  it('attesa: passi piccoli alternati con doppio appoggio, mai volo, bacino basso e quasi fermo', () => {
+    const cfg = DEFAULT_CONFIG;
+    const loco = new AthleteLocomotion(cfg, { x: 0, y: 0, yaw: 0 });
+    const pose = { x: 0, y: 0, yaw: 0 };
     let lo = Infinity;
     let hi = -Infinity;
     const seq: string[] = [];
+    let maxLift = 0;
+    for (let tick = 0; tick < 4000; tick++) {
+      const f = loco.advance(tick, cfg.dt, null, pose);
+      lo = Math.min(lo, f.now.rootZ);
+      hi = Math.max(hi, f.now.rootZ);
+      const s = f.now.support ?? '--';
+      if (seq[seq.length - 1] !== s) seq.push(s);
+      expect(loco.mode).toBe('ready');
+      // In appoggio la gamba arriva al suolo; la gamba libera si alza di pochi centimetri.
+      const hipZ = f.now.rootZ + HIP_HEIGHT0;
+      for (const [side, leg] of [['sx', f.now.left], ['dx', f.now.right]] as const) {
+        const lift = hipZ - legVerticalExtent(leg);
+        if (loco.footStates[side].phase === 'swing') maxLift = Math.max(maxLift, lift);
+      }
+    }
+    expect(seq).not.toContain('--');
+    expect(seq.slice(1, 9)).toEqual(['sx', 'both', 'dx', 'both', 'sx', 'both', 'dx', 'both'].slice(seq[1] === 'sx' ? 0 : 1, (seq[1] === 'sx' ? 0 : 1) + 8));
+    // Postura leggermente seduta (bacino ~7 cm più basso), oscillazione verticale di pochi millimetri.
+    expect(hi).toBeLessThan(-0.05);
+    expect(hi - lo).toBeLessThan(0.015);
+    expect(maxLift).toBeGreaterThan(0.025);
+    expect(maxLift).toBeLessThan(0.06);
+  });
+
+  it('corsa: appoggi alternati separati da fasi di volo; le gambe in volo non toccano il suolo', () => {
+    const cfg = DEFAULT_CONFIG;
+    const motion = new BodyMotionController(bodyId('r'), { x: 0, y: 0, yaw: 0 });
+    const loco = new AthleteLocomotion(cfg, { x: 0, y: 0, yaw: 0 });
+    const policy = cfg.locomotion.policies.run;
+    const seq: string[] = [];
     let flight = 0;
     let n = 0;
-    for (let t = 0; t < 4 * T; t += T / 200) {
-      const g = gaitAt(t, DEFAULT_CONFIG.athlete);
-      lo = Math.min(lo, g.rootZ);
-      hi = Math.max(hi, g.rootZ);
-      const s = g.support ?? '--';
-      if (seq[seq.length - 1] !== s) seq.push(s);
-      if (!g.support) {
-        flight++;
-        // In volo nessuna gamba raggiunge il suolo (tolleranza: precarico di 4 mm agli istanti di atterraggio/stacco).
-        const hipZ = g.rootZ + HIP_HEIGHT0;
-        expect(legVerticalExtent(g.left)).toBeLessThan(hipZ + 5e-3);
-        expect(legVerticalExtent(g.right)).toBeLessThan(hipZ + 5e-3);
+    for (let tick = 0; tick < 4000; tick++) {
+      const pose = motion.output?.pose ?? { x: 0, y: 0, yaw: 0 };
+      const f = loco.advance(tick, cfg.dt, motion.output, pose);
+      if (tick > 1500) {
+        expect(loco.mode).toBe('running');
+        const s = f.now.support ?? '--';
+        if (seq[seq.length - 1] !== s) seq.push(s);
+        if (!f.now.support) {
+          flight++;
+          const hipZ = f.now.rootZ + HIP_HEIGHT0;
+          expect(legVerticalExtent(f.now.left)).toBeLessThan(hipZ + 5e-3);
+          expect(legVerticalExtent(f.now.right)).toBeLessThan(hipZ + 5e-3);
+        }
+        n++;
       }
-      n++;
+      const plan = loco.plan({ kind: 'move', direction: 0, frame: 'local', speed: 2.5, heading: { mode: 'hold' } }, policy, motion.reference, Math.hypot(motion.velocity.vx, motion.velocity.vy));
+      motion.update(tick, motion.reference, plan.intent, plan.limits, cfg.dt);
     }
-    expect(seq.slice(0, 8)).toEqual(['sx', '--', 'dx', '--', 'sx', '--', 'dx', '--']);
-    expect(flight / n).toBeCloseTo(1 - DEFAULT_CONFIG.athlete.stanceFraction, 1);
-    expect(hi - lo).toBeGreaterThan(0.04);
-    expect(hi - lo).toBeLessThan(0.1);
-    const g = gaitAt(0.1, DEFAULT_CONFIG.athlete);
-    expect(g.left.hip).not.toBeCloseTo(g.right.hip, 2);
+    expect(seq.join(' ')).toMatch(/sx -- dx -- sx -- dx|dx -- sx -- dx -- sx/);
+    expect(flight / n).toBeGreaterThan(0.15);
+    expect(flight / n).toBeLessThan(0.5);
   });
 
   it('velocità di rilascio: circa 8,40 m/s da 1,80 m verso 5,40 m', () => {

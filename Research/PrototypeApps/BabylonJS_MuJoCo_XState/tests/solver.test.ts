@@ -273,10 +273,13 @@ describe('simulazione completa con solver reale', () => {
       expect(c.readyLead).toBeGreaterThanOrEqual(sim.config.palleggio.params.timing.prepMargin);
     }
     expect(rested).toBeGreaterThan(cycles.length / 2);
-    // Registro delle transizioni: corsa e braccia attraversano tutti i propri stati.
+    // Registro delle transizioni: locomozione e braccia attraversano i propri stati. Il palleggio si fa in
+    // attesa reattiva (passi alternati con doppio appoggio) e camminando, con il salto del fondamentale:
+    // nessun volo da corsa (il solo volo è quello del salto).
     const entered = new Set(sim.telemetry.transitions.toArray().map((t) => `${t.region}:${t.to}`));
-    for (const s of ['leftStance.absorb', 'leftStance.pushOff', 'flightAfterLeft', 'rightStance.absorb', 'rightStance.pushOff', 'flightAfterRight'])
+    for (const s of ['ready.doubleSupport', 'walking.leftStance', 'walking.rightStance', 'walking.doubleSupport', 'jumping.doubleSupport', 'jumping.flight'])
       expect(entered).toContain(`locomotion:${s}`);
+    for (const s of entered) expect(s).not.toMatch(/^locomotion:(running|braking)\.|^locomotion:(ready|walking|turning)\.flight/);
     for (const s of ['lowering', 'rest', 'raising', 'load', 'anticipate', 'handling.contact', 'handling.push', 'handling.release', 'land'])
       expect(entered).toContain(`arms:${s}`);
     for (const s of ['rising', 'falling', 'held']) expect(entered).toContain(`ball:${s}`);

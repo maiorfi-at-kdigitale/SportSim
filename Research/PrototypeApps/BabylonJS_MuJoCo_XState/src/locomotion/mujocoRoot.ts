@@ -90,13 +90,18 @@ export class MujocoPlanarRoot {
     return e.dv.f64('M')[rowadr[dof] + rownnz[dof] - 1];
   }
 
-  /** Riferimenti per gli attuatori del root (nome attuatore -> ctrl). */
-  commands(out: MotionOutput): Record<string, number> {
+  /**
+   * Riferimenti per gli attuatori del root (nome attuatore -> ctrl). `offset` (facoltativo) è uno
+   * spostamento orizzontale periodico a media nulla sommato al riferimento (es. trasferimento del peso
+   * sul piede d'appoggio), con la sua velocità per il feedforward.
+   */
+  commands(out: MotionOutput, offset?: { x: number; y: number; vx: number; vy: number }): Record<string, number> {
     const { pose, twist, accel } = out;
     const n = this.names;
+    const o = offset ?? { x: 0, y: 0, vx: 0, vy: 0 };
     return {
-      [n.actuatorX]: pose.x - this.offset.x + this.ratio.x * twist.vx + (this.inertia(this.d.x) * accel.ax) / this.gain.x,
-      [n.actuatorY]: pose.y - this.offset.y + this.ratio.y * twist.vy + (this.inertia(this.d.y) * accel.ay) / this.gain.y,
+      [n.actuatorX]: pose.x + o.x - this.offset.x + this.ratio.x * (twist.vx + o.vx) + (this.inertia(this.d.x) * accel.ax) / this.gain.x,
+      [n.actuatorY]: pose.y + o.y - this.offset.y + this.ratio.y * (twist.vy + o.vy) + (this.inertia(this.d.y) * accel.ay) / this.gain.y,
       [n.actuatorYaw]: pose.yaw + this.ratio.yaw * twist.wz + (this.inertia(this.d.yaw) * accel.alpha) / this.gain.yaw,
     };
   }
