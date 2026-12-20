@@ -4,12 +4,14 @@ import {
   activePaths,
   ballPhase,
   jugglePhase,
+  LOCOMOTION_SUPPORTS,
   locomotionPhase,
   recoveryPhase,
   regionStates,
   simMachine,
   stateTree,
   topState,
+  type GaitObservation,
   type TickObservation,
 } from '../src/machine/simMachine';
 
@@ -51,43 +53,63 @@ const top = (a: A) => topState(a.getSnapshot().value);
 const tick = (a: A, o: Partial<TickObservation>) => a.send({ type: 'TICK', obs: obs(o) });
 
 describe('macchina XState', () => {
-  it('loading -> ready -> running con sottomacchine concorrenti corsa + gestione del pallone', () => {
+  it('loading -> ready -> running con sottomacchine concorrenti locomozione + gestione del pallone', () => {
     const a = running();
     expect(top(a)).toBe('running');
     expect(a.getSnapshot().value).toEqual({
       running: {
-        locomotion: { leftStance: 'absorb' },
+        locomotion: { ready: 'doubleSupport' },
         juggle: { free: { ball: 'falling', arms: 'raising' } },
       },
     });
     expect(activePaths(a.getSnapshot().value)).toEqual([
-      'running.locomotion.leftStance.absorb',
+      'running.locomotion.ready.doubleSupport',
       'running.juggle.free.ball.falling',
       'running.juggle.free.arms.raising',
     ]);
   });
 
-  it('corsa: appoggio sx (ammortizzazione -> spinta) -> volo -> appoggio dx -> volo -> appoggio sx', () => {
+  it('locomozione: andatura e appoggio dallo stato locomotorio; volo solo in corsa, frenata e salto', () => {
     const a = running();
     const seq: (string | null)[] = [];
-    const step = (support: 'sx' | 'dx' | null, stanceProgress: number | null) => {
-      tick(a, { gait: { support, stanceProgress }, timeToCatch: 5 });
+    const step = (mode: GaitObservation['mode'], support: GaitObservation['support']) => {
+      tick(a, { gait: { mode, support, stanceProgress: null }, timeToCatch: 5 });
       seq.push(locomotionPhase(a.getSnapshot().value));
     };
-    step('sx', 0.6);
-    step(null, null);
-    step('dx', 0.1);
-    step('dx', 0.5);
-    step(null, null);
-    step('sx', 0.0);
+    step('ready', 'sx');
+    step('ready', 'both');
+    step('ready', null); // l'attesa non ha volo: osservazione incoerente ignorata
+    step('walking', 'dx');
+    step('walking', 'both');
+    step('turning', 'sx');
+    step('running', 'sx');
+    step('running', null);
+    step('running', 'dx');
+    step('braking', null);
+    step('braking', 'sx');
+    step('walking', 'both');
+    step('jumping', null);
+    step('jumping', 'both');
+    step(undefined, 'dx'); // andatura assente = attesa
     expect(seq).toEqual([
-      'leftStance.pushOff',
-      'flightAfterLeft',
-      'rightStance.absorb',
-      'rightStance.pushOff',
-      'flightAfterRight',
-      'leftStance.absorb',
+      'ready.leftStance',
+      'ready.doubleSupport',
+      'ready.doubleSupport',
+      'walking.rightStance',
+      'walking.doubleSupport',
+      'turning.leftStance',
+      'running.leftStance',
+      'running.flight',
+      'running.rightStance',
+      'braking.flight',
+      'braking.leftStance',
+      'walking.doubleSupport',
+      'jumping.flight',
+      'jumping.doubleSupport',
+      'ready.rightStance',
     ]);
+    // Nessuno stato di volo nelle andature a piedi.
+    for (const m of ['ready', 'walking', 'turning'] as const) expect(LOCOMOTION_SUPPORTS[m]).not.toContain('flight');
   });
 
   it('palleggio in salto: raising -> load -> anticipate -> contact -> push -> release -> land -> raising -> lowering -> rest -> raising', () => {
@@ -204,17 +226,17 @@ describe('macchina XState', () => {
 
   it('pausa e ripresa conservano le fasi di entrambe le sottomacchine (history profonda)', () => {
     const a = running();
-    tick(a, { tick: 1, gait: { support: 'sx', stanceProgress: 0.7 } });
-    tick(a, { tick: 2, handBall: true, gait: { support: null, stanceProgress: null } });
+    tick(a, { tick: 1, gait: { mode: 'running', support: 'sx', stanceProgress: 0.7 } });
+    tick(a, { tick: 2, handBall: true, gait: { mode: 'running', support: null, stanceProgress: null } });
     expect(phase(a)).toBe('contact');
-    expect(locomotionPhase(a.getSnapshot().value)).toBe('flightAfterLeft');
+    expect(locomotionPhase(a.getSnapshot().value)).toBe('running.flight');
     a.send({ type: 'PAUSE' });
     expect(top(a)).toBe('paused');
     tick(a, { tick: 3, ballFloor: true }); // ignorato in pausa
     expect(top(a)).toBe('paused');
     a.send({ type: 'START' });
     expect(phase(a)).toBe('contact');
-    expect(locomotionPhase(a.getSnapshot().value)).toBe('flightAfterLeft');
+    expect(locomotionPhase(a.getSnapshot().value)).toBe('running.flight');
   });
 
   it('timeout del contatto calcolato in tick simulati: rilancio fallito -> palla persa (recupero)', () => {
@@ -267,7 +289,7 @@ describe('macchina XState', () => {
     expect(recoveryPhase(a.getSnapshot().value)).toBe('respawn');
     a.send({ type: 'BALL_RESPAWNED', generation: 2 });
     expect(a.getSnapshot().value).toEqual({
-      running: { locomotion: { leftStance: 'absorb' }, juggle: { free: { ball: 'falling', arms: 'rest' } } },
+      running: { locomotion: { ready: 'leftStance' }, juggle: { free: { ball: 'falling', arms: 'rest' } } },
     });
     expect(a.getSnapshot().context.respawns).toBe(1);
     // La nuova palla viene ricevuta: risalita, ricezione, contatto.

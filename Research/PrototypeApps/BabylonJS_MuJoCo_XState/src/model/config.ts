@@ -5,6 +5,111 @@ import { PALLEGGIO, type PalleggioDefinition } from '../fundamentals/palleggio';
 /** Postura che seleziona la politica di moto (vedi `locomotion.policies`), richiesta dallo storyboard. */
 export type { MotionPosture };
 
+/** Angoli del braccio sinistro (il destro è speculare) [rad]. */
+export interface ArmAngles {
+  abd: number;
+  flex: number;
+  rot: number;
+  elbow: number;
+  wristFlex: number;
+  wristDev: number;
+}
+
+/** Parametri di un'andatura «a piedi» (attesa o camminata): passo con doppio appoggio, nessun volo. */
+export interface GroundGaitParams {
+  /** Frazione della falcata (2 passi) in cui ogni piede è in appoggio (> 0,5: doppio appoggio). */
+  duty: number;
+  /** Altezza massima della caviglia sopra la quota d'appoggio nell'oscillazione [m]. */
+  swingHeight: number;
+  /** Abbassamento del bacino (postura leggermente seduta) [m]. */
+  crouch: number;
+  /** Oscillazione verticale del bacino a ogni passo (ampiezza) [m]. */
+  bob: number;
+  /** Spostamento laterale del bacino verso il piede d'appoggio (trasferimento del peso, ampiezza) [m]. */
+  sway: number;
+  /** Inclinazione in avanti del busto (lombare) [rad]. */
+  trunkLean: number;
+}
+
+/**
+ * Andature dell'atleta. Selezione dalla velocità richiesta (dopo la politica): ≤ `walkRunThreshold`
+ * camminata in postura reattiva in qualsiasi direzione, oltre corsa dopo il ri-orientamento.
+ */
+export interface GaitConfig {
+  /** Soglia camminata/corsa [m/s] (4 km/h): a velocità richiesta ≤ soglia si cammina. */
+  walkRunThreshold: number;
+  /**
+   * Distanza minima del bersaglio di un `goTo` SENZA velocità esplicita perché la velocità di frenata
+   * richiesta valga come intenzione di corsa [m]: i piccoli riposizionamenti si fanno camminando.
+   */
+  minRunDistance: number;
+  /** Isteresi dell'allineamento prima della corsa: entra sotto `alignEnter`, esce sopra `alignExit` [rad]. */
+  alignEnter: number;
+  alignExit: number;
+  /** Velocità minima ammessa durante un ri-orientamento ampio, frazione della soglia [-]. */
+  turnSpeedFloor: number;
+  /** Costante della miscela tra andature (postura, cadenza, appoggio) [s]. */
+  blendTime: number;
+  /** Sotto questa velocità realizzata (e rotazione lenta) l'atleta è in attesa [m/s]. */
+  readySpeed: number;
+  /** Velocità di rotazione oltre cui un atleta lento è «in rotazione» [rad/s]. */
+  turnRate: number;
+  /** Semi-distanza laterale nominale dei piedi (caviglie) nel riferimento del bacino [m]. */
+  stanceHalfWidth: number;
+  /** Piedi davanti al bacino (bacino «indietro») [m]. */
+  footForward: number;
+  /** Limiti laterali della caviglia rispetto all'asse del bacino: interno (piedi non incrociati) ed esterno [m]. */
+  innerFootY: number;
+  outerFootY: number;
+  /** Escursione massima della caviglia in appoggio rispetto all'anca: avanti, indietro [m]. */
+  reachForward: number;
+  reachBackward: number;
+  /** Rotazione massima dell'anca usata per seguire lo yaw del bacino [rad] (giunto ±0,60). */
+  maxHipRot: number;
+  /** Attesa reattiva: passi piccoli alternati sul posto. */
+  ready: GroundGaitParams & { cadence: number };
+  /** Camminata: cadenza adattata all'escursione raggiungibile dell'appoggio. */
+  walk: GroundGaitParams & {
+    minCadence: number;
+    maxCadence: number;
+    /** Escursione massima dell'appoggio (spostamento del piede nel riferimento del bacino) [m]. */
+    sweepForward: number;
+    sweepBackward: number;
+    sweepLateral: number;
+    /** Rotazione massima del bacino durante un appoggio [rad]. */
+    sweepYaw: number;
+    /** Appoggio e abbassamento aggiuntivo nei passi laterali (spostamento laterale puro) [-, m]. */
+    lateralDuty: number;
+    lateralCrouch: number;
+  };
+  /** Corsa leggera in souplesse (con fase di volo). */
+  run: {
+    cadence: number;
+    /** Aumento della cadenza per m/s oltre la soglia [passi/s per m/s]. */
+    cadencePerSpeed: number;
+    maxCadence: number;
+    /** Frazione della falcata in appoggio per piede (< 0,5: fase di volo). */
+    duty: number;
+    swingHeight: number;
+    crouch: number;
+    trunkLean: number;
+    /** Calcio del tallone e risalita della coscia nell'oscillazione [rad]. */
+    kneeLift: number;
+    hipSwing: number;
+    /** Flessione plantare della spinta di punta allo stacco [rad]. */
+    toePush: number;
+    /** Ginocchio d'appoggio all'atterraggio [rad]. */
+    touchdownKnee: number;
+  };
+  /** Braccia della postura reattiva (davanti, leggermente flesse) e della corsa; oscillazione [rad]. */
+  arms: {
+    ready: ArmAngles;
+    run: ArmAngles;
+    walkSwing: number;
+    runSwing: number;
+  };
+}
+
 /**
  * Configurazione tipizzata del prototipo. Unità SI, MuJoCo Z-up.
  * I valori geometrici e di massa devono coincidere con `athlete.xml`:
@@ -67,6 +172,8 @@ export interface SimulationConfig {
     arriveRadius: number;
     /** Tolleranza riferimento-posa misurata oltre la quale il riferimento viene riavvicinato [m]. */
     positionLeash: number;
+    /** Andature (attesa reattiva, camminata a 360°, corsa orientata): vedi `src/controller/stepping.ts`. */
+    gait: GaitConfig;
   };
   /**
    * Fondamentale palleggio: storyboard di fasi, posture, posizionamento atleta/palla e meccanica del
@@ -145,7 +252,8 @@ export const DEFAULT_CONFIG: SimulationConfig = {
       receive: {
         translate: true,
         rotate: true,
-        limits: { maxSpeed: 1.2, maxAcceleration: 3, maxDeceleration: 5, maxYawRate: 1.5, maxYawAcceleration: 8 },
+        // Braccia in ricezione: si cammina (≤ 4 km/h), niente corsa con le mani alte.
+        limits: { maxSpeed: 4 / 3.6, maxAcceleration: 3, maxDeceleration: 5, maxYawRate: 1.5, maxYawAcceleration: 8 },
       },
       hold: {
         translate: false,
@@ -156,6 +264,59 @@ export const DEFAULT_CONFIG: SimulationConfig = {
     manual: { maxSpeed: 2, maxAcceleration: 3, maxDeceleration: 4, maxYawRate: 2, maxYawAcceleration: 8 },
     arriveRadius: 0.01,
     positionLeash: 0.25,
+    gait: {
+      walkRunThreshold: 4 / 3.6,
+      minRunDistance: 1.0,
+      alignEnter: 0.25,
+      alignExit: 0.6,
+      turnSpeedFloor: 0.25,
+      blendTime: 0.3,
+      readySpeed: 0.06,
+      turnRate: 0.5,
+      stanceHalfWidth: 0.14,
+      footForward: 0.03,
+      innerFootY: 0.07,
+      outerFootY: 0.42,
+      reachForward: 0.34,
+      reachBackward: 0.3,
+      maxHipRot: 0.5,
+      ready: { cadence: 2.2, duty: 0.62, swingHeight: 0.04, crouch: 0.07, bob: 0.005, sway: 0.012, trunkLean: 0.22 },
+      walk: {
+        minCadence: 2.2,
+        maxCadence: 3.8,
+        duty: 0.58,
+        swingHeight: 0.075,
+        crouch: 0.055,
+        bob: 0.01,
+        sway: 0.01,
+        trunkLean: 0.18,
+        sweepForward: 0.44,
+        sweepBackward: 0.36,
+        sweepLateral: 0.3,
+        sweepYaw: 0.8,
+        lateralDuty: 0.52,
+        lateralCrouch: 0.025,
+      },
+      run: {
+        cadence: 2.8,
+        cadencePerSpeed: 0.2,
+        maxCadence: 3.2,
+        duty: 0.325,
+        swingHeight: 0.1,
+        crouch: 0.02,
+        trunkLean: 0.12,
+        kneeLift: 0.9,
+        hipSwing: 0.35,
+        toePush: 0.3,
+        touchdownKnee: 0.35,
+      },
+      arms: {
+        ready: { abd: 0.2, flex: 0.4, rot: 0, elbow: 0.8, wristFlex: 0, wristDev: 0 },
+        run: { abd: 0.15, flex: 0.1, rot: 0, elbow: 1.45, wristFlex: 0, wristDev: 0 },
+        walkSwing: 0.1,
+        runSwing: 0.45,
+      },
+    },
   },
   palleggio: PALLEGGIO,
   ik: {

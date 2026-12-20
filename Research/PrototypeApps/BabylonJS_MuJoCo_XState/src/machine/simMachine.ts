@@ -1,4 +1,5 @@
-import { assign, setup, type AnyStateMachine } from 'xstate';
+import { and, assign, not, setup, stateIn, type AnyStateMachine } from 'xstate';
+import { LOCOMOTION_MODES, type LocomotionMode } from '../controller/locomotionState';
 import {
   PALLEGGIO,
   PALLEGGIO_FREE_PHASES,
@@ -22,22 +23,36 @@ export type RecoveryPhase = 'dropping' | 'grounded' | 'respawn';
 export type JugglePhase = PalleggioPhase;
 /** Stato balistico del pallone libero (sottomacchina `juggle.free.ball`). */
 export type BallPhase = 'rising' | 'falling';
-/** Stato della corsa sul posto (sottomacchina `locomotion`): appoggio sx/dx con sottofasi, voli. */
-export type LocomotionPhase =
-  | 'leftStance.absorb'
-  | 'leftStance.pushOff'
-  | 'flightAfterLeft'
-  | 'rightStance.absorb'
-  | 'rightStance.pushOff'
-  | 'flightAfterRight';
+export type { LocomotionMode };
+/** Appoggio nella sottomacchina `locomotion`: doppio, singolo sinistro/destro, volo. */
+export type SupportPhase = 'doubleSupport' | 'leftStance' | 'rightStance' | 'flight';
+/**
+ * Appoggi ammessi per andatura: niente volo in attesa, camminata e rotazione (passi con doppio
+ * appoggio); volo solo in corsa, in frenata dalla corsa e nel salto del fondamentale.
+ */
+export const LOCOMOTION_SUPPORTS: Record<LocomotionMode, readonly SupportPhase[]> = {
+  ready: ['doubleSupport', 'leftStance', 'rightStance'],
+  walking: ['doubleSupport', 'leftStance', 'rightStance'],
+  turning: ['doubleSupport', 'leftStance', 'rightStance'],
+  running: ['doubleSupport', 'leftStance', 'rightStance', 'flight'],
+  braking: ['doubleSupport', 'leftStance', 'rightStance', 'flight'],
+  jumping: ['doubleSupport', 'flight'],
+};
+/** Stato della sottomacchina `locomotion`: andatura realizzata e appoggio (es. `walking.leftStance`). */
+export type LocomotionPhase = `${LocomotionMode}.${SupportPhase}`;
+const supportPhase = (s: 'sx' | 'dx' | 'both' | null): SupportPhase =>
+  s === 'both' ? 'doubleSupport' : s === 'sx' ? 'leftStance' : s === 'dx' ? 'rightStance' : 'flight';
 
 export const FREE_PHASES: readonly JugglePhase[] = PALLEGGIO_FREE_PHASES;
 export const isFreePhase = (p: JugglePhase | null): boolean => p !== null && FREE_PHASES.includes(p);
 
-/** Fase della corsa di riferimento nel tick, calcolata dal generatore di passo. */
+/** Andatura e appoggio dell'atleta nel tick, dal suo stato locomotorio (generatore di passo). */
 export interface GaitObservation {
-  support: 'sx' | 'dx' | null;
-  /** Avanzamento dell'appoggio [0, 1), null in volo. */
+  /** Andatura realizzata (assente = attesa). */
+  mode?: LocomotionMode;
+  /** Piedi in appoggio: 'both' doppio appoggio, null volo. */
+  support: 'sx' | 'dx' | 'both' | null;
+  /** Avanzamento dell'appoggio singolo [0, 1], null altrimenti. */
   stanceProgress: number | null;
 }
 
@@ -182,8 +197,9 @@ const LOSE_TIMEOUT = {
 /**
  * Statechart dell'applicazione: loading/ready/running/paused/halted/error.
  * `running` ha due sottomacchine concorrenti:
- *  - `locomotion` (corsa saltellata): leftStance{absorb→pushOff} → flightAfterLeft →
- *    rightStance{absorb→pushOff} → flightAfterRight → …, guidata dalla fase del passo di riferimento;
+ *  - `locomotion` (andatura dell'atleta): ready | walking | turning | running | braking | jumping, ognuna
+ *    con l'appoggio corrente (doubleSupport | leftStance | rightStance | flight, volo solo in corsa,
+ *    frenata e salto), guidata dallo stato locomotorio dell'atleta (`obs.gait`);
  *  - `juggle` (gestione del pallone):
  *     - `free` (pallone libero, regioni parallele): `ball` rising→falling (balistica) e
  *       `arms` lowering → rest → raising → anticipate (braccia a riposo durante il volo e
@@ -242,12 +258,9 @@ const machineSetup = setup({
     // Recupero del pallone perso.
     groundDwellDone: ({ context, event }) =>
       isTick(event) && context.groundTick >= 0 && event.obs.tick - context.groundTick >= context.groundTicks,
-    // Sottomacchina della corsa (fase del passo di riferimento).
-    gaitPushOff: ({ event }) =>
-      isTick(event) && event.obs.gait.stanceProgress !== null && event.obs.gait.stanceProgress >= 0.5,
-    gaitAirborne: ({ event }) => isTick(event) && event.obs.gait.support === null,
-    gaitLeftStance: ({ event }) => isTick(event) && event.obs.gait.support === 'sx',
-    gaitRightStance: ({ event }) => isTick(event) && event.obs.gait.support === 'dx',
+    // Sottomacchina della locomozione: andatura e appoggio osservati.
+    gaitIs: ({ event }, params: { mode: LocomotionMode; support: SupportPhase }) =>
+      isTick(event) && (event.obs.gait.mode ?? 'ready') === params.mode && supportPhase(event.obs.gait.support) === params.support,
   },
   actions: {
     markContactStart: assign({ contactStartTick: ({ event }) => (isTick(event) ? event.obs.tick : -1) }),
@@ -328,6 +341,21 @@ function exitTarget(def: PalleggioDefinition, phase: 'contact' | 'push' | 'relea
   return toFreeAfterThrow(a ? a.to : 'lowering');
 }
 
+/** Stati della regione `locomotion`: un composto per andatura con i suoi appoggi ammessi. */
+const LOCOMOTION_STATES = Object.fromEntries(
+  LOCOMOTION_MODES.map((m) => [
+    m,
+    { initial: 'doubleSupport' as const, states: Object.fromEntries(LOCOMOTION_SUPPORTS[m].map((s) => [s, {}])) },
+  ]),
+);
+/** Transizioni della regione `locomotion`: verso la coppia (andatura, appoggio) osservata, se diversa. */
+const LOCOMOTION_TRANSITIONS = LOCOMOTION_MODES.flatMap((mode) =>
+  LOCOMOTION_SUPPORTS[mode].map((support) => ({
+    guard: and([{ type: 'gaitIs' as const, params: { mode, support } }, not(stateIn(`#sim.running.locomotion.${mode}.${support}`))]),
+    target: `.${mode}.${support}`,
+  })),
+);
+
 const buildMachine = (def: PalleggioDefinition) => machineSetup.createMachine({
   id: 'sim',
   initial: 'loading',
@@ -369,27 +397,9 @@ const buildMachine = (def: PalleggioDefinition) => machineSetup.createMachine({
       },
       states: {
         locomotion: {
-          initial: 'leftStance',
-          states: {
-            leftStance: {
-              initial: 'absorb',
-              on: { TICK: { guard: 'gaitAirborne', target: 'flightAfterLeft' } },
-              states: {
-                absorb: { on: { TICK: { guard: 'gaitPushOff', target: 'pushOff' } } },
-                pushOff: {},
-              },
-            },
-            flightAfterLeft: { on: { TICK: { guard: 'gaitRightStance', target: 'rightStance' } } },
-            rightStance: {
-              initial: 'absorb',
-              on: { TICK: { guard: 'gaitAirborne', target: 'flightAfterRight' } },
-              states: {
-                absorb: { on: { TICK: { guard: 'gaitPushOff', target: 'pushOff' } } },
-                pushOff: {},
-              },
-            },
-            flightAfterRight: { on: { TICK: { guard: 'gaitLeftStance', target: 'leftStance' } } },
-          },
+          initial: 'ready',
+          on: { TICK: LOCOMOTION_TRANSITIONS },
+          states: LOCOMOTION_STATES,
         },
         juggle: {
           initial: 'free',

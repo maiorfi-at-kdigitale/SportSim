@@ -1,5 +1,6 @@
 import type { Vec3 } from '../physics/engine';
 import {
+  cruiseSpeedFor,
   localToWorld,
   minTravelTime,
   type MotionIntent,
@@ -47,6 +48,9 @@ export interface InterceptPlan {
   intent: MotionIntent;
 }
 
+/** Frazione del tempo all'impatto entro cui l'inseguimento chiede di arrivare (margine). */
+export const INTERCEPT_TIME_MARGIN = 0.7;
+
 /**
  * Tempo futuro [s] a cui il centro del pallone, in volo balistico, scende alla quota `zc` (radice
  * discendente). Infinity se non esiste una radice futura valida.
@@ -79,6 +83,9 @@ export function planIntercept(inp: InterceptInput): InterceptPlan {
   const bodyTarget = { x: catchPoint.x - off.x, y: catchPoint.y - off.y };
   const distance = Math.hypot(bodyTarget.x - inp.pose.x, bodyTarget.y - inp.pose.y);
   const travelTime = minTravelTime(Math.max(0, distance - inp.arriveRadius), inp.limits);
+  // Velocità richiesta: la crociera minima che arriva con margine (entro il 70% del tempo disponibile).
+  // È questa a scegliere l'andatura: i piccoli spostamenti si camminano, il pallone lontano si corre.
+  const speed = cruiseSpeedFor(Math.max(0, distance - inp.arriveRadius), INTERCEPT_TIME_MARGIN * t, inp.limits);
   return {
     status: travelTime <= t ? 'tracking' : 'unreachable',
     timeToCatch: t,
@@ -86,6 +93,6 @@ export function planIntercept(inp: InterceptInput): InterceptPlan {
     bodyTarget,
     distance,
     travelTime,
-    intent: { kind: 'goTo', target: bodyTarget, arriveRadius: inp.arriveRadius, heading: { mode: 'hold' } },
+    intent: { kind: 'goTo', target: bodyTarget, arriveRadius: inp.arriveRadius, speed, heading: { mode: 'hold' } },
   };
 }

@@ -1,10 +1,8 @@
 import type { MainModule } from '@mujoco/mujoco';
 import { createActor, type Actor } from 'xstate';
 import type { FeedforwardRatios } from '../controller/controller';
-import { gaitAt } from '../controller/gait';
 import { descendingRootTime, planIntercept, type InterceptPlan, type InterceptStatus } from '../controller/intercept';
 import {
-  applyPolicy,
   bodyId,
   bodyPointToWorld,
   worldToLocal,
@@ -743,7 +741,6 @@ export class Simulation {
     let p = e.ballPosition();
     let v = e.ballVelocity();
     this.timeToCatch = ballisticTimeTo(p.z, v.z, palleggioInterceptParams(cfg.palleggio, cfg.gravity).catchHeight, cfg.gravity);
-    const gait = gaitAt(e.time, cfg.athlete);
 
     // Ruoli all'inizio del tick (dallo stato del tick precedente).
     const handlerBefore = n > 1 ? this.handlerIndex() : -1;
@@ -757,12 +754,13 @@ export class Simulation {
 
     const poses = team.map((pl) => pl.root.measuredPose());
     const phaseBefore = team.map((pl) => pl.phase ?? 'raising');
-    const gaitMotion = team.map((pl) => pl.gaitMotion());
+    // Stato locomotorio di ogni uomo: fase, appoggi e postura dal moto realizzato e dalla posa misurata.
+    const frames = team.map((pl, i) => pl.advanceLocomotion(poses[i]));
     const pre = team.map((pl, i) => {
       pl.updateFeet(contacts);
       if (pl.armSolver) pl.armSolver.bodyYaw = poses[i].yaw;
       // Prima l'osservazione al controllore per la decisione di rilascio, poi la macchina.
-      return pl.controller.compute(pl.input(phaseBefore[i], { p, v }, contacts, poses[i], gaitMotion[i]));
+      return pl.controller.compute(pl.input(phaseBefore[i], { p, v }, contacts, poses[i], frames[i]));
     });
     const heldByOther = (i: number) =>
       n > 1 && handlerBefore >= 0 && handlerBefore !== i && (own(handlerBefore) || e.gripActiveFor(handlerBefore));
@@ -785,7 +783,7 @@ export class Simulation {
           ballFar:
             pl.interceptPlan?.status === 'unreachable' &&
             pl.interceptPlan.distance > pl.controller.gesture.params.reception.trackRange,
-          gait: { support: gait.support, stanceProgress: gait.stanceProgress },
+          gait: pl.locomotion.observation(),
           ...(n > 1 ? { ballHeld: heldByOther(i), standDown: i !== interceptorIdx && i !== handlerBefore } : {}),
         },
       }),
@@ -840,7 +838,7 @@ export class Simulation {
       }
     });
     const outs = team.map((pl, i) =>
-      phases[i] === phaseBefore[i] ? pre[i] : pl.controller.compute(pl.input(phases[i], { p, v }, contacts, poses[i], gaitMotion[i]), true),
+      phases[i] === phaseBefore[i] ? pre[i] : pl.controller.compute(pl.input(phases[i], { p, v }, contacts, poses[i], frames[i]), true),
     );
     const handler = n > 1 ? this.handlerIndex() : 0;
     if (n > 1 && team.filter((pl) => HANDLING.includes(pl.phase)).length > 1) this.exclusivityViolations++;
@@ -889,9 +887,14 @@ export class Simulation {
         intent = { kind: 'stop', heading: { mode: 'hold' } };
         pl.intentKind = 'stop';
       }
-      const motion: MotionOutput = pl.motion.update(e.tick, poses[i], applyPolicy(intent, policy), policy.limits, cfg.dt);
+      // Stato locomotorio: andatura dalla velocità richiesta (camminata ≤ 4 km/h in ogni direzione, corsa
+      // solo dopo il ri-orientamento), poi l'integratore generico con i limiti risultanti.
+      const ref = pl.motion.reference;
+      const vRef = pl.motion.velocity;
+      const shaped = pl.locomotion.plan(intent, policy, ref, Math.hypot(vRef.vx, vRef.vy));
+      const motion: MotionOutput = pl.motion.update(e.tick, poses[i], shaped.intent, shaped.limits, cfg.dt);
       const targets = pl.prefixed(outs[i].command.jointTargets);
-      Object.assign(targets, pl.root.commands(motion));
+      Object.assign(targets, pl.root.commands(motion, frames[i].sway));
       e.applyActuation({ tick: outs[i].command.tick, jointTargets: targets });
     });
 

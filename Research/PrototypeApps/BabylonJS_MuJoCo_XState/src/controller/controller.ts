@@ -5,7 +5,9 @@ import { jumpAt, jumpDuration, type JumpStage } from './jump';
 import { abandonCycle, createGestureState, type ArmPose, type ContactPlan, type GestureState } from './gestureState';
 import type { ActuationCommand, ContactObservation, Vec3 } from '../physics/engine';
 import { bodyPointToWorld, type PlanarPose, type PlanarVector } from '../locomotion/planarMotion';
-import { ANKLE_HEIGHT, gaitAt, HIP_HEIGHT0, legUnderHip, legVerticalExtent, type GaitMotion, type LegTargets } from './gait';
+import { ANKLE_HEIGHT, HIP_HEIGHT0, legUnderHip, legVerticalExtent, type GaitTargets, type LegTargets } from './gait';
+import type { LocomotionPosture } from './locomotionState';
+import { standingGait } from './stepping';
 import { descendingRootTime } from './intercept';
 import { armIKSwivel, clamp, feasibleSwivel, FOREARM, HAND_PALM, HAND_PALM_INWARD, toBodyFrame, UPPER_ARM, wristForVerticalHand } from './kinematics';
 import { DriftSampler, TargetSampler } from './targets';
@@ -58,8 +60,17 @@ export interface ControllerInput {
    * l'orientamento delle mani derivano da qui: nessuna assunzione su posizione o yaw iniziali.
    */
   bodyPose?: PlanarPose;
-  /** Moto del bacino nel suo riferimento, per il posizionamento dei piedi (default: fermo). */
-  gaitMotion?: GaitMotion;
+  /**
+   * Riferimenti di gambe e bacino dell'andatura di questo atleta (stato locomotorio), ora e dopo `h`
+   * per il feedforward di velocità. Assente: appoggio bipodale fermo nella postura reattiva.
+   */
+  gait?: { now: GaitTargets; ahead: GaitTargets; h: number };
+  /**
+   * Postura dell'andatura (busto in avanti, braccia davanti e leggermente flesse). Composta con
+   * l'autorità del fondamentale: vale solo dove lo storyboard non comanda tronco o braccia
+   * (`trunk: 'upright'`, mani a riposo). Assente: busto eretto, braccia lungo i fianchi.
+   */
+  posture?: LocomotionPosture;
 }
 
 export interface ArmMeasure {
@@ -210,6 +221,16 @@ export class JuggleController {
     this.drift = new DriftSampler(d.sigma, d.max, d.seed);
     this.axis = { ...idealOffset };
     this.jump = palleggioJump(gesture, cfg.gravity);
+    const st = standingGait(cfg);
+    this.standing = { now: st, ahead: st, h: 0.004 };
+  }
+
+  /** Appoggio bipodale fermo, usato se l'ingresso non porta i riferimenti dell'andatura. */
+  private readonly standing: { now: GaitTargets; ahead: GaitTargets; h: number };
+
+  /** Le gambe sono comandate dal fondamentale (salto, appoggio bipodale o transizione) e non dall'andatura. */
+  get legsHeld(): boolean {
+    return this.s.legsMode === 'jump' || this.s.legsFrom !== null;
   }
 
   /** Il corpo è in volo (stacco avvenuto, atterraggio non ancora iniziato): nessuna traslazione. */
@@ -237,8 +258,8 @@ export class JuggleController {
     inp: ControllerInput,
     legs: 'run' | 'load' | 'air',
     phaseChanged: boolean,
-    gait0: ReturnType<typeof gaitAt>,
-    gait1: ReturnType<typeof gaitAt>,
+    gait0: GaitTargets,
+    gait1: GaitTargets,
     h: number,
   ): { lift: number; liftVel: number } {
     const s = this.s;
@@ -552,7 +573,6 @@ export class JuggleController {
   compute(inp: ControllerInput, recompute = false): ControllerOutput {
     const { cfg } = this;
     const { reception: rc, posture: ps, timing: tm, stroke: st, interaction: ia } = this.gesture.params;
-    const ath = cfg.athlete;
     const dt = cfg.dt;
     const targets: Record<string, number> = {};
     const phase = inp.phase;
@@ -631,11 +651,12 @@ export class JuggleController {
     const sArm = dur > 0 ? smoothstep(elapsed / dur) : 1;
     const sArmRate = dur > 0 ? smoothstepRate(elapsed / dur) / dur : 0;
 
-    // --- Corsa sul posto (gambe + bacino) --------------------------------------------
-    const h = 0.004;
-    const g0 = gaitAt(inp.time, ath, inp.gaitMotion);
-    const g1 = gaitAt(inp.time + h, ath, inp.gaitMotion);
-    // Corsa sul posto o salto (quota verticale del corpo integrata con mani e inseguimento).
+    // --- Andatura (gambe + bacino) dallo stato locomotorio -----------------------------
+    const gait = inp.gait ?? this.standing;
+    const h = gait.h;
+    const g0 = gait.now;
+    const g1 = gait.ahead;
+    // Andatura o salto (quota verticale del corpo integrata con mani e inseguimento).
     const body = this.legsAndBody(targets, inp, step.body.legs, phaseChanged, g0, g1, h);
     const lift = body.lift;
     const liftVel = body.liftVel;
@@ -645,7 +666,10 @@ export class JuggleController {
     let leanRate = 0;
     // Peso dello sguardo (0 eretto, 1 verso il pallone) e inclinazione del tronco [rad] per intenzione.
     const leanGoal = step.body.trunk === 'upright' ? 0 : 1;
-    const trunkGoal = step.body.trunk === 'receive' ? ps.backLean : step.body.trunk === 'aerial' ? ps.aerialLean : 0;
+    // Tronco eretto nello storyboard = nessuna autorità del fondamentale: vale la postura dell'andatura
+    // (busto in avanti; `trunk` positivo = indietro). Ricezione e salto: inclinazione del fondamentale.
+    const reactive = -(inp.posture?.trunkLean ?? 0);
+    const trunkGoal = step.body.trunk === 'receive' ? ps.backLean : step.body.trunk === 'aerial' ? ps.aerialLean : reactive;
     let trunk = trunkGoal;
     let trunkRate = 0;
     if (dur > 0) {
@@ -660,7 +684,9 @@ export class JuggleController {
     this.ref(targets, 'a_lombare_flex', -trunk, -trunkRate);
     targets['a_lombare_lat'] = 0;
     const neckSpan = ps.neckExtension - ps.neckRest;
-    let neckQ = -(ps.neckRest + neckSpan * lean);
+    // Busto in avanti (trunk < 0): il collo si estende di altrettanto, lo sguardo resta orizzontale.
+    const neckComp = Math.min(0, trunk) * (1 - lean);
+    let neckQ = -(ps.neckRest + neckSpan * lean) + neckComp;
     let neckQd = -neckSpan * leanRate;
     this.gazeFeasible = null;
     if (this.gazeSolver && inp.headCenter && lean > 0) {
@@ -668,7 +694,7 @@ export class JuggleController {
       // a riposo il collo resta alla postura eretta, in ricezione segue il pallone.
       const g = this.gazeSolver.gaze(inp.tick, inp.headCenter, inp.ballPosition, inp.ballVelocity);
       this.gazeFeasible = g.feasible;
-      neckQ = -ps.neckRest * (1 - lean) + g.q * lean;
+      neckQ = -ps.neckRest * (1 - lean) + g.q * lean + neckComp;
       neckQd = (g.q + ps.neckRest) * leanRate + g.qd * lean;
     }
     this.ref(targets, 'a_collo_flex', neckQ, neckQd);
@@ -876,6 +902,7 @@ export class JuggleController {
       let qd: ArmPose;
       let bias: ArmPose | undefined;
       if (reach) ({ q, qd, bias } = reach[i]);
+      else if (inp.posture) ({ q, qd } = inp.posture.arms[i]);
       else ({ q, qd } = this.restPose(g0.stridePhase, sgn));
       if (lowering && this.s.fromPose && this.s.retractPose) {
         // Dalla ritrazione al riposo (smoothstep); lo scarto iniziale dalla posa di rilascio decade

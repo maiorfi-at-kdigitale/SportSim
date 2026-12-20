@@ -6,7 +6,8 @@ import {
   type FeedforwardRatios,
   type GazeSolver,
 } from '../controller/controller';
-import type { GaitMotion } from '../controller/gait';
+import { AthleteLocomotion, type LocomotionFrame } from '../controller/locomotionState';
+import type { FootSide, Foothold } from '../controller/stepping';
 import type { InterceptPlan } from '../controller/intercept';
 import { BodyIK } from '../ik/bodyIK';
 import { BodyIKArmSolver, BodyIKGaze } from '../ik/bodyIntents';
@@ -14,7 +15,6 @@ import { ATHLETE_ROOT, MujocoPlanarRoot, type PlanarRootNames } from '../locomot
 import {
   BodyMotionController,
   bodyId,
-  worldToLocal,
   type MotionIntent,
   type PlanarPose,
   type PlanarVector,
@@ -74,6 +74,8 @@ export class Player {
   readonly prefix: string;
   readonly controller: JuggleController;
   readonly motion: BodyMotionController;
+  /** Stato locomotorio (andatura, fase, appoggi, postura) di questo atleta. */
+  readonly locomotion: AthleteLocomotion;
   /** Indice dell'atleta nel modello compilato corrente (cambia con il numero di uomini). */
   index = 0;
   engine!: PhysicsEngine;
@@ -88,6 +90,7 @@ export class Player {
   palmSites: number[] = [];
   private armJoints: { q: number[]; v: number[] }[] = [];
   footBodies: Record<'sx' | 'dx', string> = { sx: 'piede_sx', dx: 'piede_dx' };
+  private footIds: Record<FootSide, number> = { sx: -1, dx: -1 };
 
   mode: LocomotionMode = 'auto';
   manualIntent: MotionIntent = { kind: 'stop', heading: { mode: 'hold' } };
@@ -121,6 +124,7 @@ export class Player {
     this.motion = new BodyMotionController(bodyId(id === 1 ? 'atleta' : `atleta_${id}`), pose, {
       positionLeash: config.locomotion.positionLeash,
     });
+    this.locomotion = new AthleteLocomotion(config, pose);
     // Risolutori indiretti: il controllore resta lo stesso anche quando IK e modello vengono ricostruiti.
     const arms: ArmIntentSolver | undefined =
       config.ik.armSolver === 'generic' ? { solve: (...a) => this.armSolver!.solve(...a) } : undefined;
@@ -169,6 +173,7 @@ export class Player {
     this.shoulderR = engine.bodyId(`${p}omero_dx`);
     this.torso = engine.bodyId(`${p}tronco`);
     this.footBodies = { sx: `${p}piede_sx`, dx: `${p}piede_dx` };
+    this.footIds = { sx: engine.bodyId(this.footBodies.sx), dx: engine.bodyId(this.footBodies.dx) };
     const m = engine.model;
     this.armJoints = (['sx', 'dx'] as const).map((side) => {
       const ids = [`spalla_abd_${side}`, `spalla_flex_${side}`, `spalla_rot_${side}`, `gomito_${side}`].map((n) =>
@@ -186,6 +191,7 @@ export class Player {
     this.feet = 'none';
     this.graspDisturbance = { x: 0, y: 0, z: 0 };
     this.motion.reset(this.root.measuredPose());
+    this.locomotion.reset(this.root.measuredPose(), this.measuredFeet());
     this.interceptPlan = null;
     this.posture = 'receive';
     this.mode = 'auto';
@@ -243,12 +249,24 @@ export class Player {
     this.regions = next;
   }
 
-  /** Moto di riferimento del bacino nel suo riferimento, per il posizionamento dei piedi. */
-  gaitMotion(): GaitMotion {
-    const o = this.motion.output;
-    if (!o) return { vx: 0, vy: 0, wz: 0 };
-    const v = worldToLocal({ x: o.twist.vx, y: o.twist.vy }, o.pose.yaw);
-    return { vx: v.x, vy: v.y, wz: o.twist.wz };
+  /** Caviglie misurate nel solver (origine dei corpi `piede_*`) e yaw dei piedi. */
+  measuredFeet(): Record<FootSide, Foothold> {
+    const f = (side: FootSide): Foothold => {
+      const p = this.engine.bodyPosition(this.footIds[side]);
+      const R = this.engine.bodyRotation(this.footIds[side]);
+      return { x: p.x, y: p.y, yaw: Math.atan2(R[3], R[0]) };
+    };
+    return { sx: f('sx'), dx: f('dx') };
+  }
+
+  /**
+   * Avanza lo stato locomotorio di un tick (moto realizzato dell'ultimo aggiornamento, posa misurata).
+   * Con le gambe comandate dal fondamentale (salto) gli appoggi seguono i piedi misurati.
+   */
+  advanceLocomotion(pose: PlanarPose): LocomotionFrame {
+    const c = this.controller;
+    const held = c.legsHeld;
+    return this.locomotion.advance(this.engine.tick, this.config.dt, this.motion.output, pose, held, c.airborne, held ? this.measuredFeet() : undefined);
   }
 
   /** Centro della sfera della testa (0,10 m lungo l'asse locale z del corpo `testa`). */
@@ -273,7 +291,7 @@ export class Player {
     ball: { p: Vec3; v: Vec3 },
     contacts: ContactObservation,
     pose: PlanarPose,
-    gaitMotion: GaitMotion,
+    frame: LocomotionFrame,
   ): ControllerInput {
     const e = this.engine;
     return {
@@ -293,7 +311,8 @@ export class Player {
       armLeft: this.armMeasure(0),
       armRight: this.armMeasure(1),
       bodyPose: pose,
-      gaitMotion,
+      gait: { now: frame.now, ahead: frame.ahead, h: frame.h },
+      posture: frame.posture,
     };
   }
 

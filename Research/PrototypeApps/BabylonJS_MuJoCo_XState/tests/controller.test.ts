@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { armFK4, armIKSwivel, feasibleSwivel, SWIVEL_ABD_MIN, SWIVEL_ROT_LIMIT, toBodyFrame } from '../src/controller/kinematics';
 import { mulberry32, TargetSampler } from '../src/controller/targets';
-import { gaitAt } from '../src/controller/gait';
+import { footPsi, stepParams } from '../src/controller/stepping';
 import { DEFAULT_CONFIG } from '../src/model/config';
 import { ballisticTimeTo } from '../src/sim/simulation';
 
@@ -76,19 +76,35 @@ describe('tempi', () => {
     expect(ballisticTimeTo(1.5, -3, 2.08, g)).toBe(Infinity);
   });
 
-  it('fase del passo: progresso d\'appoggio, volo e falcata coerenti', () => {
-    const a = DEFAULT_CONFIG.athlete;
-    const T = 1 / a.stepFrequency;
-    const g0 = gaitAt(0, a);
-    expect(g0.support).toBe('sx');
-    expect(g0.stanceProgress).toBe(0);
-    expect(g0.stridePhase).toBe(0);
-    const mid = gaitAt(a.stanceFraction * T * 0.5, a);
-    expect(mid.stanceProgress).toBeCloseTo(0.5, 9);
-    const fl = gaitAt(T * (a.stanceFraction + (1 - a.stanceFraction) / 2), a);
-    expect(fl.support).toBeNull();
-    expect(fl.flightProgress).toBeCloseTo(0.5, 9);
-    expect(gaitAt(T * 1.0001, a).support).toBe('dx');
-    expect(gaitAt(T, a).stridePhase).toBeCloseTo(0.5, 9);
+  it('fase del passo: piedi sfasati di mezza falcata, doppio appoggio a piedi, volo solo in corsa', () => {
+    const gc = DEFAULT_CONFIG.locomotion.gait;
+    // ψ del piede: sinistro atterra a φ pari, destro a φ dispari.
+    expect(footPsi(0, 'sx')).toBe(0);
+    expect(footPsi(1, 'dx')).toBe(0);
+    expect(footPsi(0.5, 'sx')).toBeCloseTo(0.25, 12);
+    expect(footPsi(0.5, 'dx')).toBeCloseTo(0.75, 12);
+    expect(footPsi(-0.5, 'sx')).toBeCloseTo(0.75, 12);
+    const supports = (duty: number) => {
+      const seen = new Set<string>();
+      for (let phi = 0; phi < 4; phi += 0.001) {
+        const l = footPsi(phi, 'sx') < duty;
+        const r = footPsi(phi, 'dx') < duty;
+        seen.add(l && r ? 'both' : l ? 'sx' : r ? 'dx' : 'flight');
+      }
+      return seen;
+    };
+    const still = { x: 0, y: 0 };
+    const ready = stepParams(gc, { ready: 1, run: 0 }, still, 0);
+    const walk = stepParams(gc, { ready: 0, run: 0 }, { x: 1.1, y: 0 }, 0);
+    const run = stepParams(gc, { ready: 0, run: 1 }, { x: 2.5, y: 0 }, 0);
+    // Attesa e camminata: doppio appoggio, mai volo. Corsa: appoggi singoli separati dal volo.
+    expect([...supports(ready.duty)].sort()).toEqual(['both', 'dx', 'sx']);
+    expect([...supports(walk.duty)].sort()).toEqual(['both', 'dx', 'sx']);
+    expect([...supports(run.duty)].sort()).toEqual(['dx', 'flight', 'sx']);
+    // La cadenza della camminata cresce con la velocità e resta entro i limiti configurati.
+    expect(walk.cadence).toBeGreaterThan(ready.cadence);
+    expect(walk.cadence).toBeLessThanOrEqual(gc.walk.maxCadence);
+    // Escursione dell'appoggio = v·2·duty/cadenza entro il limite in avanti.
+    expect((1.1 * 2 * walk.duty) / walk.cadence).toBeLessThanOrEqual(gc.walk.sweepForward + 1e-9);
   });
 });
