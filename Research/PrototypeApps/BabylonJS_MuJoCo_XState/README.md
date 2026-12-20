@@ -71,6 +71,7 @@ npm run dev            # http://127.0.0.1:5174
 | `npm run preview` | serve `dist/` su http://127.0.0.1:4174 |
 | `npm run smoke` | smoke test in Chromium reale (Playwright) sulla build → `validation/smoke.json` + screenshot |
 | `npm run smoke:gait` | smoke del passo in Chromium reale: attesa reattiva, camminata laterale a 4 km/h, ri-orientamento, corsa con volo, frenata e ritorno in attesa (HUD e screenshot laterali) → `validation/smoke-gait.json` + `screenshot-attesa-reattiva.png`, `screenshot-camminata-laterale.png`, `screenshot-riorientamento.png`, `screenshot-corsa-volo.png`, `screenshot-frenata.png`, `screenshot-ritorno-attesa.png` |
+| `npm run filmstrip` | 12 fotogrammi laterali (33 ms) della corsa a regime nell'app reale, da confrontare con il video di riferimento → `validation/filmstrip-corsa.png` (+ `.json`; opzioni `FILMSTRIP_SPEED`, `FILMSTRIP_FRAMES`, `FILMSTRIP_STEP_MS`, `FILMSTRIP_NAME`) |
 | `npm run smoke:team` | smoke test della squadra in Chromium reale (porta 4175): numero di uomini da tastiera e pulsanti, valori non validi, uomo selezionato, cambi di N in esecuzione e in pausa, passaggi nel MuJoCo del browser, reset → `validation/smoke-team.json` + screenshot `screenshot-squadra-*.png` |
 | `npm run profile` | profilazione del frame (fisica, HUD, render, draw call) in Chromium → `validation/profile-swiftshader.json`; analisi in [`../PROFILAZIONE_FRAME_RATE.md`](../PROFILAZIONE_FRAME_RATE.md) |
 

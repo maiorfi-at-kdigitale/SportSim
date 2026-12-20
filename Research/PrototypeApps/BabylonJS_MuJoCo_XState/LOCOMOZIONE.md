@@ -81,8 +81,8 @@ integrano una sola volta per tick; `Player.resetState` riporta l'attesa con i pi
   incrociarsi), riportato nella zona raggiungibile rispetto al bacino previsto all'atterraggio; il
   bersaglio si sposta al più a 2 m/s (un cambio d'intenzione non fa saltare il piede in volo).
 - **Oscillazione**: sollevamento 16·u²(1−u)², u = s^0,75 (picco al 40 %); traslazione tra il 10 % e il
-  75 %, poi discesa verticale (atterraggio senza velocità orizzontale); in corsa calcio del tallone e
-  spinta di punta. Suola piana anche con anca ruotata/abdotta (`flatFootAnkle`); gamba mai tesa
+  75 %, poi discesa verticale (atterraggio senza velocità orizzontale); in corsa la gamba libera segue
+  il ciclo del video di riferimento (§0.4.1) e c'è la spinta di punta. Suola piana anche con anca ruotata/abdotta (`flatFootAnkle`); gamba mai tesa
   (estensione satura in modo morbido tra 0,78 e 0,812 m: niente singolarità dell'IK).
 - **Cadenza** per escursioni raggiungibili: camminata 2,2–3,8 passi/s con escursione dell'appoggio
   v·2·duty/cadenza ≤ 0,44 m avanti, 0,36 m indietro, 0,30 m di lato (ellisse) e rotazione ≤ 0,8 rad per
@@ -100,14 +100,46 @@ integrano una sola volta per tick; `Player.resetState` riporta l'attesa con i pi
   in appoggio e parabola balistica in volo. Trasferimento del peso: oscillazione laterale ±1,2 cm
   (camminata ±1 cm, nulla in corsa e nel salto) sommata al riferimento del root, a media nulla.
 
+### 0.4.1 Corsa dal video di riferimento (revisione del 20 dicembre 2026)
+
+Riferimento: video di corsa lenta tecnica in vista laterale fornito dall'utente (9 s, 30 fps), con
+fotogrammi estratti a 4 fps. Movimento osservato e riprodotto:
+
+| Fase (avanzamento oscillazione s) | Video | Modello (`RUN_SWING` in `stepping.ts`) |
+| --- | --- | --- |
+| stacco (0) | anca estesa, ginocchio quasi teso, spinta di punta | anca −0,28 rad, ginocchio 0,5 rad, caviglia in flessione plantare |
+| richiamo del tallone (0,3–0,45) | coscia quasi verticale, tibia orizzontale dietro, piede all'altezza del ginocchio opposto | ginocchio al massimo (`swingKneePeak` 1,75 rad) con anca ≈ 0,2 rad; piede rilassato rispetto alla tibia |
+| spinta del ginocchio (0,6–0,8) | coscia che sale davanti mentre la gamba si distende | anca al massimo (`swingHipPeak` 0,62 rad) dopo il picco del ginocchio; suola parallela e punta su |
+| atterraggio (0,9–1) | gamba quasi distesa davanti, piede che arretra leggermente sotto il bacino | ginocchio 0,3 rad; bersaglio fermo nel mondo raggiunto con velocità nulla |
+| busto e testa | busto leggermente in avanti, sguardo avanti | lombare 0,2 rad avanti; il collo torna neutro (`headLevel`) invece dell'estensione di riposo del palleggio |
+| braccia | gomito a ~90°, mano tra fianco e petto; gomito ben dietro il busto quando la coscia dello stesso lato spinge avanti | spalla −0,12 ± 0,45 rad, gomito 1,55 ± 0,18 rad (si chiude avanti, si apre dietro), tutto indietro a ψ ≈ 0,87 |
+
+- La caviglia della gamba libera segue la traiettoria del modello (FK dei nodi interpolati con Hermite)
+  nel riferimento del bacino; agli estremi si miscela con il punto di stacco (primo 30 %, verticale
+  primo 12 %) e con il bersaglio d'atterraggio (ultimo 45 %), entrambi fermi nel mondo: posizione
+  esatta allo stacco e all'atterraggio (test `runSwing.test.ts`). Prima, un «calcio del tallone»
+  additivo negli angoli faceva coincidere i picchi d'anca e ginocchio (gamba raccolta alta davanti).
+- Altezza minima della caviglia 8 cm a metà oscillazione: il ginocchio reale insegue il riferimento
+  con qualche centesimo di secondo di ritardo e senza margine la punta toccava terra frenando la gamba
+  (coppia d'anca in saturazione, misurato nel solver).
+- Ampiezza: piena a `fullStrideSpeed` = 3 m/s, all'80 % alla soglia di 4 km/h (stessa forma).
+- Transizioni: tutte le grandezze della corsa (traiettoria della gamba, caviglia, limiti d'escursione
+  in oscillazione, busto, braccia con il loro ritardo di fase, testa) sono pesate dal peso della corsa,
+  che varia con continuità (`blendTime`): da e verso attesa, camminata, rotazione, frenata e salto non ci
+  sono salti di posa (test di continuità per peso → 0 e per s). La filmstrip
+  `validation/filmstrip-corsa.png` (`npm run filmstrip`) mostra 12 fotogrammi laterali a 33 ms;
+  `filmstrip-corsa-prima.png` è la corsa precedente.
+
 ### 0.5 Composizione con il fondamentale
 
 - Tronco: dove lo storyboard chiede `trunk: 'upright'` (nessuna autorità) vale l'inclinazione
   dell'andatura (busto avanti); in ricezione e salto vale quella del fondamentale, con la sua
   transizione dall'ultima inclinazione comandata. Il collo compensa l'inclinazione in avanti (lo
-  sguardo resta quello del fondamentale).
+  sguardo resta quello del fondamentale); in corsa la leggera estensione di riposo del palleggio si
+  annulla con il peso della corsa (sguardo avanti come nel video).
 - Braccia: dove lo storyboard non le comanda (`rest`, `toRest`) vale la postura dell'andatura
-  (davanti e leggermente flesse in attesa/camminata, gomito flesso e oscillazione ampia in corsa);
+  (davanti e leggermente flesse in attesa/camminata; in corsa gomito a ~90° che si chiude avanti e si
+  apre dietro, oscillazione ampia come nel video);
   discesa e risalita interpolano come prima da/verso questa posa.
 - Gambe: con il salto del fondamentale le gambe sono del salto (`legsHeld`): lo stato locomotorio
   riancora gli appoggi ai piedi misurati e ferma la fase; al ritorno riparte dai piedi dove sono.
@@ -139,11 +171,14 @@ con yaw 0,6 rad e direzione locale (`tests/gaitScenarios.ts`), `dt = 0,001 s`.
 | diagonale 45° destra 4 km/h | ready → walking | 1,8 % | 66,8 / 364 | 22,0 / 48,1 | 6,3 | 1,9 | 4,24 | −0,02 |
 | indietro 4 km/h | ready → walking | 0,8 % | 37,1 / 1069 | 14,5 / 36,5 | 3,9 | 2,2 | 4,24 | 0,02 |
 | rotazione sul posto 1,5 rad/s (accelerazione di yaw) | ready → turning | 0,5 % | 21,4 / 110 | 16,9 / 28,4 | 4,1 | 1,8 | 0,01 | 5,86 |
-| corsa orientata (comando indietro, 2,5 m/s), frenata e ritorno all'orientamento | ready → turning → running → braking → turning → ready | 12,8 % | 41,5 / 320 | 12,5 / 32,8 | 10,6 | 2,1 | 4,29 | 6,28 (π + π) |
+| corsa orientata (comando indietro, 2,5 m/s), frenata e ritorno all'orientamento | ready → turning → running → braking → turning → ready | 16,3 % | 48,6 / 482 | 18,8 / 58,1 | 7,5 | 2,1 | 4,29 | 6,28 (π + π) |
 
 Postura misurata in attesa: bacino abbassato 7,7 cm, flessione lombare 0,22 rad, flessione di spalla
 0,40 rad, gomito 0,80 rad. Valori tutti finiti; ogni scenario termina in `running` senza perdite.
-Generato il 20 dicembre 2026 (`validation/gait.json`, con la configurazione del passo).
+Generato il 20 dicembre 2026 (`validation/gait.json`, con la configurazione del passo); riga della corsa
+rigenerata con la corsa del video (§0.4.1): prima volo 12,8 %, scorrimento 12,5 / 32,8 mm, penetrazione
+10,6 mm. Il massimo per appoggio (58,1 mm) resta sotto la tolleranza di 60 mm ma con poco margine: è
+l'appoggio lungo d'ingresso nella corsa (piede ancora della camminata, molto dietro al bacino).
 
 **Tolleranze** (`tests/gaitSolver.test.ts`, tutte rispettate): attesa — spostamento netto < 2 cm,
 escursione < 3 cm, mediana < 20 mm/s, scorrimento max per appoggio < 10 mm, nessun volo, appoggio

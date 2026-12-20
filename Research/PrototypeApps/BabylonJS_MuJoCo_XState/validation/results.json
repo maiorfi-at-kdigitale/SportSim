@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-20T11:19:37.607Z",
+  "generatedAt": "2026-12-20T13:08:26.185Z",
   "environment": {
     "node": "v24.24.0",
     "platform": "linux 6.12.116+deb13-amd64",
@@ -126,11 +126,12 @@
           "duty": 0.325,
           "swingHeight": 0.1,
           "crouch": 0.02,
-          "trunkLean": 0.12,
-          "kneeLift": 0.9,
-          "hipSwing": 0.35,
-          "toePush": 0.3,
-          "touchdownKnee": 0.35
+          "trunkLean": 0.2,
+          "swingKneePeak": 1.75,
+          "swingHipPeak": 0.62,
+          "fullStrideSpeed": 3,
+          "toePush": 0.35,
+          "touchdownKnee": 0.3
         },
         "arms": {
           "ready": {
@@ -142,15 +143,16 @@
             "wristDev": 0
           },
           "run": {
-            "abd": 0.15,
-            "flex": 0.1,
+            "abd": 0.12,
+            "flex": -0.12,
             "rot": 0,
-            "elbow": 1.45,
+            "elbow": 1.55,
             "wristFlex": 0,
             "wristDev": 0
           },
           "walkSwing": 0.1,
-          "runSwing": 0.45
+          "runSwing": 0.45,
+          "runElbowSwing": 0.18
         }
       }
     }
@@ -453,8 +455,8 @@
       "transitionsLogged": 662
     },
     "tickDurationMs": {
-      "p50": 0.25395099999968807,
-      "p95": 0.36870100000123784,
+      "p50": 0.2556409999997413,
+      "p95": 0.3951809999998659,
       "n": 65000
     }
   },

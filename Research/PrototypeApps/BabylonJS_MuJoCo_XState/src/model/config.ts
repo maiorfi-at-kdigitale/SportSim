@@ -93,9 +93,14 @@ export interface GaitConfig {
     swingHeight: number;
     crouch: number;
     trunkLean: number;
-    /** Calcio del tallone e risalita della coscia nell'oscillazione [rad]. */
-    kneeLift: number;
-    hipSwing: number;
+    /**
+     * Gamba libera dal video di riferimento (vedi `RUN_SWING` in `stepping.ts`): picco di flessione del
+     * ginocchio nel richiamo del tallone e picco di flessione d'anca nella spinta del ginocchio, alla
+     * velocità `fullStrideSpeed` [rad, m/s]. Appena sopra la soglia l'ampiezza si riduce.
+     */
+    swingKneePeak: number;
+    swingHipPeak: number;
+    fullStrideSpeed: number;
     /** Flessione plantare della spinta di punta allo stacco [rad]. */
     toePush: number;
     /** Ginocchio d'appoggio all'atterraggio [rad]. */
@@ -107,6 +112,8 @@ export interface GaitConfig {
     run: ArmAngles;
     walkSwing: number;
     runSwing: number;
+    /** Corsa: il gomito si chiude quando il braccio va avanti e si apre quando va indietro [rad]. */
+    runElbowSwing: number;
   };
 }
 
@@ -304,17 +311,20 @@ export const DEFAULT_CONFIG: SimulationConfig = {
         duty: 0.325,
         swingHeight: 0.1,
         crouch: 0.02,
-        trunkLean: 0.12,
-        kneeLift: 0.9,
-        hipSwing: 0.35,
-        toePush: 0.3,
-        touchdownKnee: 0.35,
+        trunkLean: 0.2,
+        swingKneePeak: 1.75,
+        swingHipPeak: 0.62,
+        fullStrideSpeed: 3.0,
+        toePush: 0.35,
+        touchdownKnee: 0.3,
       },
       arms: {
         ready: { abd: 0.2, flex: 0.4, rot: 0, elbow: 0.8, wristFlex: 0, wristDev: 0 },
-        run: { abd: 0.15, flex: 0.1, rot: 0, elbow: 1.45, wristFlex: 0, wristDev: 0 },
+        // Video di riferimento: gomito a ~90°, mano tra fianco e petto, gomito ben dietro il busto.
+        run: { abd: 0.12, flex: -0.12, rot: 0, elbow: 1.55, wristFlex: 0, wristDev: 0 },
         walkSwing: 0.1,
         runSwing: 0.45,
+        runElbowSwing: 0.18,
       },
     },
   },

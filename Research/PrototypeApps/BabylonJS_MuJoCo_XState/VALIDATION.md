@@ -1,5 +1,24 @@
 # Validazione — esiti effettivi
 
+## Corsa dal video di riferimento (KDP-75, revisione del 20 dicembre 2026)
+
+Gamba libera, busto, testa e braccia della corsa rifatti sul video di corsa lenta tecnica fornito
+dall'utente ([`LOCOMOZIONE.md`](LOCOMOZIONE.md) §0.4.1). Prove visive: `validation/filmstrip-corsa.png`
+(dopo) e `validation/filmstrip-corsa-prima.png` (prima), 12 fotogrammi laterali a 33 ms (`npm run filmstrip`).
+
+| Comando | Esito |
+| --- | --- |
+| `npm run typecheck` | ok |
+| `npm test` | 195/195 (18 file; nuovo `tests/runSwing.test.ts`: forma del ciclo, continuità a stacco e atterraggio, margine dal suolo, miscela con la camminata, braccia) |
+| `npm run validate` | 4/4 (60 s con tutti i criteri, locomozione/recupero, squadra, passo nel solver) |
+| `npm run build` | ok |
+| `npm run smoke` / `smoke:gait` / `smoke:team` | ok / 7/7 / 20/20, nessun errore di console o pagina |
+
+Corsa nel solver (scenario corsa orientata + frenata): volo 16,3 % (prima 12,8 %), scorrimento per
+appoggio medio 18,8 mm e massimo 58,1 mm (prima 12,5 / 32,8; tolleranza 60 mm, non modificata),
+penetrazione massima 7,5 mm (prima 10,6). Corsa a regime (2 m/s, misura di sviluppo): scorrimento massimo
+per appoggio ~29 mm. Andature a piedi invariate.
+
 ## Postura reattiva, camminata a 360° e corsa orientata (KDP-75, 20 dicembre 2026)
 
 Stesso ambiente e stessi semi delle sezioni successive (`dt = 0,001 s`). Descrizione, definizione

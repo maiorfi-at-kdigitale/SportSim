@@ -1,0 +1,91 @@
+{
+  "speed": 2.5,
+  "frames": [
+    {
+      "t": 2.132999999999876,
+      "mode": "running",
+      "support": null,
+      "phase": null,
+      "speed": 1.7471676510517749
+    },
+    {
+      "t": 2.1659999999998725,
+      "mode": "running",
+      "support": "sx",
+      "phase": null,
+      "speed": 1.9216558462496616
+    },
+    {
+      "t": 2.198999999999869,
+      "mode": "running",
+      "support": "sx",
+      "phase": null,
+      "speed": 2.170304517775706
+    },
+    {
+      "t": 2.231999999999865,
+      "mode": "running",
+      "support": "sx",
+      "phase": null,
+      "speed": 2.220257516871527
+    },
+    {
+      "t": 2.2649999999998616,
+      "mode": "running",
+      "support": "sx",
+      "phase": null,
+      "speed": 2.150562283735866
+    },
+    {
+      "t": 2.297999999999858,
+      "mode": "running",
+      "support": "sx",
+      "phase": null,
+      "speed": 2.092753569358889
+    },
+    {
+      "t": 2.3309999999998543,
+      "mode": "running",
+      "support": "sx",
+      "phase": null,
+      "speed": 2.068463495460144
+    },
+    {
+      "t": 2.3639999999998507,
+      "mode": "running",
+      "support": null,
+      "phase": null,
+      "speed": 1.9433053441281902
+    },
+    {
+      "t": 2.396999999999847,
+      "mode": "running",
+      "support": null,
+      "phase": null,
+      "speed": 1.7929583796880524
+    },
+    {
+      "t": 2.4299999999998434,
+      "mode": "running",
+      "support": null,
+      "phase": null,
+      "speed": 1.864450204734937
+    },
+    {
+      "t": 2.4629999999998398,
+      "mode": "running",
+      "support": null,
+      "phase": null,
+      "speed": 1.7579130881282368
+    },
+    {
+      "t": 2.495999999999836,
+      "mode": "running",
+      "support": "dx",
+      "phase": null,
+      "speed": 1.871263982134664
+    }
+  ],
+  "errors": [],
+  "ok": true
+}

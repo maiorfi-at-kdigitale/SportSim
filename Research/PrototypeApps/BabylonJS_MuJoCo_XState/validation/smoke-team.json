@@ -1,6 +1,6 @@
 {
   "url": "http://127.0.0.1:4175/",
-  "startedAt": "2026-12-20T11:31:01.582Z",
+  "startedAt": "2026-12-20T13:03:39.624Z",
   "checks": {
     "firstTabFocusIsStart": true,
     "fourRows": true,
@@ -36,8 +36,8 @@
     "tick": 0.9000000953674316
   },
   "passes": {
-    "simTime": 6.200000000000405,
-    "wallMs": 21407.099999904633,
+    "simTime": 6.300000000000439,
+    "wallMs": 25403.200000286102,
     "receptions": [
       {
         "thrower": 3,
@@ -124,5 +124,5 @@
     "slot": 0
   },
   "ok": true,
-  "finishedAt": "2026-12-20T11:33:12.190Z"
+  "finishedAt": "2026-12-20T13:06:01.222Z"
 }

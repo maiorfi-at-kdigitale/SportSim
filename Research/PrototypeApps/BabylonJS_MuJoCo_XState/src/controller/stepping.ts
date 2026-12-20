@@ -17,7 +17,7 @@
  */
 import type { ArmAngles, GaitConfig } from '../model/config';
 import { localToWorld, worldToLocal, wrapAngle, type PlanarPose, type PlanarVector } from '../locomotion/planarMotion';
-import { ANKLE_HEIGHT, HIP_HALF_WIDTH, HIP_HEIGHT0, legIK, legLength, type GaitTargets, type LegTargets } from './gait';
+import { ANKLE_HEIGHT, HIP_HALF_WIDTH, HIP_HEIGHT0, legIK, legLength, SHIN, THIGH, type GaitTargets, type LegTargets } from './gait';
 
 export type FootSide = 'sx' | 'dx';
 export const SIDES: readonly FootSide[] = ['sx', 'dx'];
@@ -62,8 +62,10 @@ export interface StepParams {
   /** Semi-distanza laterale dei piedi e anticipo dei piedi rispetto al bacino [m]. */
   halfWidth: number;
   footForward: number;
-  /** Peso della corsa (volo balistico, calcio del tallone, spinta di punta). */
+  /** Peso della corsa (volo balistico, gamba libera del video, spinta di punta). */
   run: number;
+  /** Ampiezza della falcata di corsa in [0, 1] (0 alla soglia, 1 a `run.fullStrideSpeed`). */
+  stride: number;
   walk: number;
   ready: number;
 }
@@ -106,6 +108,7 @@ export function stepParams(cfg: GaitConfig, weights: GaitWeights, v: PlanarVecto
   const fRun = Math.min(cfg.run.maxCadence, cfg.run.cadence + cfg.run.cadencePerSpeed * Math.max(0, speed - cfg.walkRunThreshold));
   const mix = (r: number, w: number, c: number) => ready * r + walk * w + run * c;
   const lateralShare = clamp(speed / cfg.walkRunThreshold, 0, 1) * lateral;
+  const stride = clamp((speed - cfg.walkRunThreshold) / Math.max(1e-6, cfg.run.fullStrideSpeed - cfg.walkRunThreshold), 0, 1);
   return {
     cadence: mix(cfg.ready.cadence, fWalk, fRun),
     duty: mix(cfg.ready.duty, walkDuty, cfg.run.duty),
@@ -117,6 +120,7 @@ export function stepParams(cfg: GaitConfig, weights: GaitWeights, v: PlanarVecto
     halfWidth: mix(cfg.stanceHalfWidth, cfg.stanceHalfWidth, HIP_HALF_WIDTH + 0.01),
     footForward: mix(cfg.footForward, cfg.footForward, 0),
     run,
+    stride,
     walk,
     ready,
   };
@@ -218,6 +222,72 @@ export function swingFoot(anchor: Foothold, target: Foothold, s: number, height:
   };
 }
 
+/**
+ * Gamba libera della corsa ricavata dal video di riferimento (corsa lenta tecnica, vista laterale):
+ * nodi (avanzamento dell'oscillazione s, flessione d'anca, flessione del ginocchio, flessione della
+ * caviglia rispetto alla tibia, usata nel richiamo del tallone) a falcata piena. Sequenza osservata:
+ *  - stacco con anca estesa e ginocchio quasi teso, piede in flessione plantare (spinta di punta);
+ *  - richiamo del tallone: il ginocchio si chiude (picco a s ≈ 0,45) mentre la coscia è ancora
+ *    verticale, tibia quasi orizzontale dietro;
+ *  - spinta del ginocchio in avanti: la coscia sale (picco a s ≈ 0,8) mentre la gamba si distende;
+ *  - la gamba si distende davanti e arretra leggermente prima dell'atterraggio sotto/davanti al bacino.
+ * Picchi di anca e ginocchio sfasati: è la differenza principale rispetto al calcio del tallone additivo.
+ */
+export const RUN_SWING: readonly (readonly [s: number, hip: number, knee: number, ankle: number])[] = [
+  [0, -0.28, 0.5, -0.4],
+  [0.12, -0.3, 0.9, -0.3],
+  [0.28, -0.12, 1.45, -0.2],
+  [0.45, 0.22, 1.75, 0],
+  [0.62, 0.5, 1.35, 0],
+  [0.78, 0.62, 0.75, 0],
+  [0.9, 0.58, 0.42, 0],
+  [1, 0.5, 0.3, 0],
+];
+
+/** Altezza minima della caviglia sul suolo a metà oscillazione di corsa [m]. */
+export const RUN_SWING_CLEARANCE = 0.08;
+/** Flessione dorsale aggiunta prima dell'atterraggio di corsa [rad]. */
+export const RUN_SWING_TOE_UP = 0.15;
+
+/** Interpolazione cubica di Hermite (tangenti alle differenze finite) di una colonna di `RUN_SWING`. */
+function swingKnots(s: number, col: 1 | 2 | 3): number {
+  const k = RUN_SWING;
+  const u = clamp(s, 0, 1);
+  let i = 0;
+  while (i < k.length - 2 && u > k[i + 1][0]) i++;
+  const [s0, s1] = [k[i][0], k[i + 1][0]];
+  const y0 = k[i][col];
+  const y1 = k[i + 1][col];
+  const slope = (a: number, b: number) => (k[b][col] - k[a][col]) / (k[b][0] - k[a][0]);
+  const m0 = i === 0 ? slope(0, 1) : 0.5 * (slope(i - 1, i) + slope(i, i + 1));
+  const m1 = i + 1 === k.length - 1 ? slope(i, i + 1) : 0.5 * (slope(i, i + 1) + slope(i + 1, i + 2));
+  const h = s1 - s0;
+  const t = (u - s0) / h;
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return (2 * t3 - 3 * t2 + 1) * y0 + (t3 - 2 * t2 + t) * h * m0 + (-2 * t3 + 3 * t2) * y1 + (t3 - t2) * h * m1;
+}
+
+/**
+ * Angoli della gamba libera di corsa all'avanzamento `s` con ampiezza `stride` ∈ [0, 1]: i picchi del
+ * video valgono a falcata piena (`swingKneePeak`, `swingHipPeak`), appena sopra la soglia si riducono.
+ */
+export function runSwingAngles(cfg: GaitConfig, s: number, stride: number): { hip: number; knee: number; ankle: number } {
+  const amp = lerp(0.8, 1, clamp(stride, 0, 1));
+  const kRef = RUN_SWING[3][2];
+  const hRef = RUN_SWING[5][1];
+  const knee0 = 0.3;
+  const knee = knee0 + (swingKnots(s, 2) - knee0) * (cfg.run.swingKneePeak / kRef) * amp;
+  const hip = swingKnots(s, 1) * (cfg.run.swingHipPeak / hRef) * amp;
+  return { hip, knee, ankle: swingKnots(s, 3) * amp };
+}
+
+/** Caviglia della gamba libera di corsa rispetto all'anca, nel piano sagittale (x avanti, z su) [m]. */
+export function runSwingAnkle(cfg: GaitConfig, s: number, stride: number): { x: number; z: number } {
+  const a = runSwingAngles(cfg, s, stride);
+  return { x: THIGH * Math.sin(a.hip) + SHIN * Math.sin(a.hip - a.knee), z: -(THIGH * Math.cos(a.hip) + SHIN * Math.cos(a.hip - a.knee)) };
+}
+
 /** Distanza anca-caviglia oltre cui l'estensione satura e suo limite (coscia + tibia = 0,82 m) [m]. */
 export const LEG_SOFT = 0.78;
 export const LEG_MAX = 0.812;
@@ -263,6 +333,9 @@ export interface FootPose extends Foothold {
   push: number;
   /** Avanzamento dell'oscillazione (null in appoggio). */
   swing: number | null;
+  /** Oscillazione: caviglia allo stacco e punto d'atterraggio nel mondo (traiettoria della corsa). */
+  from?: { x: number; y: number };
+  to?: { x: number; y: number };
 }
 
 /** Esito dell'IK di una gamba: riferimenti articolari e scarto imposto dai limiti d'escursione [m]. */
@@ -284,19 +357,47 @@ export function legFromFoot(
   pelvis: PlanarPose,
   rootZ: number,
   p: StepParams,
-  extras: { kneeLift: number; hipSwing: number },
 ): LegSolution {
   const sgn = sideSign(side);
   const local = worldToLocal({ x: foot.x - pelvis.x, y: foot.y - pelvis.y }, pelvis.yaw);
+  const hipZ = HIP_HEIGHT0 + rootZ;
+  let footZ = foot.z;
+  const swingRun = foot.swing !== null && p.run > 0 && foot.from !== undefined && foot.to !== undefined;
+  let ankleSwing: number | null = null;
+  if (swingRun) {
+    // Corsa: caviglia sulla traiettoria del video nel riferimento del bacino. Il piede parte dal punto di
+    // stacco e arriva sul bersaglio (entrambi fermi nel mondo): miscele brevi agli estremi (primo 30% e
+    // ultimo 45% dell'oscillazione), in mezzo vale solo la traiettoria del video. Verso la fine il bersaglio,
+    // ancora davanti al bacino che avanza, porta il piede in avanti e poi lo riporta indietro all'atterraggio.
+    const s = foot.swing as number;
+    const T = runSwingAnkle(cfg, s, p.stride);
+    const from = worldToLocal({ x: foot.from!.x - pelvis.x, y: foot.from!.y - pelvis.y }, pelvis.yaw);
+    const to = worldToLocal({ x: foot.to!.x - pelvis.x, y: foot.to!.y - pelvis.y }, pelvis.yaw);
+    const w0 = 1 - smooth(s / 0.3);
+    const w1 = smooth((s - 0.55) / 0.45);
+    const gz = ANKLE_HEIGHT - STANCE_PRELOAD - hipZ;
+    const tx = lerp(lerp(T.x, from.x, w0), to.x, w1);
+    // Altezza minima della caviglia sul suolo durante l'oscillazione: la gamba reale insegue il riferimento
+    // con un piccolo ritardo e senza margine la punta toccherebbe terra mentre la gamba si distende.
+    const floor = gz + RUN_SWING_CLEARANCE * smooth(s / 0.1) * (1 - smooth((s - 0.85) / 0.15));
+    // Il piede si alza subito (miscela verticale più breve di quella orizzontale): a inizio corsa
+    // l'appoggio può finire molto dietro al bacino e la punta non deve strisciare.
+    const tz = Math.max(floor, lerp(lerp(T.z, gz, 1 - smooth(s / 0.12)), gz, w1));
+    local.x = lerp(local.x, tx, p.run);
+    footZ = Math.max(foot.z, lerp(foot.z, hipZ + tz, p.run));
+    ankleSwing = runSwingAngles(cfg, s, p.stride).ankle;
+  }
   const ly = sgn * local.y; // lato esterno positivo per entrambe le gambe
-  const cx = clamp(local.x, -cfg.reachBackward, cfg.reachForward);
+  // In oscillazione di corsa la caviglia passa dietro e davanti oltre l'escursione d'appoggio.
+  const reachB = swingRun ? lerp(cfg.reachBackward, 0.62, p.run) : cfg.reachBackward;
+  const reachF = swingRun ? lerp(cfg.reachForward, 0.6, p.run) : cfg.reachForward;
+  const cx = clamp(local.x, -reachB, reachF);
   const cy = clamp(ly, cfg.innerFootY, cfg.outerFootY);
   let clamped = Math.hypot(cx - local.x, cy - ly);
   const yawRel = wrapAngle(foot.yaw - pelvis.yaw);
   const rot = clamp(yawRel, -cfg.maxHipRot, cfg.maxHipRot);
   clamped += Math.abs(rot - yawRel) * 0.1; // rotazione oltre il limite: arco a 10 cm dalla caviglia
-  const hipZ = HIP_HEIGHT0 + rootZ;
-  let d = hipZ - foot.z - TOE * Math.sin(foot.push);
+  let d = hipZ - footZ - TOE * Math.sin(foot.push);
   let x = cx;
   let y = cy - HIP_HALF_WIDTH;
   // Limite morbido dell'estensione: oltre LEG_SOFT la distanza anca-caviglia satura (tanh) verso
@@ -319,19 +420,23 @@ export function legFromFoot(
   // Gamba destra risolta come speculare della sinistra (y opposto, stessi angoli).
   // Problema speculare per la destra: anche lo yaw relativo del piede cambia segno.
   const ik = legIK(x, y, -d, sgn * rot);
-  let hip = ik.hip;
-  let knee = ik.knee;
-  if (foot.swing !== null && p.run > 0) {
-    // Corsa: calcio del tallone e risalita della coscia nell'oscillazione (nulli a stacco e atterraggio).
-    const s = foot.swing;
-    const lift = smooth(s / 0.3) * (1 - smooth((s - 0.6) / 0.4));
-    knee += extras.kneeLift * lift * p.run;
-    hip += extras.hipSwing * Math.sin(Math.PI * s) ** 2 * p.run;
-  }
+  const hip = ik.hip;
+  const knee = ik.knee;
   const abd = clampAbd(ik.abd);
   // Suola parallela al suolo con anca flessa, abdotta e ruotata (meno la spinta di punta).
   const flat = flatFootAnkle(hip, abd, sgn * rot, knee);
-  const ankle = clampAnkle(flat.flex - foot.push);
+  let ankle = clampAnkle(flat.flex - foot.push);
+  if (ankleSwing !== null) {
+    // Corsa: a metà oscillazione il piede segue la tibia (rilassato, come nel video) invece di restare
+    // parallelo al suolo; torna parallelo prima dell'atterraggio.
+    const s = foot.swing as number;
+    // Solo nel richiamo del tallone (tibia dietro e in alto): quando la gamba passa sotto il bacino la
+    // punta rivolta in basso toccherebbe il suolo, quindi la suola torna parallela al suolo.
+    const w = p.run * smooth(s / 0.15) * (1 - smooth((s - 0.3) / 0.22));
+    // Punta su mentre la gamba passa sotto il bacino e si distende (come nel video), piatto all'appoggio.
+    const toeUp = p.run * RUN_SWING_TOE_UP * smooth((s - 0.35) / 0.2) * (1 - smooth((s - 0.9) / 0.1));
+    ankle = clampAnkle(lerp(ankle, ankleSwing, w) + toeUp);
+  }
   return { leg: { hip, knee, ankle, abd, rot: sgn * rot, inv: clamp(flat.inv, -0.28, 0.28) }, clamped };
 }
 
@@ -371,19 +476,24 @@ export interface ArmReference {
 export function gaitArms(cfg: GaitConfig, side: FootSide, phi: number, p: StepParams): ArmReference {
   const a = cfg.arms;
   const base = (k: keyof ArmAngles) => lerp(a.ready[k], a.run[k], p.run);
-  const amp = p.walk * a.walkSwing + p.run * a.runSwing;
+  const amp = p.walk * a.walkSwing + p.run * a.runSwing * lerp(0.75, 1, p.stride);
+  const elbowAmp = p.run * a.runElbowSwing;
   const stride = phi / 2;
-  const u = 2 * Math.PI * (stride - 0.16 - (side === 'sx' ? 0 : 0.5));
+  // Ritardo dell'oscillazione sulla falcata: in corsa il braccio è tutto indietro quando la coscia dello
+  // stesso lato è al massimo della spinta in avanti (ψ ≈ 0,87, video di riferimento).
+  const lag = lerp(0.16, 0.37, p.run);
+  const u = 2 * Math.PI * (stride - lag - (side === 'sx' ? 0 : 0.5));
   const uRate = Math.PI * p.cadence; // 2π · (passi/s)/2
   const q: ArmAngles = {
     abd: base('abd'),
     flex: base('flex') + amp * Math.cos(u),
     rot: base('rot'),
-    elbow: base('elbow'),
+    // Il gomito si chiude portando la mano verso il petto e si apre quando il braccio va indietro.
+    elbow: base('elbow') + elbowAmp * Math.cos(u),
     wristFlex: base('wristFlex'),
     wristDev: base('wristDev'),
   };
-  const qd: ArmAngles = { abd: 0, flex: -amp * Math.sin(u) * uRate, rot: 0, elbow: 0, wristFlex: 0, wristDev: 0 };
+  const qd: ArmAngles = { abd: 0, flex: -amp * Math.sin(u) * uRate, rot: 0, elbow: -elbowAmp * Math.sin(u) * uRate, wristFlex: 0, wristDev: 0 };
   return { q, qd };
 }
 
@@ -400,9 +510,8 @@ export function gaitTargetsFrom(
   g: number,
 ): GaitTargets & { clamped: Record<FootSide, number> } {
   const rootZ = pelvisHeight(cfg, phi, p, g);
-  const extras = { kneeLift: cfg.run.kneeLift, hipSwing: cfg.run.hipSwing };
-  const L = legFromFoot(cfg, 'sx', feet.sx, pelvis, rootZ, p, extras);
-  const R = legFromFoot(cfg, 'dx', feet.dx, pelvis, rootZ, p, extras);
+  const L = legFromFoot(cfg, 'sx', feet.sx, pelvis, rootZ, p);
+  const R = legFromFoot(cfg, 'dx', feet.dx, pelvis, rootZ, p);
   const inL = feet.sx.swing === null;
   const inR = feet.dx.swing === null;
   const support: GaitTargets['support'] = inL && inR ? 'both' : inL ? 'sx' : inR ? 'dx' : null;
