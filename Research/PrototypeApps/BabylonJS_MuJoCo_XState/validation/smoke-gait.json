@@ -1,6 +1,6 @@
 {
   "url": "http://127.0.0.1:4174/",
-  "startedAt": "2026-12-20T11:29:14.719Z",
+  "startedAt": "2026-12-20T12:56:00.603Z",
   "checks": {
     "readyHud": true,
     "lateralWalkHud": true,
@@ -51,8 +51,8 @@
       "reached": true,
       "mode": "running",
       "support": null,
-      "speed": 1.8316233902235153,
-      "yaw": 3.152258241572483,
+      "speed": 1.9471716603603955,
+      "yaw": 3.1399893277495043,
       "time": 4.398999999999804,
       "hudGait": "Corsa",
       "hudLocomotion": "Corsa · volo",
@@ -63,8 +63,8 @@
       "reached": true,
       "mode": "braking",
       "support": "dx",
-      "speed": 1.721666494684947,
-      "yaw": 3.147241039103504,
+      "speed": 1.7033833855352993,
+      "yaw": 3.15482935574956,
       "time": 4.5989999999998705,
       "hudGait": "Frenata",
       "hudLocomotion": "Frenata · appoggio destro",
@@ -75,8 +75,8 @@
       "reached": true,
       "mode": "ready",
       "support": "sx",
-      "speed": 0.0285394339345317,
-      "yaw": 6.284614008339275,
+      "speed": 0.028410934204890503,
+      "yaw": 6.284383420766313,
       "time": 6.499000000000505,
       "hudGait": "Attesa reattiva",
       "hudLocomotion": "Attesa reattiva · appoggio sinistro",
@@ -88,5 +88,5 @@
   "pageErrors": [],
   "browser": "chromium 160.0.8195.19",
   "ok": true,
-  "finishedAt": "2026-12-20T11:31:01.130Z"
+  "finishedAt": "2026-12-20T12:57:55.498Z"
 }

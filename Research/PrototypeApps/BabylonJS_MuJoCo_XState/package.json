@@ -13,6 +13,7 @@
     "smoke": "node scripts/smoke.mjs",
     "smoke:team": "node scripts/smoke-team.mjs",
     "smoke:gait": "node scripts/smoke-gait.mjs",
+    "filmstrip": "node scripts/filmstrip-run.mjs",
     "profile": "vite build --config vite.profile.config.ts && node scripts/profile.mjs"
   },
   "dependencies": {

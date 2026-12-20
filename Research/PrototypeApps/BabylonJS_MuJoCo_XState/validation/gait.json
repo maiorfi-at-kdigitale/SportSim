@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-20T11:24:10.031Z",
+  "generatedAt": "2026-12-20T13:08:39.855Z",
   "definition": "Slittamento = spostamento orizzontale, tra due tick consecutivi con il piede in contatto col pavimento, del vertice più basso della suola (perno del piede; il cambio di perno, cioè il rullare, è escluso). Velocità in m/s; scorrimento per appoggio = somma degli spostamenti in un contatto continuo (m).",
   "gaitConfig": {
     "walkRunThreshold": 1.1111111111111112,
@@ -49,11 +49,12 @@
       "duty": 0.325,
       "swingHeight": 0.1,
       "crouch": 0.02,
-      "trunkLean": 0.12,
-      "kneeLift": 0.9,
-      "hipSwing": 0.35,
-      "toePush": 0.3,
-      "touchdownKnee": 0.35
+      "trunkLean": 0.2,
+      "swingKneePeak": 1.75,
+      "swingHipPeak": 0.62,
+      "fullStrideSpeed": 3,
+      "toePush": 0.35,
+      "touchdownKnee": 0.3
     },
     "arms": {
       "ready": {
@@ -65,15 +66,16 @@
         "wristDev": 0
       },
       "run": {
-        "abd": 0.15,
-        "flex": 0.1,
+        "abd": 0.12,
+        "flex": -0.12,
         "rot": 0,
-        "elbow": 1.45,
+        "elbow": 1.55,
         "wristFlex": 0,
         "wristDev": 0
       },
       "walkSwing": 0.1,
-      "runSwing": 0.45
+      "runSwing": 0.45,
+      "runElbowSwing": 0.18
     }
   },
   "scenarios": [
@@ -505,45 +507,45 @@
     {
       "name": "corsa orientata (comando all'indietro, 2,5 m/s) e frenata",
       "slip": {
-        "samples": 4960,
-        "medianSlipSpeed": 0.041474206581825705,
-        "p95SlipSpeed": 0.31958303782852016,
-        "maxSlipSpeed": 1.5240530793282023,
-        "stances": 28,
-        "meanStanceSlip": 0.012474199743271191,
-        "maxStanceSlip": 0.03276542686979224,
-        "maxPenetration": 0.010599200664437203,
-        "maxLegJointSpeed": 22.785681214033296,
+        "samples": 4950,
+        "medianSlipSpeed": 0.048560468233813804,
+        "p95SlipSpeed": 0.4822928049330002,
+        "maxSlipSpeed": 2.9315216592944635,
+        "stances": 26,
+        "meanStanceSlip": 0.018803289435999244,
+        "maxStanceSlip": 0.05806290014268712,
+        "maxPenetration": 0.0075331774674256766,
+        "maxLegJointSpeed": 21.449687094164894,
         "maxLegTargetStep": 0.2835339664881277,
         "finite": true,
         "byTag": {
           "turning": {
-            "stances": 12,
-            "mean": 0.01915473546914975,
-            "max": 0.03276542686979224
+            "stances": 13,
+            "mean": 0.021557082725294493,
+            "max": 0.05806290014268712
           },
           "running": {
-            "stances": 13,
-            "mean": 0.0073465712594984805,
-            "max": 0.018854551590512605
+            "stances": 10,
+            "mean": 0.01644479028586479,
+            "max": 0.0306777390090081
           },
           "braking": {
             "stances": 2,
-            "mean": 0.007972244321797411,
-            "max": 0.01306860177674004
+            "mean": 0.01841259170479718,
+            "max": 0.029923800791817896
           }
         }
       },
       "solverSupport": {
-        "flight": 0.1275,
-        "single": 0.7644230769230769,
-        "double": 0.10807692307692307
+        "flight": 0.16288461538461538,
+        "single": 0.7019230769230769,
+        "double": 0.1351923076923077
       },
       "states": {
         "ready.doubleSupport": 1,
-        "turning.doubleSupport": 404,
+        "turning.doubleSupport": 399,
         "turning.leftStance": 1190,
-        "turning.rightStance": 1474,
+        "turning.rightStance": 1479,
         "running.doubleSupport": 1,
         "running.leftStance": 620,
         "running.flight": 571,
@@ -567,21 +569,21 @@
         "yaw": 0
       },
       "end": {
-        "x": -4.289114495074761,
-        "y": 0.01275276487937597,
-        "yaw": 6.277648855168799
+        "x": -4.289171573796662,
+        "y": 0.012662036438954232,
+        "yaw": 6.277355091201921
       },
       "maxTrackError": 0.021359970799106873,
       "maxStanceClamp": 0.03249707812228007,
       "maxRootSpeedStep": 0.13040036680535766,
       "posture": {
-        "pelvisDrop": 0.049493209753986855,
-        "lumbar": 0.18167037503053293,
-        "elbow": 0.79912985782077,
-        "shoulderFlex": 0.3989316430612006
+        "pelvisDrop": 0.049475561169934235,
+        "lumbar": 0.18161653693068114,
+        "elbow": 0.7991262557736625,
+        "shoulderFlex": 0.39891660075464896
       },
-      "maxExcursion": 4.31000240923323,
-      "finalSpeed": 0.051418424372110264,
+      "maxExcursion": 4.299792377102985,
+      "finalSpeed": 0.0500429426317707,
       "state": "running",
       "losses": 0
     }

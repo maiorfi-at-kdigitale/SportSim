@@ -68,6 +68,11 @@ export interface LocomotionPosture {
   trunkLean: number;
   /** Braccia (sinistro, destro) quando il fondamentale non le comanda. */
   arms: [ArmReference, ArmReference];
+  /**
+   * Peso [0, 1] con cui la testa torna neutra (sguardo avanti, come nel video di corsa) invece della
+   * leggera estensione di riposo del fondamentale; vale solo quando lo sguardo non segue il pallone.
+   */
+  headLevel: number;
 }
 
 /** Riferimenti del tick: gambe/bacino ora e dopo `h` (feedforward), postura, oscillazione laterale del bacino. */
@@ -513,7 +518,7 @@ export class AthleteLocomotion {
     const s = Math.min(1, Math.max(0, (psiNow - f.liftPsi) / Math.max(1e-6, 1 - f.liftPsi) + extraS));
     const w = swingFoot(f.anchor, f.target, s, p.swingHeight);
     const push = p.run * r.toePush * (1 - smoothstep(s / 0.25));
-    return { x: w.x, y: w.y, yaw: w.yaw, z: ground + w.lift, push, swing: s };
+    return { x: w.x, y: w.y, yaw: w.yaw, z: ground + w.lift, push, swing: s, from: { x: f.anchor.x, y: f.anchor.y }, to: { x: f.target.x, y: f.target.y } };
   }
 
   private evaluate(p: StepParams, measured: PlanarPose, m: PelvisMotion, held: boolean, airborne: boolean): LocomotionFrame {
@@ -555,7 +560,7 @@ export class AthleteLocomotion {
       now,
       ahead,
       h: H,
-      posture: { trunkLean: p.trunkLean, arms: [gaitArms(gc, 'sx', phi, p), gaitArms(gc, 'dx', phi, p)] },
+      posture: { trunkLean: p.trunkLean, arms: [gaitArms(gc, 'sx', phi, p), gaitArms(gc, 'dx', phi, p)], headLevel: p.run },
       sway: { x: swW.x, y: swW.y, vx: swV.x, vy: swV.y },
       stanceClamp,
       params: p,

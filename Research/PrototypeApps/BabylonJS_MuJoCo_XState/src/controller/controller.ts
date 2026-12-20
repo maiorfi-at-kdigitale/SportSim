@@ -683,10 +683,12 @@ export class JuggleController {
     // lombare_flex negativo = tronco inclinato all'indietro (asse +Y, il corpo guarda verso +X).
     this.ref(targets, 'a_lombare_flex', -trunk, -trunkRate);
     targets['a_lombare_lat'] = 0;
-    const neckSpan = ps.neckExtension - ps.neckRest;
+    // Corsa: la testa torna neutra (sguardo avanti) invece dell'estensione di riposo del fondamentale.
+    const neckRest = ps.neckRest * (1 - (inp.posture?.headLevel ?? 0));
+    const neckSpan = ps.neckExtension - neckRest;
     // Busto in avanti (trunk < 0): il collo si estende di altrettanto, lo sguardo resta orizzontale.
     const neckComp = Math.min(0, trunk) * (1 - lean);
-    let neckQ = -(ps.neckRest + neckSpan * lean) + neckComp;
+    let neckQ = -(neckRest + neckSpan * lean) + neckComp;
     let neckQd = -neckSpan * leanRate;
     this.gazeFeasible = null;
     if (this.gazeSolver && inp.headCenter && lean > 0) {
@@ -694,8 +696,8 @@ export class JuggleController {
       // a riposo il collo resta alla postura eretta, in ricezione segue il pallone.
       const g = this.gazeSolver.gaze(inp.tick, inp.headCenter, inp.ballPosition, inp.ballVelocity);
       this.gazeFeasible = g.feasible;
-      neckQ = -ps.neckRest * (1 - lean) + g.q * lean + neckComp;
-      neckQd = (g.q + ps.neckRest) * leanRate + g.qd * lean;
+      neckQ = -neckRest * (1 - lean) + g.q * lean + neckComp;
+      neckQd = (g.q + neckRest) * leanRate + g.qd * lean;
     }
     this.ref(targets, 'a_collo_flex', neckQ, neckQd);
 
