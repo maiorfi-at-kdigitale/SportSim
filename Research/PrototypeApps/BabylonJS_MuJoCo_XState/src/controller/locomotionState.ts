@@ -29,6 +29,7 @@ import {
 } from '../locomotion/planarMotion';
 import { ANKLE_HEIGHT, type GaitTargets } from './gait';
 import {
+  extrapolatePelvis,
   footPsi,
   gaitArms,
   gaitTargetsFrom,
@@ -97,6 +98,21 @@ export interface LocomotionPlan {
 
 /** Scarto d'escursione del piede d'appoggio oltre cui si stacca in anticipo (con l'altro piede a terra) [m]. */
 const EARLY_LIFT_CLAMP = 0.01;
+/** Velocità massima di spostamento del punto d'atterraggio di un piede in volo [m/s, rad/s]. */
+const TARGET_RATE = 2.0;
+const TARGET_YAW_RATE = 4.0;
+/** Velocità laterale desiderata oltre cui, all'avvio, si sceglie il piede guida [m/s]. */
+const LEAD_LATERAL_SPEED = 0.15;
+/** Velocità realizzata fino a cui vale la scelta del piede guida (avvio) [m/s]. */
+const LEAD_MAX_SPEED = 0.35;
+/** Scarto del piede d'appoggio che raddoppia la cadenza (vedi `advance`) [m]. */
+const BOOST_CLAMP = 0.02;
+/** Variazione massima dell'accelerazione della fase [1/s]. */
+const BOOST_RATE = 15;
+/** Variazione massima della velocità che regola cadenza e postura [m/s²]. */
+const PLAN_ACCEL = 6;
+/** Anticipo della velocità usata per la cadenza [s]. */
+const CADENCE_LEAD = 0.3;
 const ZERO_MOTION: PelvisMotion = { vx: 0, vy: 0, wantX: 0, wantY: 0, accel: 0, wz: 0 };
 const H = 0.004;
 
@@ -106,6 +122,10 @@ export class AthleteLocomotion {
   private phi = 0;
   private feet!: Record<FootSide, FootState>;
   private prevPsi: Record<FootSide, number> = { sx: 0, dx: 0.5 };
+  /** Velocità (mondo) che regola cadenza, larghezza dei passi e postura: anticipata e a variazione limitata. */
+  private vPlan = { x: 0, y: 0 };
+  /** Accelerazione corrente della fase (≥ 1). */
+  private boost = 1;
   private weights: GaitWeights = { ready: 1, run: 0 };
   private runCycle = false;
   private lastTick = -1;
@@ -135,6 +155,8 @@ export class AthleteLocomotion {
   /** Attesa, fase azzerata, piedi in appoggio dove sono (o nella posa nominale). */
   reset(pose: PlanarPose, feet?: Record<FootSide, Foothold>): void {
     this.phi = 0;
+    this.vPlan = { x: 0, y: 0 };
+    this.boost = 1;
     this.weights = { ready: 1, run: 0 };
     this.runCycle = false;
     this.lastTick = -1;
@@ -310,7 +332,18 @@ export class AthleteLocomotion {
       : ZERO_MOTION;
     const refPose = motion ? motion.pose : measured;
     const speed = Math.hypot(m.vx, m.vy);
-    const vLocal = worldToLocal({ x: m.vx, y: m.vy }, refPose.yaw);
+    // Cadenza e larghezza dei passi dalla velocità realizzata estrapolata di CADENCE_LEAD (accelerazione
+    // corrente verso la velocità desiderata): in un avvio i passi si accorciano prima che l'appoggio esca
+    // dall'escursione raggiungibile.
+    const vAnt = anticipatedVelocity(m, CADENCE_LEAD);
+    const goal = Math.hypot(vAnt.x, vAnt.y) > speed ? vAnt : { x: m.vx, y: m.vy };
+    // Variazione limitata (un cambio d'intenzione non fa saltare postura e larghezza dei passi).
+    const dvx = goal.x - this.vPlan.x;
+    const dvy = goal.y - this.vPlan.y;
+    const dv = Math.hypot(dvx, dvy);
+    const kv = dv > PLAN_ACCEL * dt ? (PLAN_ACCEL * dt) / dv : 1;
+    this.vPlan = { x: this.vPlan.x + dvx * kv, y: this.vPlan.y + dvy * kv };
+    const vLocal = worldToLocal(this.vPlan, refPose.yaw);
 
     if (held) {
       // Gambe del fondamentale: appoggi riancorati ai piedi misurati, nessun avanzamento della fase.
@@ -322,22 +355,88 @@ export class AthleteLocomotion {
     } else {
       const phiPrev = this.phi;
       let p = stepParams(gc, this.weights, vLocal, m.wz);
-      this.phi += p.cadence * dt;
-      // Corsa (volo) solo al confine di passo: niente commutazioni a metà appoggio.
-      if (Math.floor(this.phi) > Math.floor(phiPrev)) {
-        if (!this.runCycle && this.runRequested && this.alignedRef && speed > thr) this.runCycle = true;
-        else if (this.runCycle && speed <= thr + 1e-9) this.runCycle = false;
+      // Piede d'appoggio che uscirà dall'escursione raggiungibile prima che l'altro, in volo, atterri (avvio
+      // verso il lato del piede d'appoggio, cambio di direzione): la fase accelera (fino a ×2,5) perché il
+      // piede in volo atterri prima e quello d'appoggio possa staccarsi. Stima con il bacino estrapolato
+      // all'atterraggio previsto; il punto d'atterraggio tiene conto dell'accelerazione. Fase continua.
+      let boost = 1;
+      for (const side of SIDES) {
+        const other = side === 'sx' ? 'dx' : 'sx';
+        // Solo nelle andature a piedi: in corsa l'appoggio singolo seguito dal volo è il ciclo normale.
+        if (this.runCycle || this.weights.run > 0.5) continue;
+        if (this.feet[side].phase !== 'stance' || this.feet[other].phase !== 'swing') continue;
+        const tRem = ((1 - footPsi(this.phi, other)) * 2) / p.cadence;
+        const future = extrapolatePelvis(refPose, m, tRem, gc.walk.sweepYaw);
+        const excess = Math.max(this.excursionExcess(side, future), this.frameRef?.now.clamped[side] ?? 0);
+        boost = Math.max(boost, 1 + Math.min(1.5, excess / BOOST_CLAMP));
       }
+      // Variazione limitata (niente gradini nella velocità della fase, quindi nel feedforward).
+      this.boost = approach(this.boost, boost, BOOST_RATE * dt);
+      this.phi += p.cadence * this.boost * dt;
+      this.chooseLeadingFoot(phiPrev, p, m, refPose);
+      // Ciclo di corsa (con volo): entra appena la velocità realizzata (anticipata) supera la soglia con la
+      // corsa richiesta e il corpo allineato; esce solo al confine di passo, a velocità ≤ soglia (niente
+      // commutazioni a metà appoggio in frenata). La miscela dei parametri è comunque continua.
+      const vNow = Math.hypot(this.vPlan.x, this.vPlan.y);
+      if (!this.runCycle && this.runRequested && this.alignedRef && vNow > thr) this.runCycle = true;
+      else if (this.runCycle && Math.floor(this.phi) > Math.floor(phiPrev) && speed <= thr + 1e-9) this.runCycle = false;
       this.mode = this.realizedMode(speed, m);
       const k = dt / Math.max(1e-6, gc.blendTime);
-      this.weights.run = approach(this.weights.run, this.runCycle ? 1 : 0, k);
+      this.weights.run = approach(this.weights.run, this.runCycle ? 1 : 0, this.runCycle ? 2 * k : k);
       this.weights.ready = approach(this.weights.ready, this.mode === 'ready' ? 1 : 0, k);
       p = stepParams(gc, this.weights, vLocal, m.wz);
-      this.stepFeet(p, refPose, m);
+      this.stepFeet(p, refPose, m, dt);
     }
     const p = stepParams(gc, this.weights, vLocal, m.wz);
     this.frameRef = this.evaluate(p, measured, m, held, airborne);
     return this.frameRef;
+  }
+
+  /**
+   * Avvio da fermo con spostamento laterale: deve staccarsi per primo il piede dal lato del moto (piede
+   * guida), altrimenti quello d'appoggio verrebbe trascinato verso la linea mediana. All'avvio, nell'istante
+   * di doppio appoggio in cui l'oscillazione laterale del bacino è nulla (φ − duty ≡ ½ mod 1), se il
+   * prossimo piede a staccarsi è quello arretrato la fase avanza di un passo: i due piedi restano in
+   * appoggio (gambe ferme), quota e oscillazione del bacino sono invarianti, cambia solo l'ordine degli stacchi.
+   */
+  private chooseLeadingFoot(phiPrev: number, p: StepParams, m: PelvisMotion, refPose: PlanarPose): void {
+    if (Math.hypot(m.vx, m.vy) > LEAD_MAX_SPEED || this.feet.sx.phase !== 'stance' || this.feet.dx.phase !== 'stance') return;
+    const mark = (phi: number) => Math.floor(phi - p.duty - 0.5);
+    if (mark(this.phi) === mark(phiPrev)) return;
+    const want = worldToLocal({ x: m.wantX, y: m.wantY }, refPose.yaw);
+    if (Math.abs(want.y) < LEAD_LATERAL_SPEED || Math.abs(want.y) < 0.5 * Math.abs(want.x)) return;
+    const lead: FootSide = want.y > 0 ? 'sx' : 'dx';
+    const next: FootSide = footPsi(this.phi, 'sx') > footPsi(this.phi, 'dx') ? 'sx' : 'dx';
+    if (next === lead) return;
+    this.phi += 1;
+    for (const side of SIDES) this.prevPsi[side] = footPsi(this.phi, side);
+  }
+
+  /**
+   * Punto d'atterraggio riportato nella zona raggiungibile rispetto al bacino previsto all'atterraggio
+   * (margine 1 cm): il piede non atterra mai fuori portata (o incrociato) se il moto cambia.
+   */
+  private reachableAtTouch(side: FootSide, target: Foothold, refPose: PlanarPose, m: PelvisMotion, tToTouch: number): Foothold {
+    const gc = this.gc;
+    const pel = extrapolatePelvis(refPose, m, tToTouch, gc.walk.sweepYaw);
+    const sgn = side === 'sx' ? 1 : -1;
+    const l = worldToLocal({ x: target.x - pel.x, y: target.y - pel.y }, pel.yaw);
+    const x = Math.min(gc.reachForward - 0.01, Math.max(-gc.reachBackward + 0.01, l.x));
+    const ly = Math.min(gc.outerFootY - 0.01, Math.max(gc.innerFootY + 0.01, sgn * l.y));
+    if (x === l.x && ly === sgn * l.y) return target;
+    const w = localToWorld({ x, y: sgn * ly }, pel.yaw);
+    return { x: pel.x + w.x, y: pel.y + w.y, yaw: target.yaw };
+  }
+
+  /** Distanza della caviglia d'appoggio `side` dalla zona raggiungibile con il bacino in `pelvis` [m]. */
+  private excursionExcess(side: FootSide, pelvis: PlanarPose): number {
+    const gc = this.gc;
+    const a = this.feet[side].anchor;
+    const l = worldToLocal({ x: a.x - pelvis.x, y: a.y - pelvis.y }, pelvis.yaw);
+    const ly = (side === 'sx' ? 1 : -1) * l.y;
+    const ex = Math.max(0, l.x - gc.reachForward, -gc.reachBackward - l.x);
+    const ey = Math.max(0, gc.innerFootY - ly, ly - gc.outerFootY);
+    return Math.hypot(ex, ey);
   }
 
   private realizedMode(speed: number, m: PelvisMotion): LocomotionMode {
@@ -354,7 +453,7 @@ export class AthleteLocomotion {
   }
 
   /** Transizioni appoggio/oscillazione e aggiornamento dei punti d'atterraggio. */
-  private stepFeet(p: StepParams, refPose: PlanarPose, m: PelvisMotion): void {
+  private stepFeet(p: StepParams, refPose: PlanarPose, m: PelvisMotion, dt: number): void {
     for (const side of SIDES) {
       const f = this.feet[side];
       const psi = footPsi(this.phi, side);
@@ -372,12 +471,26 @@ export class AthleteLocomotion {
         f.phase === 'stance' && other.phase === 'stance' && psi > 0.3 * p.duty && (this.frameRef?.now.clamped[side] ?? 0) > EARLY_LIFT_CLAMP;
       if (f.phase === 'stance' && (psi >= p.duty || overReach) && !wrapped) {
         // Stacco (anche anticipato se l'appoggio si è accorciato cambiando andatura): oscillazione da qui.
-        this.feet[side] = { phase: 'swing', anchor: { ...f.anchor }, target: { ...f.anchor }, liftPsi: Math.min(psi, 0.98) };
+        const tToTouch = ((1 - psi) * 2) / (p.cadence * this.boost);
+        const target = this.reachableAtTouch(side, landingTarget(this.gc, side, refPose, m, p, tToTouch), refPose, m, tToTouch);
+        this.feet[side] = { phase: 'swing', anchor: { ...f.anchor }, target, liftPsi: Math.min(psi, 0.98) };
+        continue;
       }
       const g = this.feet[side];
       if (g.phase === 'swing') {
-        const tToTouch = ((1 - psi) * 2) / p.cadence;
-        g.target = landingTarget(this.gc, side, refPose, m, p, tToTouch);
+        const tToTouch = ((1 - psi) * 2) / (p.cadence * this.boost);
+        const want = this.reachableAtTouch(side, landingTarget(this.gc, side, refPose, m, p, tToTouch), refPose, m, tToTouch);
+        // Il bersaglio si sposta con velocità limitata (un cambio d'intenzione non fa saltare il piede in volo).
+        const dx = want.x - g.target.x;
+        const dy = want.y - g.target.y;
+        const d = Math.hypot(dx, dy);
+        const k = d > TARGET_RATE * dt ? (TARGET_RATE * dt) / d : 1;
+        const dyaw = wrapAngle(want.yaw - g.target.yaw);
+        g.target = {
+          x: g.target.x + dx * k,
+          y: g.target.y + dy * k,
+          yaw: g.target.yaw + Math.max(-TARGET_YAW_RATE * dt, Math.min(TARGET_YAW_RATE * dt, dyaw)),
+        };
       }
     }
   }
@@ -403,7 +516,7 @@ export class AthleteLocomotion {
     const gc = this.gc;
     const g = this.config.gravity;
     const phi = this.phi;
-    const dPhi = p.cadence * H;
+    const dPhi = p.cadence * this.boost * H;
     const swayScale = held ? 0 : 1;
     const sw = swayScale * pelvisSway(phi, p);
     const swRate = swayScale * -p.sway * Math.PI * p.cadence * Math.sin(Math.PI * (phi - p.duty));
@@ -444,6 +557,15 @@ export class AthleteLocomotion {
       params: p,
     };
   }
+}
+
+/** Velocità del bacino dopo `t` secondi, convergendo verso quella desiderata con l'accelerazione corrente. */
+function anticipatedVelocity(m: PelvisMotion, t: number): { x: number; y: number } {
+  const dx = m.wantX - m.vx;
+  const dy = m.wantY - m.vy;
+  const d = Math.hypot(dx, dy);
+  const k = d > m.accel * t && d > 0 ? (m.accel * t) / d : 1;
+  return { x: m.vx + dx * k, y: m.vy + dy * k };
 }
 
 function smoothstep(x: number): number {

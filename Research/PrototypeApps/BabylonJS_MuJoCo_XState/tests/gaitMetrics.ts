@@ -46,6 +46,8 @@ export interface SlipReport {
   maxLegJointSpeed: number;
   maxLegTargetStep: number;
   finite: boolean;
+  /** Scorrimento per appoggio raggruppato per etichetta (es. andatura alla fine dell'appoggio). */
+  byTag: Record<string, { stances: number; mean: number; max: number }>;
 }
 
 export class FootSlipMeter {
@@ -57,6 +59,8 @@ export class FootSlipMeter {
   /** Slittamento dell'ultimo campione per piede [m/s] (null se il piede non era in appoggio continuo). */
   lastSlip: Record<'sx' | 'dx', number | null> = { sx: null, dx: null };
   private readonly stanceSlips: number[] = [];
+  private readonly tagged: Record<string, number[]> = {};
+  private tag = '';
   private maxPen = 0;
   private maxJointSpeed = 0;
   private maxTargetStep = 0;
@@ -99,8 +103,9 @@ export class FootSlipMeter {
     this.prevTargets = null;
   }
 
-  /** Da chiamare dopo ogni tick. */
-  sample(): void {
+  /** Da chiamare dopo ogni tick; `tag` etichetta gli appoggi che terminano in questo tick. */
+  sample(tag = ''): void {
+    this.tag = tag;
     const e = this.sim.engine;
     const dt = this.sim.config.dt;
     const contacts = e.observeContacts(true).samples;
@@ -134,7 +139,10 @@ export class FootSlipMeter {
         t.stanceTicks++;
       }
       if (!on && t.inContact) {
-        if (t.stanceTicks > 20) this.stanceSlips.push(t.stancePath);
+        if (t.stanceTicks > 20) {
+          this.stanceSlips.push(t.stancePath);
+          (this.tagged[this.tag] ??= []).push(t.stancePath);
+        }
         t.stancePath = 0;
         t.stanceTicks = 0;
       }
@@ -166,6 +174,9 @@ export class FootSlipMeter {
       maxLegJointSpeed: this.maxJointSpeed,
       maxLegTargetStep: this.maxTargetStep,
       finite: this.finite,
+      byTag: Object.fromEntries(
+        Object.entries(this.tagged).map(([k, a]) => [k, { stances: a.length, mean: a.reduce((x, y) => x + y, 0) / a.length, max: Math.max(...a) }]),
+      ),
     };
   }
 }
