@@ -13,6 +13,7 @@
     "smoke": "node scripts/smoke.mjs",
     "smoke:team": "node scripts/smoke-team.mjs",
     "smoke:gait": "node scripts/smoke-gait.mjs",
+    "smoke:graphics": "node scripts/smoke-graphics.mjs",
     "filmstrip": "node scripts/filmstrip-run.mjs",
     "filmstrip:bagher": "node scripts/filmstrip-bagher.mjs",
     "gpu-load": "node scripts/gpu-load.mjs",

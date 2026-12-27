@@ -1,6 +1,6 @@
 // Texture procedurali (nessun asset esterno): ogni texture è una funzione pixel per pixel che
-// restituisce un colore. Stile "videogioco anni '90": colori pieni e cuciture leggibili, nessun rilievo
-// (le normal map costavano una lettura di texture per pixel, quasi invisibile a questa distanza).
+// restituisce un colore. Stile "videogioco anni '90": colori pieni e cuciture leggibili. Il rilievo
+// (normal map) è separato e si cuoce solo se richiesto: costa una lettura di texture per pixel.
 //
 // Le funzioni lavorano in coordinate di superficie indipendenti dalla mesh:
 //   lon ∈ (-π, π]  angolo attorno all'asse locale z del geom (lon = 0 verso +x, il "davanti");
@@ -209,6 +209,66 @@ export function bake(width: number, height: number, map: SurfaceMap, shade: Surf
   return image;
 }
 
+/** Rilievo di una superficie [mm] nelle stesse coordinate del colore. */
+export type ReliefShader = (lon: number, s: number) => number;
+
+/** Adatta un rilievo alle trasformazioni pensate per i colori (es. `inBodyFrame`). */
+export function reliefInBodyFrame(relief: ReliefShader, geomQuat: ArrayLike<number>, geomPos: ArrayLike<number>, alongFromJoint: boolean): ReliefShader {
+  const out: TexelOut = { r: 0, g: 0, b: 0 };
+  const framed = inBodyFrame((lon, s, o) => (o.r = relief(lon, s)), geomQuat, geomPos, alongFromJoint);
+  return (lon, s) => {
+    framed(lon, s, out);
+    return out.r;
+  };
+}
+
+/** Normal map piatta: nessun rilievo. */
+export function flatNormals(width: number, height: number): Uint8Array {
+  const image = new Uint8Array(width * height * 4);
+  for (let k = 0; k < image.length; k += 4) image.set([128, 128, 255, 255], k);
+  return image;
+}
+
+/** Cuoce nel riquadro la normal map (spazio tangente) di un rilievo; `extent` = lati della superficie [mm]. */
+export function bakeNormalsInto(image: Uint8Array, imageWidth: number, tile: Tile, map: SurfaceMap, relief: ReliefShader, extent: readonly [number, number]): void {
+  const { width: w, height: h, pad } = tile;
+  const heights = new Float32Array(w * h);
+  for (let row = 0; row < h; row++) {
+    const sRaw = ((row - pad + 0.5) / (h - 2 * pad) - map.vMin) / Math.max(map.vMax - map.vMin, 1e-9);
+    const s = clamp01(map.vFlip ? 1 - sRaw : sRaw);
+    for (let col = 0; col < w; col++) {
+      const lon = map.uSign * 2 * Math.PI * ((col - pad + 0.5) / (w - 2 * pad) - map.u0);
+      heights[row * w + col] = relief(Math.atan2(Math.sin(lon), Math.cos(lon)), s);
+    }
+  }
+  const du = extent[0] / (w - 2 * pad);
+  const dv = extent[1] / (h - 2 * pad);
+  for (let row = 0; row < h; row++) {
+    const up = Math.min(row + 1, h - 1);
+    const dn = Math.max(row - 1, 0);
+    for (let col = 0; col < w; col++) {
+      // Senza bordo la superficie si chiude su sé stessa; con il bordo il vicino è già nel riquadro.
+      const l = pad ? Math.max(col - 1, 0) : (col - 1 + w) % w;
+      const r = pad ? Math.min(col + 1, w - 1) : (col + 1) % w;
+      const nx = (heights[row * w + l] - heights[row * w + r]) / (2 * du);
+      const ny = (heights[dn * w + col] - heights[up * w + col]) / ((up - dn) * dv);
+      const inv = 1 / Math.hypot(nx, ny, 1);
+      const k = ((tile.y + row) * imageWidth + tile.x + col) * 4;
+      image[k] = Math.round((nx * inv * 0.5 + 0.5) * 255);
+      image[k + 1] = Math.round((ny * inv * 0.5 + 0.5) * 255);
+      image[k + 2] = Math.round((inv * 0.5 + 0.5) * 255);
+      image[k + 3] = 255;
+    }
+  }
+}
+
+/** Normal map intera (senza bordo) di una superficie. */
+export function bakeNormals(width: number, height: number, map: SurfaceMap, relief: ReliefShader, extent: readonly [number, number]): Uint8Array {
+  const image = new Uint8Array(width * height * 4);
+  bakeNormalsInto(image, width, { x: 0, y: 0, width, height, pad: 0 }, map, relief, extent);
+  return image;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Pallone da pallavolo tradizionale: 18 pannelli di pelle (6 gruppi da 3 strisce), cuciture con punti
 // trasversali e grana della pelle.
@@ -230,7 +290,7 @@ const STAMP = hex(0x1f3f7a);
  * le strisce della faccia ±X sono divise lungo Y, quelle di ±Y lungo Z, quelle di ±Z lungo X.
  * Le cuciture sono i piani di separazione (distanza angolare esatta dal piano).
  */
-export const volleyballShader: SurfaceShader = (lon, s, out) => {
+function ballPanel(lon: number, s: number) {
   const d = sphereDir(lon, s);
   const a = [Math.abs(d[0]), Math.abs(d[1]), Math.abs(d[2])];
   const face = a[0] >= a[1] && a[0] >= a[2] ? 0 : a[1] >= a[2] ? 1 : 2;
@@ -247,6 +307,11 @@ export const volleyballShader: SurfaceShader = (lon, s, out) => {
   const along = edge === edgeOther ? d[split] : d[other];
   const strip = t < -1 / 3 ? 0 : t < 1 / 3 ? 1 : 2;
   const panel = face * 6 + (d[face] > 0 ? 0 : 3) + strip;
+  return { d, a, face, split, other, edge, along, panel };
+}
+
+export const volleyballShader: SurfaceShader = (lon, s, out) => {
+  const { d, a, face, split, other, edge, along, panel } = ballPanel(lon, s);
 
   // Pelle: tinta del pannello, grana fine e leggera usura.
   const tint = PANEL_TINTS[panel % 3];
@@ -335,6 +400,12 @@ function digitDistance(digit: number, x: number, y: number): number {
   return Math.sqrt(best);
 }
 
+/** Latitudine dell'attaccatura dei capelli: ondulata davanti, bassa sulla nuca. */
+function hairlineAt(lon: number): number {
+  const aLon = Math.abs(lon);
+  return 0.42 + 0.05 * Math.sin(lon * 9) - 0.12 * smooth(0.6, 1.4, aLon) - 0.55 * smooth(1.7, 2.4, aLon);
+}
+
 /** Testa (sfera, asse z verso l'alto, +x = davanti): capelli, sopracciglia, naso, bocca, orecchie. */
 export const headShader: SurfaceShader = (lon, s, out) => {
   const lat = (s - 0.5) * Math.PI;
@@ -344,9 +415,8 @@ export const headShader: SurfaceShader = (lon, s, out) => {
   const ear = ((aLon - Math.PI / 2) / 0.17) ** 2 + ((lat + 0.08) / 0.24) ** 2;
   if (ear < 1) blend(out, SKIN_DARK, ear > 0.5 ? 0.65 : 0.35);
   // Capelli: calotta, nuca e basette; attaccatura frontale ondulata.
-  const hairline = 0.42 + 0.05 * Math.sin(lon * 9) - 0.12 * smooth(0.6, 1.4, aLon) - 0.55 * smooth(1.7, 2.4, aLon);
   const sideburn = aLon > 1.3 && aLon < 1.38 && lat > -0.05;
-  if (lat > hairline || sideburn) set(out, HAIR);
+  if (lat > hairlineAt(lon) || sideburn) set(out, HAIR);
   // Sopracciglia (sopra la visiera).
   const brow = ((aLon - 0.32) / 0.17) ** 2 + ((lat - 0.3 + 0.04 * (aLon - 0.32) / 0.17) / 0.035) ** 2;
   if (brow < 1) set(out, HAIR);
@@ -442,6 +512,18 @@ export const shoeShader: SurfaceShader = (lon, s, out) => {
   set(out, s < 0.14 ? hex(0xb5793c) : Math.abs(s - 0.5 - (u - 0.5) * 0.6) < 0.09 ? NAVY : WHITE);
 };
 
+/** Doga nel punto (x, y) [m] del tile di 2 m e distanza dalla fuga più vicina. */
+function plankAt(x: number, y: number) {
+  const row = Math.floor(y / 0.1);
+  const offset = hash3(row, 0, 0, 61) * 1.5;
+  const len = 0.5 + Math.floor(hash3(row, 1, 0, 62) * 3) * 0.5;
+  const xr = (((x + offset) % 2) + 2) % 2;
+  const plank = Math.floor(xr / len);
+  const gapY = Math.min(y - row * 0.1, (row + 1) * 0.1 - y);
+  const gapX = Math.min(xr % len, len - (xr % len));
+  return { row, plank, gap: Math.min(gapX, gapY) };
+}
+
 /**
  * Parquet da palestra: doghe di acero lunghe 0,5–1,5 m e larghe 10 cm, venatura allungata,
  * fughe scure e lieve variazione di tono. Texture ripetuta (tile di 2 m × 2 m).
@@ -449,20 +531,56 @@ export const shoeShader: SurfaceShader = (lon, s, out) => {
 export const floorShader: SurfaceShader = (lon, s, out) => {
   const x = ((lon + Math.PI) / (2 * Math.PI)) * 2; // [m] nel tile
   const y = s * 2;
-  const row = Math.floor(y / 0.1);
-  const offset = hash3(row, 0, 0, 61) * 1.5;
-  const len = 0.5 + Math.floor(hash3(row, 1, 0, 62) * 3) * 0.5;
-  const xr = (((x + offset) % 2) + 2) % 2;
-  const plank = Math.floor(xr / len);
+  const { row, plank, gap } = plankAt(x, y);
   const id = row * 17 + plank;
   const tone = 0.85 + 0.2 * hash3(id, 2, 0, 63);
   const grain = fbm3(x * 4, y * 60, id * 3.7, 64);
   const rings = 0.5 + 0.5 * Math.sin(grain * 24 + y * 40);
   const base = hex(0xd8a868);
   set(out, base, tone * (0.86 + 0.1 * rings + 0.06 * grain));
-  const gapY = Math.min(y - row * 0.1, (row + 1) * 0.1 - y);
-  const gapX = Math.min(xr % len, len - (xr % len));
-  if (gapY < 0.0012 || gapX < 0.0012) {
+  if (gap < 0.0012) {
     set(out, hex(0x6b4a2b));
   }
 };
+
+// ---------------------------------------------------------------------------------------------
+// Rilievi [mm], usati solo con le normal map attive.
+
+/** Pallone: pannelli bombati, grana della pelle e cuciture incassate. */
+export const volleyballRelief: ReliefShader = (lon, s) => {
+  const { d, edge } = ballPanel(lon, s);
+  return 1.7 * smooth(0, 0.12, edge) + 0.14 * fbm3(d[0] * 90, d[1] * 90, d[2] * 90, 7) - 1.1 * (1 - smooth(0, 0.022, edge));
+};
+
+/** Parquet: bordi delle doghe smussati, più larghi del vero per restare visibili a distanza. */
+export const floorRelief: ReliefShader = (lon, s) => {
+  const x = ((lon + Math.PI) / (2 * Math.PI)) * 2;
+  const { gap } = plankAt(x, s * 2);
+  return -2.5 * (1 - smooth(0, 0.014, gap));
+};
+
+/** Tessuto a coste tra `from` e `to` lungo l'asse; fuori, pelle liscia. */
+const knit = (ribs: number, from: number, to: number): ReliefShader => (lon, s) => (s >= from && s <= to ? 0.9 + 0.45 * Math.sin(lon * ribs) : 0);
+
+/** Testa: ciocche dei capelli, orecchie e naso. */
+const headRelief: ReliefShader = (lon, s) => {
+  const lat = (s - 0.5) * Math.PI;
+  const aLon = Math.abs(lon);
+  if (lat > hairlineAt(lon)) return 1 + 1.4 * noise3(Math.cos(lon) * 8, Math.sin(lon) * 8, lat * 14, 31);
+  const ear = ((aLon - Math.PI / 2) / 0.17) ** 2 + ((lat + 0.08) / 0.24) ** 2;
+  if (ear < 1) return 2 * (1 - ear);
+  return aLon < 0.1 && lat < -0.02 && lat > -0.28 ? 3 * (1 - aLon / 0.1) : 0;
+};
+
+/** Rilievo di una parte del corpo dal nome del geom (senza prefisso dell'uomo), `null` se liscia. */
+export function bodyRelief(name: string): ReliefShader | null {
+  if (name === 'g_testa') return headRelief;
+  if (name === 'g_tronco') return knit(72, 0, 0.88);
+  if (name === 'g_cingolo') return knit(48, 0, 1);
+  if (name === 'g_bacino') return knit(16, 0, 1);
+  if (name.startsWith('g_omero')) return knit(24, 0, 0.42);
+  if (name.startsWith('g_avambraccio')) return knit(20, 0.68, 0.9);
+  if (name.startsWith('g_coscia')) return knit(24, 0, 0.5);
+  if (name.startsWith('g_tibia')) return knit(24, 0.3, 1);
+  return null;
+}

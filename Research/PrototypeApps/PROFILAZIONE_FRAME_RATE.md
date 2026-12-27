@@ -6,6 +6,20 @@ Prima misura: 14 dicembre 2026, su `ThreeJS_MuJoCo_XState` e `BabylonJS_MuJoCo_X
 sezione [Dopo le correzioni](#dopo-le-correzioni-15-dicembre-2026). Il resto del documento descrive
 la misura iniziale.
 
+## Configurazioni grafiche a confronto, versione Babylon (27 dicembre 2026)
+
+Tutti i parametri grafici si cambiano dal pannello «Grafica». Misura con 6 uomini in corsa, canvas 1200×839,
+rendering software (2 core, nessuna GPU), 8 s per caso, riduzione automatica spenta: vale solo come confronto.
+
+| Configurazione | fps | Draw call | Triangoli |
+|---|---:|---:|---:|
+| Versione precedente | 2,1 | 26 | — |
+| Predefinita | 2,4 | 26 | 128 000 |
+| Minima | 14,4 | 15 | 40 000 |
+| Leggera | 11,7 | 25 | 74 000 |
+| Alta | 1,6 | 26 | 212 000 |
+| Massima | 0,6 | 30 | 593 000 |
+
 ## Calo a 13 fps, versione Babylon (27 dicembre 2026)
 
 **Causa: fisica e disegno insieme superavano il tempo di un fotogramma, e da lì il ritardo si autoalimentava.**

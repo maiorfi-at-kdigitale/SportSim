@@ -6,6 +6,8 @@ import { DirectionalLight } from '@babylonjs/core/Lights/directionalLight';
 import { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGenerator';
 import '@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
+import { Material } from '@babylonjs/core/Materials/material';
+import { ImageProcessingConfiguration } from '@babylonjs/core/Materials/imageProcessingConfiguration';
 import { RawTexture } from '@babylonjs/core/Materials/Textures/rawTexture';
 import { Texture } from '@babylonjs/core/Materials/Textures/texture';
 import { Color3, Color4 } from '@babylonjs/core/Maths/math.color';
@@ -23,16 +25,26 @@ import { CreateDisc } from '@babylonjs/core/Meshes/Builders/discBuilder';
 import { CreateDashedLines, CreateLineSystem } from '@babylonjs/core/Meshes/Builders/linesBuilder';
 import { CreateSphere } from '@babylonjs/core/Meshes/Builders/sphereBuilder';
 import { CreateTorus } from '@babylonjs/core/Meshes/Builders/torusBuilder';
+import { SceneInstrumentation } from '@babylonjs/core/Instrumentation/sceneInstrumentation';
+import { EngineInstrumentation } from '@babylonjs/core/Instrumentation/engineInstrumentation';
+import '@babylonjs/core/Engines/AbstractEngine/abstractEngine.timeQuery';
+import '@babylonjs/core/Engines/Extensions/engine.query';
 import type { PhysicsEngine } from '../physics/engine';
 import { AthleteMesh } from './athleteMesh';
 import { playerColor } from './playerColors';
+import { DEFAULT_GRAPHICS, type GraphicsKey, type GraphicsSettings } from './graphicsSettings';
+import { PostEffects } from './postEffects';
 import { QUALITY_LEVELS, needsAntialias, pixelRatio } from './renderPolicy';
 import {
   PLANAR_MAP,
   bake,
+  bakeNormals,
   detectSurfaceMap,
+  floorRelief,
   floorShader,
+  volleyballRelief,
   volleyballShader,
+  type SurfaceMap,
 } from './textures';
 
 // Convenzione assi: la scena Babylon è destrorsa (useRightHandedSystem) e Y-up; tutte le mesh
@@ -96,10 +108,38 @@ const ROLE_COLORS = {
   arrow: new Color4(0.11, 0.24, 0.35, 1),
 };
 
-/** Errore lanciato quando WebGL non è disponibile: l'interfaccia lo mostra come stato leggibile. */
 /** Lato del pavimento disegnato [m] (parquet: una ripetizione della texture ogni 2 m). */
 const FLOOR_SIZE = 80;
 
+/** Distanza del sole dal centro della scena [m]. */
+const SUN_DISTANCE = 10.3;
+
+const SAMPLING = {
+  nearest: Texture.NEAREST_SAMPLINGMODE,
+  bilinear: Texture.BILINEAR_SAMPLINGMODE,
+  trilinear: Texture.TRILINEAR_SAMPLINGMODE,
+} satisfies Record<GraphicsSettings['textureFilter'], number>;
+
+const TONE_MAPPING = {
+  standard: ImageProcessingConfiguration.TONEMAPPING_STANDARD,
+  aces: ImageProcessingConfiguration.TONEMAPPING_ACES,
+  neutral: ImageProcessingConfiguration.TONEMAPPING_KHR_PBR_NEUTRAL,
+};
+
+/** Carico dell'ultimo fotogramma, per valutare l'effetto delle impostazioni. */
+export interface RenderStats {
+  width: number;
+  height: number;
+  drawCalls: number;
+  triangles: number;
+  /** JavaScript per preparare un fotogramma, media dell'ultimo secondo circa [ms]. */
+  cpuMs: number;
+  /** Lavoro della GPU per fotogramma [ms]; null se la misura è spenta o non disponibile. */
+  gpuMs: number | null;
+  gpuTimerSupported: boolean;
+}
+
+/** Errore lanciato quando WebGL non è disponibile: l'interfaccia lo mostra come stato leggibile. */
 export class WebGLUnavailableError extends Error {}
 
 /** Rotazione MuJoCo (matrice 3×3 row-major, convenzione v' = R v) → quaternione. */
@@ -142,10 +182,26 @@ export class SceneView {
   /** Solver disegnato: cambia quando cambia il numero di uomini (le mesh dei corpi si ricostruiscono). */
   private engine: PhysicsEngine;
   private readonly shadows: ShadowGenerator;
+  private readonly sun: DirectionalLight;
+  private readonly sky: HemisphericLight;
+  private readonly effects: PostEffects;
+  private readonly drawStats: SceneInstrumentation;
+  private gpuStats: EngineInstrumentation | null = null;
+  private cpuMs = 0;
+  /** Antialiasing 4× del canvas: si decide alla creazione del contesto WebGL. */
+  readonly multisampled: boolean;
+  /** Oggetti che proiettano ombra in questo momento. */
+  private readonly casters = new Set<Mesh>();
+  private floor!: Mesh;
+  private floorMaterial!: StandardMaterial;
+  private courtLines!: Mesh;
   private readonly athletes: AthleteMesh[] = [];
   /** Palloni (attivo e a terra): posa copiata dal geom corrispondente. */
   private readonly ballMeshes: { id: number; mesh: Mesh }[] = [];
-  private ballMaterial!: StandardMaterial;
+  private readonly ballMaterial: StandardMaterial;
+  /** Texture di pavimento e pallone per tipo; le normal map si cuociono solo se si attiva il rilievo. */
+  private readonly surfaces: Partial<Record<'floor' | 'floorRelief' | 'ball' | 'ballRelief', RawTexture>> = {};
+  private ballMap: SurfaceMap | null = null;
   /** Macchie scure sotto gli uomini: sostituiscono le ombre quando la qualità è ridotta. */
   private readonly blobs: Mesh[] = [];
   private qualityLevel = 0;
@@ -163,6 +219,7 @@ export class SceneView {
   private targetRings!: Mesh;
   /** Guide che seguono il punto ideale di ricezione (asse tratteggiato e anelli fissi). */
   private guides!: TransformNode;
+  private fixedGuides: (Mesh | LinesMesh)[] = [];
   /** Marcatori a terra: punto previsto di ricezione, bersaglio del bacino, orientamento del corpo. */
   private catchMarker!: Mesh;
   private targetMarker!: Mesh;
@@ -170,14 +227,17 @@ export class SceneView {
   private markerMats!: { ok: StandardMaterial; warn: StandardMaterial };
   /** La camera segue l'atleta nel piano (spostando il punto osservato, senza cambiare l'inquadratura). */
   followAthlete = true;
-  private cameraAnchor: { x: number; y: number } = { x: 0, y: 0 };
+  /** Posizione dell'uomo inseguita finora dalla camera. */
+  followAnchor: { x: number; y: number } = { x: 0, y: 0 };
 
   constructor(
     host: HTMLElement,
     engine: PhysicsEngine,
     refs: SceneReferences,
+    private graphics: GraphicsSettings = DEFAULT_GRAPHICS,
   ) {
     this.engine = engine;
+    this.multisampled = SceneView.wantsMultisampling(graphics);
     this.canvas = document.createElement('canvas');
     this.canvas.setAttribute('aria-label', 'Scena 3D: uomini in cerchio che corrono, palleggiano e si passano il pallone');
     this.canvas.setAttribute('role', 'img');
@@ -187,7 +247,7 @@ export class SceneView {
     this.canvas.style.touchAction = 'none';
     host.appendChild(this.canvas);
     try {
-      this.gl = new Engine(this.canvas, needsAntialias(window.devicePixelRatio), { powerPreference: 'high-performance' }, true);
+      this.gl = new Engine(this.canvas, this.multisampled, { powerPreference: 'high-performance', loseContextOnDispose: true }, true);
     } catch (e) {
       this.canvas.remove();
       throw new WebGLUnavailableError(e instanceof Error ? e.message : String(e));
@@ -200,7 +260,6 @@ export class SceneView {
 
     this.scene = new Scene(this.gl);
     this.scene.useRightHandedSystem = true;
-    this.scene.clearColor = new Color4(0.86, 0.89, 0.92, 1);
     this.scene.ambientColor = new Color3(0.25, 0.25, 0.27);
     // Nella scena non si seleziona nulla: niente ricerca della mesh sotto il puntatore.
     this.scene.skipPointerMovePicking = this.scene.skipPointerDownPicking = this.scene.skipPointerUpPicking = true;
@@ -209,9 +268,7 @@ export class SceneView {
 
     // Camera orbitale: inquadratura iniziale con corpo e apici (5,4 ± 1 m) visibili insieme.
     this.camera = new ArcRotateCamera('camera', 0, 0, 10, Vector3.Zero(), this.scene);
-    this.camera.fov = (40 * Math.PI) / 180;
     this.camera.minZ = 0.05;
-    this.camera.maxZ = 100;
     this.camera.wheelDeltaPercentage = 0.02;
     this.camera.lowerRadiusLimit = 1;
     this.camera.upperRadiusLimit = 40;
@@ -219,20 +276,12 @@ export class SceneView {
     this.setCameraView({ x: 9.0, y: -7.2, z: 3.9 }, { x: 0, y: 0, z: 3.15 });
     this.camera.attachControl(this.canvas, true);
 
-    const hemi = new HemisphericLight('cielo', new Vector3(0, 1, 0), this.scene);
-    hemi.intensity = 0.75;
-    hemi.groundColor = new Color3(0.45, 0.4, 0.36);
-    const sun = new DirectionalLight('sole', this.toWorld({ x: -4, y: 3, z: -9 }), this.scene);
-    sun.position = this.toWorld({ x: 4, y: -3, z: 9 });
-    sun.intensity = 1.1;
-    // Nessun riflesso speculare: una parte in meno del calcolo di luce in ogni pixel.
-    hemi.specular = sun.specular = Color3.Black();
-    const shadows = new ShadowGenerator(1024, sun);
-    shadows.usePercentageCloserFiltering = true;
-    // Il pavimento riempie quasi tutta la vista e legge la mappa d'ombra in ogni pixel: una sola lettura filtrata, non 9 o 25.
-    shadows.filteringQuality = ShadowGenerator.QUALITY_LOW;
-    shadows.bias = 0.0008;
-    this.shadows = shadows;
+    this.sky = new HemisphericLight('cielo', new Vector3(0, 1, 0), this.scene);
+    this.sun = new DirectionalLight('sole', new Vector3(0, -1, 0), this.scene);
+    this.shadows = new ShadowGenerator(graphics.shadowMapSize, this.sun);
+    this.effects = new PostEffects(this.scene, this.camera, this.multisampled ? 4 : 1);
+    this.drawStats = new SceneInstrumentation(this.scene);
+    this.ballMaterial = new StandardMaterial('pallone', this.scene);
     this.jointMat = this.flatMaterial('giunto', new Color3(0.85, 0.28, 0.06));
 
     this.buildFloor();
@@ -247,7 +296,196 @@ export class SceneView {
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(host);
+    this.applyAll(null);
     this.resize();
+  }
+
+  /** L'antialiasing 4× va chiesto al contesto WebGL: se cambia, la vista va ricreata. */
+  static wantsMultisampling({ antialias }: GraphicsSettings): boolean {
+    return antialias === 'msaa' || (antialias === 'auto' && needsAntialias(window.devicePixelRatio));
+  }
+
+  /** Applica nuove impostazioni alla scena in funzione; si ricostruisce solo ciò che è cambiato. */
+  applyGraphics(next: GraphicsSettings): void {
+    const previous = this.graphics;
+    this.graphics = next;
+    this.applyAll(previous);
+    this.resize();
+  }
+
+  /** `previous` = impostazioni già applicate, null alla creazione. */
+  private applyAll(previous: GraphicsSettings | null): void {
+    const g = this.graphics;
+    const changed = (...keys: GraphicsKey[]) => !previous || keys.some((k) => previous[k] !== g[k]);
+    // Forme e texture: ricostruite solo su richiesta.
+    if (previous && changed('playerDetail', 'ballDetail', 'playerTextureScale')) this.rebuildBodies();
+    if (previous && changed('floorTextureScale')) this.dropSurfaces('floor', 'floorRelief');
+    if (previous && changed('ballTextureScale')) this.dropSurfaces('ball', 'ballRelief');
+    this.applyMaterials();
+    if (changed('sun', 'sunIntensity', 'sunColor', 'sunAzimuth', 'sunElevation', 'sky', 'skyIntensity', 'skyColor', 'groundColor', 'specular')) this.applyLights();
+    this.applyShadows();
+    this.scene.forceWireframe = g.wireframe;
+
+    this.scene.clearColor = Color4.FromHexString(`${g.background}ff`);
+    this.scene.fogMode = g.fog ? Scene.FOGMODE_EXP2 : Scene.FOGMODE_NONE;
+    this.scene.fogDensity = g.fogDensity;
+    this.scene.fogColor = Color3.FromHexString(g.fogColor);
+    const image = this.scene.imageProcessingConfiguration;
+    image.exposure = g.exposure;
+    image.contrast = g.contrast;
+    image.toneMappingEnabled = g.toneMapping !== 'none';
+    if (g.toneMapping !== 'none') image.toneMappingType = TONE_MAPPING[g.toneMapping];
+    this.effects.apply(g);
+
+    this.camera.fov = (g.cameraFov * Math.PI) / 180;
+    this.camera.maxZ = g.viewDistance;
+    this.floor.setEnabled(g.showFloor);
+    this.courtLines.setEnabled(g.showCourtLines);
+    for (const mesh of this.fixedGuides) mesh.setEnabled(g.showGuides);
+    this.targetRings.setEnabled(g.showTargetRings);
+    this.ballMarker.setEnabled(g.showBallMarker);
+    for (const a of this.athletes) a.mesh.setEnabled(g.showPlayers);
+
+    if (g.gpuTimer && !this.gpuStats) {
+      this.gpuStats = new EngineInstrumentation(this.gl);
+      this.gpuStats.captureGPUFrameTime = true;
+    } else if (!g.gpuTimer && this.gpuStats) {
+      this.gpuStats.dispose();
+      this.gpuStats = null;
+    }
+    this.invalidate();
+  }
+
+  private applyLights(): void {
+    const g = this.graphics;
+    this.sky.setEnabled(g.sky);
+    this.sky.intensity = g.skyIntensity;
+    this.sky.diffuse = Color3.FromHexString(g.skyColor);
+    this.sky.groundColor = Color3.FromHexString(g.groundColor);
+    const az = (g.sunAzimuth * Math.PI) / 180;
+    const el = (g.sunElevation * Math.PI) / 180;
+    const position = this.toWorld({ x: Math.cos(el) * Math.cos(az), y: Math.cos(el) * Math.sin(az), z: Math.sin(el) });
+    this.sun.setEnabled(g.sun);
+    this.sun.intensity = g.sunIntensity;
+    this.sun.diffuse = Color3.FromHexString(g.sunColor);
+    this.sun.direction = position.negate();
+    this.sun.position = position.scale(SUN_DISTANCE);
+    // Con luce speculare nera gli shader saltano il calcolo dei riflessi in ogni pixel.
+    this.sky.specular = this.sun.specular = g.specular ? Color3.White() : Color3.Black();
+    this.scene.markAllMaterialsAsDirty(Material.LightDirtyFlag);
+  }
+
+  private applyShadows(): void {
+    const g = this.graphics;
+    const s = this.shadows;
+    this.scene.shadowsEnabled = this.realShadows;
+    if (s.mapSize !== g.shadowMapSize) s.mapSize = g.shadowMapSize;
+    const { FILTER_NONE, FILTER_POISSONSAMPLING, FILTER_PCF, FILTER_PCSS, QUALITY_LOW, QUALITY_MEDIUM, QUALITY_HIGH } = ShadowGenerator;
+    // Il pavimento riempie quasi tutta la vista e legge la mappa in ogni pixel: 1 lettura (pcfLow), 9 o 25.
+    const [filter, quality] = {
+      hard: [FILTER_NONE, QUALITY_LOW],
+      pcfLow: [FILTER_PCF, QUALITY_LOW],
+      pcfMedium: [FILTER_PCF, QUALITY_MEDIUM],
+      pcfHigh: [FILTER_PCF, QUALITY_HIGH],
+      poisson: [FILTER_POISSONSAMPLING, QUALITY_LOW],
+      pcss: [FILTER_PCSS, QUALITY_MEDIUM],
+    }[g.shadowFilter];
+    s.filter = filter;
+    s.filteringQuality = quality;
+    s.contactHardeningLightSizeUVRatio = g.shadowSoftness;
+    s.setDarkness(1 - g.shadowStrength);
+    s.bias = g.shadowBias;
+    s.normalBias = g.shadowNormalBias;
+    s.getShadowMap()!.refreshRate = g.shadowRefresh;
+    for (const a of this.athletes) this.castShadow(a.mesh, g.shadowPlayers && g.showPlayers);
+    // I palloni si aggiornano a ogni fotogramma, in `render`.
+  }
+
+  /** Ombre calcolate: scelte dall'utente e non sospese dalla riduzione automatica. */
+  private get realShadows(): boolean {
+    return this.graphics.shadowMode === 'real' && QUALITY_LEVELS[this.qualityLevel].shadows;
+  }
+
+  private castShadow(mesh: Mesh, on: boolean): void {
+    if (this.casters.has(mesh) === on) return;
+    if (on) {
+      this.casters.add(mesh);
+      this.shadows.addShadowCaster(mesh);
+    } else {
+      this.casters.delete(mesh);
+      this.shadows.removeShadowCaster(mesh);
+    }
+  }
+
+  private applyMaterials(): void {
+    const g = this.graphics;
+    const gray = (v: number) => new Color3(v, v, v);
+    const floor = this.floorMaterial;
+    floor.diffuseTexture = g.floorTexture ? this.floorSurface('floor') : null;
+    floor.diffuseColor = g.floorTexture ? Color3.White() : Color3.FromHexString(g.floorColor);
+    floor.bumpTexture = g.reliefFloor ? this.floorSurface('floorRelief') : null;
+    floor.specularColor = gray(g.specularFloor);
+    const ball = this.ballMaterial;
+    ball.diffuseTexture = g.ballTexture ? this.ballSurface('ball') : null;
+    ball.diffuseColor = g.ballTexture ? Color3.White() : new Color3(0.93, 0.91, 0.84);
+    ball.bumpTexture = g.reliefBall ? this.ballSurface('ballRelief') : null;
+    ball.specularColor = gray(g.specularBall);
+    floor.specularPower = ball.specularPower = g.specularPower;
+    for (const a of this.athletes) a.applyGraphics(g);
+
+    const filter = (textures: (Texture | undefined)[], anisotropy: number) => {
+      for (const t of textures) {
+        if (!t) continue;
+        t.updateSamplingMode(SAMPLING[g.textureFilter], true);
+        t.anisotropicFilteringLevel = anisotropy;
+      }
+    };
+    const s = this.surfaces;
+    for (const t of [s.floorRelief, s.ballRelief]) if (t) t.level = g.reliefStrength;
+    filter([s.floor, s.floorRelief], g.anisotropyFloor);
+    filter([s.ball, s.ballRelief, ...this.athletes.flatMap((a) => a.textures)], g.anisotropyBodies);
+  }
+
+  /** Texture del parquet (una ripetizione ogni 2 m), cotta al primo uso. */
+  private floorSurface(kind: 'floor' | 'floorRelief'): RawTexture {
+    return (this.surfaces[kind] ??= (() => {
+      const n = 1024 * this.graphics.floorTextureScale;
+      const image = kind === 'floor' ? bake(n, n, PLANAR_MAP, floorShader) : bakeNormals(n, n, PLANAR_MAP, floorRelief, [2000, 2000]);
+      const t = this.surfaceTexture(kind === 'floor' ? 'parquet' : 'parquet_rilievo', image, n, n);
+      t.wrapU = t.wrapV = Texture.WRAP_ADDRESSMODE;
+      t.uScale = t.vScale = FLOOR_SIZE / 2;
+      return t;
+    })());
+  }
+
+  private ballSurface(kind: 'ball' | 'ballRelief'): RawTexture {
+    return (this.surfaces[kind] ??= (() => {
+      const [w, h] = [512 * this.graphics.ballTextureScale, 256 * this.graphics.ballTextureScale];
+      const map = this.ballMap!;
+      const image = kind === 'ball' ? bake(w, h, map, volleyballShader) : bakeNormals(w, h, map, volleyballRelief, [660, 330]);
+      return this.surfaceTexture(kind === 'ball' ? 'pallone' : 'pallone_rilievo', image, w, h);
+    })());
+  }
+
+  private dropSurfaces(...kinds: (keyof SceneView['surfaces'])[]): void {
+    for (const k of kinds) {
+      this.surfaces[k]?.dispose();
+      delete this.surfaces[k];
+    }
+  }
+
+  /** Carico dell'ultimo fotogramma disegnato. */
+  stats(): RenderStats {
+    const gpu = this.gpuStats?.gpuFrameTimeCounter;
+    return {
+      width: this.canvas.width,
+      height: this.canvas.height,
+      drawCalls: this.drawStats.drawCallsCounter.current,
+      triangles: Math.round(this.scene.getActiveIndices() / 3),
+      cpuMs: this.cpuMs,
+      gpuMs: gpu && gpu.count > 0 ? gpu.lastSecAverage * 1e-6 : null,
+      gpuTimerSupported: !!this.gl.getCaps().timerQuery,
+    };
   }
 
   private readonly jointMat: StandardMaterial;
@@ -278,8 +516,16 @@ export class SceneView {
    */
   setEngine(engine: PhysicsEngine): void {
     if (engine === this.engine) return;
+    this.engine = engine;
+    this.rebuildBodies();
+    this.applyMaterials();
+    this.applyShadows();
+    for (const a of this.athletes) a.mesh.setEnabled(this.graphics.showPlayers);
+  }
+
+  private rebuildBodies(): void {
     this.invalidate();
-    for (const { mesh } of [...this.athletes, ...this.ballMeshes]) this.shadows.removeShadowCaster(mesh);
+    for (const { mesh } of [...this.athletes, ...this.ballMeshes]) this.castShadow(mesh, false);
     for (const a of this.athletes) a.dispose();
     for (const { mesh } of this.ballMeshes) mesh.dispose(); // materiale e texture del pallone restano
     for (const { mesh } of this.jointMarkers) mesh.dispose();
@@ -288,7 +534,6 @@ export class SceneView {
     this.ballMeshes.length = 0;
     this.groundBallMeshes.length = 0;
     this.jointMarkers.length = 0;
-    this.engine = engine;
     this.buildBodies();
     this.buildSkeleton();
     this.setSkeletonVisible(this.skeletonVisible);
@@ -315,22 +560,18 @@ export class SceneView {
   }
 
   /** Texture opaca cotta da una funzione di superficie. */
-  private surfaceTexture(name: string, image: Uint8Array, w: number, h: number, anisotropy: number): RawTexture {
+  private surfaceTexture(name: string, image: Uint8Array, w: number, h: number): RawTexture {
     const t = RawTexture.CreateRGBATexture(image, w, h, this.scene, true, false, Texture.TRILINEAR_SAMPLINGMODE);
     t.name = name;
-    t.anisotropicFilteringLevel = anisotropy;
     return t;
   }
 
   /** Parquet: il piano MuJoCo è infinito, si disegna un quadrato di 80 m (i palloni persi rotolano lontano). */
   private buildFloor(): void {
     const floor = axisYtoZ(CreateGround('pavimento', { width: FLOOR_SIZE, height: FLOOR_SIZE, subdivisions: 1 }, this.scene));
-    const tex = this.surfaceTexture('parquet', bake(1024, 1024, PLANAR_MAP, floorShader), 1024, 1024, 4);
-    tex.wrapU = tex.wrapV = Texture.WRAP_ADDRESSMODE;
-    tex.uScale = tex.vScale = FLOOR_SIZE / 2;
-    const mat = new StandardMaterial('parquet', this.scene);
-    mat.diffuseTexture = tex;
-    floor.material = mat;
+    this.floor = floor;
+    this.floorMaterial = new StandardMaterial('parquet', this.scene);
+    floor.material = this.floorMaterial;
     floor.parent = this.root;
     floor.isPickable = false;
     floor.receiveShadows = true;
@@ -342,8 +583,7 @@ export class SceneView {
   private buildBodies(): void {
     this.engine.athletes.forEach((a, i) => {
       const id = Number(/^u(\d+)_/.exec(a.prefix)?.[1] ?? 1);
-      const athlete = new AthleteMesh(this.scene, this.root, this.engine, i, { color: playerColor(id), number: id });
-      this.shadows.addShadowCaster(athlete.mesh);
+      const athlete = new AthleteMesh(this.scene, this.root, this.engine, i, { color: playerColor(id), number: id }, this.graphics);
       this.athletes.push(athlete);
     });
     const m = this.engine.model;
@@ -353,22 +593,18 @@ export class SceneView {
       const ground = this.engine.isGroundBallBody(body[g]);
       if (g !== this.engine.ballGeomId && !ground) continue;
       const name = mj.mj_id2name(m, mj.mjtObj.mjOBJ_GEOM.value, g) ?? `geom${g}`;
-      const mesh = axisYtoZ(CreateSphere(name, { diameter: 2 * (m.geom_size as Float64Array)[g * 3], segments: 12 }, this.scene));
+      const mesh = axisYtoZ(CreateSphere(name, { diameter: 2 * (m.geom_size as Float64Array)[g * 3], segments: Math.round(12 * this.graphics.ballDetail) }, this.scene));
       mesh.parent = this.root;
       mesh.rotationQuaternion = new Quaternion();
       mesh.isPickable = false;
-      if (!this.ballMaterial) {
-        const map = detectSurfaceMap(mesh.getVerticesData(VertexBuffer.PositionKind)!, mesh.getVerticesData(VertexBuffer.UVKind)!);
-        this.ballMaterial = new StandardMaterial('pallone', this.scene);
-        this.ballMaterial.diffuseTexture = this.surfaceTexture('pallone', bake(512, 256, map, volleyballShader), 512, 256, 2);
-      }
+      this.ballMap ??= detectSurfaceMap(mesh.getVerticesData(VertexBuffer.PositionKind)!, mesh.getVerticesData(VertexBuffer.UVKind)!);
       mesh.material = this.ballMaterial;
       this.ballMeshes.push({ id: g, mesh });
       if (ground) {
         // Visibile solo quando il corpo del deposito è attivo (palla persa ancora nel mondo).
         this.groundBallMeshes.push({ body: body[g], mesh });
         mesh.setEnabled(false);
-      } else this.shadows.addShadowCaster(mesh);
+      }
     }
   }
 
@@ -403,6 +639,7 @@ export class SceneView {
     lines.isPickable = false;
     lines.receiveShadows = true;
     lines.freezeWorldMatrix();
+    this.courtLines = lines;
   }
 
   private addReferences(refs: SceneReferences): void {
@@ -446,12 +683,13 @@ export class SceneView {
       mesh.isPickable = false;
       return mesh;
     };
-    ringMesh('anelli_fissi', [
+    const fixedRings = ringMesh('anelli_fissi', [
       ring(refs.nominalTargetZ, 0.36, 0x868e96, 0.7), // target nominale (zTesta + 2H)
       ring(refs.nominalTargetZ - refs.targetMaxDeviation, 0.2, 0xadb5bd, 0.6), // estremi della gaussiana (±3σ)
       ring(refs.nominalTargetZ + refs.targetMaxDeviation, 0.2, 0xadb5bd, 0.6),
       ring(refs.headReferenceZ, 0.18, 0x5f3dc4), // riferimento testa
     ]);
+    this.fixedGuides = [axis, fixedRings];
     // Target del rilancio corrente e tolleranza ±0,25 m, in coordinate relative alla quota target.
     this.targetRings = ringMesh('anelli_target', [ring(0, 0.3, 0xc92a2a), ring(-0.25, 0.22, 0xffa8a8), ring(0.25, 0.22, 0xffa8a8)]);
     this.targetRings.position.z = refs.nominalTargetZ;
@@ -504,8 +742,9 @@ export class SceneView {
     this.headingArrow.rotationQuaternion = null;
     this.headingArrow.rotation.set(0, 0, m.body.yaw);
     const mat = m.unreachable ? this.markerMats.warn : this.markerMats.ok;
-    this.catchMarker.setEnabled(!!m.catchPoint);
-    this.targetMarker.setEnabled(!!m.bodyTarget);
+    const show = this.graphics.showMotionMarkers;
+    this.catchMarker.setEnabled(show && !!m.catchPoint);
+    this.targetMarker.setEnabled(show && !!m.bodyTarget);
     if (m.catchPoint) {
       this.catchMarker.position.set(m.catchPoint.x, m.catchPoint.y, 0.004);
       this.catchMarker.material = mat;
@@ -517,10 +756,10 @@ export class SceneView {
     if (this.followAthlete) {
       // Il punto osservato segue il bacino con un filtro del primo ordine; la camera trasla con esso.
       const k = 0.08;
-      const nx = this.cameraAnchor.x + (m.body.x - this.cameraAnchor.x) * k;
-      const ny = this.cameraAnchor.y + (m.body.y - this.cameraAnchor.y) * k;
-      const delta = this.toWorld({ x: nx - this.cameraAnchor.x, y: ny - this.cameraAnchor.y, z: 0 });
-      this.cameraAnchor = { x: nx, y: ny };
+      const nx = this.followAnchor.x + (m.body.x - this.followAnchor.x) * k;
+      const ny = this.followAnchor.y + (m.body.y - this.followAnchor.y) * k;
+      const delta = this.toWorld({ x: nx - this.followAnchor.x, y: ny - this.followAnchor.y, z: 0 });
+      this.followAnchor = { x: nx, y: ny };
       // `target` è il vettore interno della camera orbitale: spostarlo sul posto trasla la vista
       // mantenendo angoli e distanza (la posizione è ricalcolata da alpha, beta e raggio).
       if (delta.lengthSquared() > 1e-12) this.camera.target.addInPlace(delta);
@@ -592,8 +831,8 @@ export class SceneView {
    */
   setTeam(players: readonly PlayerOverlay[]): void {
     const team = players.length > 1;
-    this.headingArrow.setEnabled(!team);
-    const n = team ? players.length : 0;
+    this.headingArrow.setEnabled(!team && this.graphics.showMotionMarkers);
+    const n = team && this.graphics.showTeamMarkers ? players.length : 0;
     for (let i = 0; i < Math.max(n, this.playerMarks.length); i++) {
       const mk = this.playerMark(i);
       const p = i < n ? players[i] : null;
@@ -617,12 +856,12 @@ export class SceneView {
     const k = Math.max(1, (radius + 4) / 4);
     this.setCameraView({ x: 9.0 * k, y: -7.2 * k, z: 3.9 + 1.5 * (k - 1) }, { x: 0, y: 0, z: 3.15 - 0.5 * (k - 1) });
     // La camera che segue l'uomo selezionato riparte dal centro del cerchio verso di lui.
-    this.cameraAnchor = { x: 0, y: 0 };
+    this.followAnchor = { x: 0, y: 0 };
   }
 
   /** Riporta la camera sull'atleta nell'origine (dopo un reset). */
   resetFollow(): void {
-    this.cameraAnchor = { x: 0, y: 0 };
+    this.followAnchor = { x: 0, y: 0 };
   }
 
   /** Coppie (genitore, figlio) di corpi per i segmenti dello scheletro (escluso il pallone). */
@@ -709,7 +948,9 @@ export class SceneView {
       if (this.settled && !this.cameraMoved()) return false;
       // La scena si è appena fermata: si ridisegna finché shader e texture (compilazione asincrona) sono
       // pronti. Il controllo ispeziona ogni mesh, quindi non si fa a ogni fotogramma della corsa.
-      this.settled = this.scene.isReady();
+      this.settled = this.scene.isReady() && this.effects.isReady();
+      // Con le ombre ricalcolate ogni N fotogrammi, l'immagine ferma deve avere quelle della posa finale.
+      if (this.graphics.shadowRefresh > 1) this.shadows.getShadowMap()!.resetRefreshCounter();
     } else this.settled = false;
     this.dirty = false;
     this.render();
@@ -720,6 +961,8 @@ export class SceneView {
 
   /** Copia le pose dal solver (unica fonte autorevole) e disegna un frame. */
   render(): void {
+    const t0 = performance.now();
+    const g = this.graphics;
     // Viste in cache sulla memoria del solver (nessuna nuova vista embind a ogni frame).
     const dv = this.engine.dv;
     const xpos = dv.f64('geom_xpos');
@@ -730,14 +973,17 @@ export class SceneView {
       mesh.position.set(xpos[id * 3], xpos[id * 3 + 1], xpos[id * 3 + 2]);
       quatFromMat(xmat.subarray(id * 9, id * 9 + 9), mesh.rotationQuaternion!);
     }
+    for (const { id, mesh } of this.ballMeshes) {
+      if (id !== this.engine.ballGeomId) continue;
+      mesh.setEnabled(g.showBall);
+      this.castShadow(mesh, g.showBall && g.shadowBalls);
+    }
     for (const { body, mesh } of this.groundBallMeshes) {
-      const on = this.engine.isGroundBallActive(body);
-      if (mesh.isEnabled() === on) continue;
+      const on = g.showGroundBalls && this.engine.isGroundBallActive(body);
       mesh.setEnabled(on);
       // I palloni nel deposito stanno a 50 m di quota: tra gli oggetti che fanno ombra allargherebbero la
       // mappa a tutta quella distanza, lasciando agli uomini pochi texel.
-      if (on) this.shadows.addShadowCaster(mesh);
-      else this.shadows.removeShadowCaster(mesh);
+      this.castShadow(mesh, on && g.shadowBalls);
     }
     const ball = this.engine.ballPosition();
     this.ballMarker.position.set(ball.x, ball.y, 0.003);
@@ -747,9 +993,11 @@ export class SceneView {
       this.boneLines = this.makeBoneLines(this.boneLines);
     }
     this.scene.render();
+    const ms = performance.now() - t0;
+    this.cpuMs = this.cpuMs ? this.cpuMs + (ms - this.cpuMs) * 0.05 : ms;
   }
 
-  /** Livello di qualità grafica (indice in `QUALITY_LEVELS`): risoluzione e tipo di ombre. */
+  /** Riduzione automatica in corso (indice in `QUALITY_LEVELS`), sopra le impostazioni scelte. */
   get quality(): number {
     return this.qualityLevel;
   }
@@ -757,13 +1005,14 @@ export class SceneView {
   setQuality(level: number): void {
     if (level === this.qualityLevel) return;
     this.qualityLevel = level;
-    this.scene.shadowsEnabled = QUALITY_LEVELS[level].shadows;
+    this.scene.shadowsEnabled = this.realShadows;
     this.resize();
   }
 
   /** Senza ombre calcolate una macchia sotto il bacino mantiene l'appoggio visivo a terra. */
   private updateBlobs(): void {
-    const n = QUALITY_LEVELS[this.qualityLevel].shadows ? 0 : this.athletes.length;
+    const on = this.graphics.shadowMode !== 'none' && !this.realShadows && this.graphics.showPlayers;
+    const n = on ? this.athletes.length : 0;
     while (this.blobs.length < n) {
       const blob = CreateDisc('ombra_uomo', { radius: 0.3, tessellation: 24, sideOrientation: Mesh.DOUBLESIDE }, this.scene);
       blob.material = this.blobs[0]?.material ?? this.flatMaterial('ombra_uomo', new Color3(0.2, 0.15, 0.1), 0.35);
@@ -781,7 +1030,9 @@ export class SceneView {
 
   private resize(): void {
     const { maxPixelRatio, scale } = QUALITY_LEVELS[this.qualityLevel];
-    const ratio = pixelRatio(window.devicePixelRatio, this.canvas.clientWidth, this.canvas.clientHeight, maxPixelRatio) * scale;
+    const g = this.graphics;
+    const base = pixelRatio(window.devicePixelRatio, this.canvas.clientWidth, this.canvas.clientHeight, Math.min(maxPixelRatio, g.maxPixelRatio), g.maxMegapixels * 1e6);
+    const ratio = base * g.renderScale * scale;
     this.gl.setHardwareScalingLevel(1 / ratio); // ridimensiona anche il canvas, che si svuota
     this.invalidate();
   }
@@ -789,6 +1040,9 @@ export class SceneView {
   dispose(): void {
     this.resizeObserver.disconnect();
     this.camera.detachControl();
+    this.effects.dispose();
+    this.gpuStats?.dispose();
+    this.drawStats.dispose();
     this.scene.dispose(); // mesh, materiali, texture, luci e generatore di ombre
     this.gl.dispose();
     this.canvas.remove();

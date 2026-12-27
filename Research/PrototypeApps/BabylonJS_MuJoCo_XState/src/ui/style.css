@@ -91,3 +91,19 @@ select:focus-visible { outline: 3px solid #f08c00; outline-offset: 2px; }
 .team-hud tr.selected { background: #e7f0fa; }
 .team-hud .chip { display: inline-block; width: 0.8rem; height: 0.8rem; border-radius: 50%; border: 1px solid #495057; margin-right: 0.35rem; vertical-align: -0.1rem; }
 .transitions .who { display: inline-block; min-width: 1.8rem; font-weight: 700; color: #4c2fa8; }
+/* Grafica: gruppi richiudibili con i controlli generati dallo schema */
+.graphics .hint, .graphics small { display: block; margin: 0; font-size: 0.8rem; color: #495057; }
+.graphics .message { min-height: 1.2em; margin: 0.25rem 0; font-size: 0.82rem; color: #1c3d5a; }
+.graphics .reduced { margin: 0.25rem 0 0.5rem; padding: 0.4rem 0.6rem; font-size: 0.82rem; border: 1px solid #b35c00; border-radius: 6px; background: #fff8ec; color: #7a3e00; }
+.graphics details { border: 1px solid #ced4da; border-radius: 6px; margin: 0.4rem 0; }
+.graphics summary { padding: 0.45rem 0.6rem; font-weight: 600; font-size: 0.88rem; cursor: pointer; }
+.graphics summary:focus-visible { outline: 3px solid #f08c00; outline-offset: 2px; }
+.graphics .field { margin: 0 0.6rem 0.6rem; font-size: 0.88rem; }
+.graphics .field > label { display: block; font-weight: 600; }
+.graphics .field > label.check { margin: 0; font-weight: 400; }
+.graphics output { font-variant-numeric: tabular-nums; font-weight: 400; }
+.graphics .field input[type='range'], .graphics .field select { width: 100%; }
+.graphics .field select { font: inherit; padding: 0.3rem 0.4rem; border: 1px solid #868e96; border-radius: 6px; min-height: 2.25rem; background: #fff; }
+.graphics .field select:disabled { color: #6c757d; background: #e9ecef; }
+.graphics .field input[type='color'] { width: 4rem; height: 2.25rem; padding: 0.1rem; border: 1px solid #868e96; border-radius: 6px; background: #fff; }
+.graphics .field:has(> input:disabled, > select:disabled, > label > input:disabled) > label { color: #6c757d; }

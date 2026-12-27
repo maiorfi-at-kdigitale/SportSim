@@ -175,8 +175,11 @@ src/
   view/sceneView.ts       Babylon.js: palloni, luci e ombre, parquet, riferimenti, scheletro
   view/athleteMesh.ts     un uomo = una mesh con ossa rigide e un atlante di texture
   view/textures.ts        colori procedurali di pallone, atleta (maglia e numero) e parquet
+  view/graphicsSettings.ts schema delle impostazioni grafiche: valori, limiti, preset, salvataggio
+  view/postEffects.ts     effetti sull'immagine finita (alone, nitidezza, grana, FXAA)
   view/renderPolicy.ts    limiti di risoluzione e fotogrammi, qualità adattiva
   ui/App.vue              HUD e controlli (Vue 3)
+  ui/GraphicsPanel.vue    pannello «Grafica», generato dallo schema
   ui/StateTreeNode.vue    albero degli stati con stati attivi e conservati in pausa
 ```
 
@@ -298,10 +301,11 @@ La vista è **non autorevole**: a ogni frame copia posizione e orientamento di o
 
 - **Mesh**: una per uomo (`athleteMesh.ts`), costruita da tipo e dimensioni dei geom del modello; ogni
   geom è un osso rigido. Più una per pallone. Ombre da una luce direzionale (`ShadowGenerator` 1024 px,
-  una sola lettura filtrata), più una luce emisferica; nessun riflesso speculare.
+  una sola lettura filtrata), più una luce emisferica; riflessi speculari spenti. Sono i valori predefiniti:
+  si cambiano dal pannello, vedi [Impostazioni grafiche](#impostazioni-grafiche).
 - **Texture procedurali**, generate all'avvio in JavaScript: nessun file immagine, nessun asset
   scaricato, nessuna licenza di terze parti. Stile «videogioco anni '90»: colori pieni, nessuna
-  pretesa fotorealistica e nessuna normal map (scelta di prestazioni). Ogni texture è una funzione
+  pretesa fotorealistica; le normal map sono spente (scelta di prestazioni) e si cuociono solo se attivate. Ogni texture è una funzione
   che per ogni texel restituisce un colore.
   - **Pallone**: pelle bianco avorio a **18 pannelli** nella disposizione classica (6 gruppi di 3
     strisce parallele, orientati a coppie perpendicolari), grana della pelle,
@@ -330,6 +334,34 @@ La vista è **non autorevole**: a ogni frame copia posizione e orientamento di o
   comanda col puntatore (trascinamento per ruotare, rotella per lo zoom), come nella versione
   Three.js.
 - **Pulizia**: `dispose()` elimina scena (mesh, materiali, texture, ombre), motore WebGL e canvas.
+
+## Impostazioni grafiche
+
+Il pannello **Grafica** espone tutti i parametri della rappresentazione 3D. Si applicano subito, anche in
+corsa, e restano salvati nel browser (`localStorage`). Fisica, controllo e macchina a stati non li leggono.
+
+| Gruppo | Parametri |
+| --- | --- |
+| Risoluzione e fluidità | riduzione automatica, scala, densità e pixel massimi, limite di fotogrammi (20/30/60/nessuno), antialiasing (FXAA, MSAA 4×), misura del tempo GPU |
+| Ombre | calcolate / macchia / nessuna, mappa 256–4096 px, 6 filtri, intensità, scostamenti, frequenza di aggiornamento, chi le proietta, ombre sul corpo |
+| Luci e riflessi | sole (intensità, colore, direzione, altezza), luce diffusa, riempimento, riflessi per parquet, uomini e pallone |
+| Superfici | texture e rilievo per parquet, uomini e pallone, filtro e anisotropia |
+| Modelli e texture | suddivisione delle mesh, risoluzione delle texture, solo contorni |
+| Sfondo, nebbia e colore | sfondo, nebbia, esposizione, contrasto, resa dei toni |
+| Effetti sull'immagine | alone, nitidezza, aberrazione cromatica, grana |
+| Elementi e inquadratura | visibilità di ogni elemento, angolo di campo, distanza visibile |
+
+- **Cinque configurazioni pronte**: minima, leggera, predefinita, alta, massima. Sceglierne una sostituisce tutti i valori.
+- **«Copia impostazioni»** mette negli appunti il JSON; le stesse impostazioni sono anche nella telemetria esportata.
+- **Riduzione automatica**: se il disegno è lento toglie ombre e risoluzione sopra le scelte fatte; il pannello lo
+  segnala. Ogni modifica la fa rivalutare da capo. Per un confronto a parità di immagine va spenta.
+- **MSAA 4×** si decide alla creazione del contesto WebGL: cambiandolo la vista viene ricreata.
+- **«Prestazioni»** mostra risoluzione, draw call, triangoli, tempo CPU del disegno e, se misurato, tempo GPU.
+- Da console: `__runtime.setGraphics({ shadowMapSize: 512, fog: true })`.
+- **Aggiungere un parametro**: una voce in `GRAPHICS_SCHEMA`, il testo in `i18n/graphics.it.ts`, l'effetto in
+  `SceneView.applyAll`. Controllo, validazione e salvataggio ne derivano.
+- **Prova nel browser**: `npm run smoke:graphics` cambia ogni parametro e verifica che l'immagine cambi, senza
+  errori e senza toccare lo stato della simulazione.
 
 ## Parametri principali (`src/model/config.ts`, `src/fundamentals/palleggio.ts`)
 

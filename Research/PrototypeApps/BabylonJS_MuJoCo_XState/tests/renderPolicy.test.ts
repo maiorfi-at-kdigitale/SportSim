@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { FrameLimiter, MAX_CANVAS_PIXELS, MAX_PIXEL_RATIO, QUALITY_LEVELS, QualityGovernor, pixelRatio } from '../src/view/renderPolicy';
+import { FrameLimiter, QUALITY_LEVELS, QualityGovernor, pixelRatio } from '../src/view/renderPolicy';
 
 /** Frequenza di disegno risultante su uno schermo a `hz`, con un po' di irregolarità dei frame. */
-function drawnRate(hz: number): { fps: number; maxGapMs: number } {
-  const limiter = new FrameLimiter();
+function drawnRate(hz: number, limit?: number): { fps: number; maxGapMs: number } {
+  const limiter = new FrameLimiter(limit);
   const seconds = 4;
   let drawn = 0;
   let last = 0;
@@ -32,20 +32,30 @@ describe('limite della frequenza di disegno', () => {
     expect(Math.abs(r.fps - fps)).toBeLessThan(1);
     expect(r.maxGapMs).toBeLessThan(1000 / fps + 0.5);
   });
+
+  it.each([
+    [60, 30, 30],
+    [60, 20, 20],
+    [72, 30, 36], // schermo a 144 Hz, già dimezzato dal ciclo di frame
+  ])('schermo a %i Hz con limite %i: circa %f fotogrammi al secondo', (hz, limit, fps) => {
+    expect(Math.abs(drawnRate(hz, limit).fps - fps)).toBeLessThan(1);
+  });
 });
 
 describe('risoluzione del canvas', () => {
+  const MAX = 2_500_000;
+
   it('non riduce una finestra normale e limita densità e pixel totali', () => {
-    expect(pixelRatio(1, 1200, 840)).toBe(1);
-    expect(pixelRatio(1.25, 1200, 840)).toBe(1.25);
-    expect(pixelRatio(2, 1200, 840)).toBe(MAX_PIXEL_RATIO);
-    const big = pixelRatio(2, 3400, 2000);
-    expect(big * big * 3400 * 2000).toBeCloseTo(MAX_CANVAS_PIXELS, 0);
+    expect(pixelRatio(1, 1200, 840, 1.5, MAX)).toBe(1);
+    expect(pixelRatio(1.25, 1200, 840, 1.5, MAX)).toBe(1.25);
+    expect(pixelRatio(2, 1200, 840, 1.5, MAX)).toBe(1.5);
+    const big = pixelRatio(2, 3400, 2000, 1.5, MAX);
+    expect(big * big * 3400 * 2000).toBeCloseTo(MAX, 0);
   });
 
   it('resta valida con densità o dimensioni non ancora note', () => {
-    expect(pixelRatio(0, 0, 0)).toBe(1);
-    expect(pixelRatio(NaN, 800, 600)).toBe(1);
+    expect(pixelRatio(0, 0, 0, 1.5, MAX)).toBe(1);
+    expect(pixelRatio(NaN, 800, 600, 1.5, MAX)).toBe(1);
   });
 });
 
@@ -69,6 +79,12 @@ describe('qualità adattiva', () => {
 
   it('torna piena se ridurre non serve (schermo a 30 Hz)', () => {
     expect(run([33, 33, 33])).toBe(0);
+  });
+
+  it('con un limite di 30 al secondo l\'attesa voluta non riduce la qualità', () => {
+    const g = new QualityGovernor(30);
+    for (let i = 0; i < 2000; i++) g.sample(1000 / 30, 5);
+    expect(g.level).toBe(0);
   });
 
   it('ignora le pause lunghe (scheda nascosta)', () => {

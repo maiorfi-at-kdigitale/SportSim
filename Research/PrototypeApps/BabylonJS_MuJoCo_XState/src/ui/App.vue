@@ -6,11 +6,13 @@ import modelXml from '../model/athlete.xml?raw';
 import { AppRuntime, type RuntimeStatus } from '../app/runtime';
 import { stateTree } from '../machine/simMachine';
 import { it as t } from '../i18n/it';
+import GraphicsPanel from './GraphicsPanel.vue';
 import StateTreeNode from './StateTreeNode.vue';
 import type { MotionIntent } from '../locomotion/planarMotion';
 import { TECHNIQUE_MODES, type TechniqueMode } from '../sim/technique';
 import { MAX_PLAYERS, MIN_PLAYERS } from '../sim/formation';
 import { playerColor } from '../view/playerColors';
+import { DEFAULT_GRAPHICS, GRAPHICS_SCHEMA, loadGraphics, saveGraphics, type GraphicsSettings } from '../view/graphicsSettings';
 
 const host = ref<HTMLElement | null>(null);
 const status = shallowRef<RuntimeStatus | null>(null);
@@ -19,8 +21,9 @@ const runtime = shallowRef<AppRuntime | null>(null);
 onMounted(async () => {
   const rt = new AppRuntime((s) => (status.value = s));
   runtime.value = rt;
+  rt.setGraphics(loadGraphics());
   // Esposto per gli smoke test automatici (sola lettura dello stato, nessun controllo nascosto).
-  (window as unknown as { __runtime?: AppRuntime }).__runtime = rt;
+  Object.assign(window, { __runtime: rt, __graphicsSchema: GRAPHICS_SCHEMA, __graphicsDefaults: DEFAULT_GRAPHICS });
   await rt.init(host.value!, () => loadMujoco({ locateFile: () => wasmUrl }), modelXml);
 });
 onBeforeUnmount(() => runtime.value?.dispose());
@@ -116,6 +119,13 @@ const techniqueNow = computed(() => {
   const who = (s.value?.playerCount ?? 1) > 1 ? `${t.playerShort(c.player)} · ` : '';
   return `${who}${t.techniqueNames[c.technique]} (${t.receptionClasses[c.reception]})`;
 });
+
+/** Cambia le impostazioni grafiche dal pannello e le ricorda per la prossima visita. */
+function onGraphics(patch: Partial<GraphicsSettings>) {
+  if (runtime.value) saveGraphics(runtime.value.setGraphics(patch));
+}
+const perf = computed(() => s.value?.render ?? null);
+const millis = (v: number) => `${v.toLocaleString('it-IT', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} ms`;
 
 // --- Squadra: numero di uomini, uomo selezionato, ruoli ---
 const countInput = ref('1');
@@ -287,6 +297,8 @@ function exportJson() {
         </table>
       </section>
 
+      <GraphicsPanel v-if="s" :settings="s.graphics" :disabled="!runtime?.sim" :reduced="s.quality > 0" @change="onGraphics" />
+
       <section aria-labelledby="loco-title" class="loco">
         <h2 id="loco-title">{{ t.loco }}</h2>
         <fieldset>
@@ -445,6 +457,18 @@ function exportJson() {
           <dd data-testid="hud-fps">{{ s?.fps ? s.fps.toFixed(0) : t.none }}{{ s?.quality ? ` (${t.reducedQuality})` : '' }}</dd>
           <dt>{{ t.tick }}</dt>
           <dd>{{ s && Number.isFinite(s.tickP50Ms) ? `${s.tickP50Ms.toFixed(3)} / ${s.tickP95Ms.toFixed(3)} ms` : t.none }}</dd>
+          <template v-if="perf">
+            <dt>{{ t.resolution }}</dt>
+            <dd data-testid="hud-resolution">{{ `${perf.width} × ${perf.height}` }}</dd>
+            <dt>{{ t.drawCalls }}</dt>
+            <dd data-testid="hud-draw-calls">{{ `${perf.drawCalls} / ${perf.triangles.toLocaleString('it-IT')}` }}</dd>
+            <dt>{{ t.renderCpu }}</dt>
+            <dd>{{ millis(perf.cpuMs) }}</dd>
+            <template v-if="s?.graphics.gpuTimer">
+              <dt>{{ t.renderGpu }}</dt>
+              <dd data-testid="hud-gpu">{{ perf.gpuMs !== null ? millis(perf.gpuMs) : perf.gpuTimerSupported ? t.none : t.gpuUnsupported }}</dd>
+            </template>
+          </template>
         </dl>
       </section>
     </aside>

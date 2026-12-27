@@ -1,6 +1,6 @@
 {
   "url": "http://127.0.0.1:4174/",
-  "startedAt": "2026-12-27T15:50:59.081Z",
+  "startedAt": "2026-12-27T17:24:11.468Z",
   "checks": {
     "wasmInitializedAndModelLoaded": true,
     "sceneCanvasVisible": true,
@@ -43,7 +43,7 @@
   },
   "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/160.0.8195.19 Safari/537.36",
   "firstTabFocus": "BUTTON:Avvia",
-  "screenshotApexBallZ": 5.13208870530049,
+  "screenshotApexBallZ": 5.205794775321995,
   "screenshotTargetZ": 5.552100108677297,
   "screenshotArms": "Discesa a riposo",
   "contactPhase": "Spinta",
@@ -113,35 +113,35 @@
     },
     "atterraggio": {
       "key": "atterraggio",
-      "time": 7.685,
+      "time": 7.628,
       "phase": "land",
       "jumpStage": "land",
       "feet": "both",
-      "rootZ": -0.0742,
-      "lumbar": -0.0471,
+      "rootZ": -0.0501,
+      "lumbar": -0.0481,
       "palmZ": [
-        1.989,
-        1.99
+        2.008,
+        2.009
       ],
       "elbow": [
-        0.515,
-        0.509
+        0.597,
+        0.587
       ],
-      "headTopZ": 1.587,
-      "ballZ": 3.272,
+      "headTopZ": 1.613,
+      "ballZ": 2.921,
       "hudPhase": "Accompagnamento e atterraggio a braccia alte"
     }
   },
-  "fpsObserved": 6,
+  "fpsObserved": 5,
   "cyclesAfterRun": 5,
   "stateTree": {
     "activeLeaves": [
-      "● doubleSupport · doppio appoggio (attivo)",
+      "● leftStance · appoggio sinistro (attivo)",
       "● rising · in salita (attivo)",
       "● raising · mani sopra la fronte (attivo)"
     ],
     "transitionsShown": 8,
-    "locomotionHud": "Gambe del fondamentale (salto o piegata) · doppio appoggio"
+    "locomotionHud": "Camminata · appoggio sinistro"
   },
   "cycleTargets": [
     5.236,
@@ -151,7 +151,7 @@
     5.104
   ],
   "locomotion": {
-    "hudPos": "x -0.44 m · y 0.67 m",
+    "hudPos": "x -0.45 m · y 0.66 m",
     "hudMode": "automatica (inseguimento)",
     "maxBodyTravel": 0.4148892296193206,
     "maxCatchOffset": 0.01800466443231008,
@@ -196,7 +196,6 @@
       "retired",
       "respawned",
       "technique",
-      "technique",
       "technique"
     ],
     "violations": 0,
@@ -205,9 +204,9 @@
         "name": "pallone_a_terra_1",
         "generation": 1,
         "position": {
-          "x": 3.9991862956906767,
-          "y": -5.56359898107727,
-          "z": 0.0999318374128156
+          "x": 3.9915828158693283,
+          "y": -5.553062077992214,
+          "z": 0.12879691634544949
         }
       }
     ],
@@ -216,13 +215,13 @@
     ]
   },
   "manual": {
-    "dx": 1.2105644826661441,
-    "dy": 0.9110379719093852,
-    "dirDeg": 36.96412607206012,
-    "yawDeg": 90.87014259857979,
-    "hudYaw": "91°",
+    "dx": 1.2054130038349262,
+    "dy": 0.9105094810867934,
+    "dirDeg": 37.06559839490622,
+    "yawDeg": 91.5288245919323,
+    "hudYaw": "92°",
     "hudDirection": "37°"
   },
   "ok": true,
-  "finishedAt": "2026-12-27T15:54:03.402Z"
+  "finishedAt": "2026-12-27T17:27:10.548Z"
 }
