@@ -1,3 +1,5 @@
+import { graphicsTexts } from './graphics.it';
+
 /** Andature della regione `locomotion` (stato locomotorio dell'atleta). */
 const GAITS: Record<string, string> = {
   ready: 'Attesa reattiva',
@@ -16,6 +18,7 @@ const SUPPORTS: Record<string, string> = {
 
 /** Testi dell'interfaccia. Italiano predefinito; le chiavi permettono altre lingue in futuro. */
 export const it = {
+  graphics: graphicsTexts,
   title: 'Corsa, inseguimento, palleggio, bagher e passaggi — Babylon.js + MuJoCo + XState',
   subtitle: 'Dimostrazione meccanica controllata, non modello clinico',
   controls: 'Controlli',
@@ -155,6 +158,11 @@ export const it = {
   perf: 'Prestazioni',
   fps: 'Frame al secondo',
   reducedQuality: 'grafica ridotta',
+  resolution: 'Risoluzione',
+  drawCalls: 'Draw call / triangoli',
+  renderCpu: 'Preparazione del disegno (CPU)',
+  renderGpu: 'Disegno (GPU)',
+  gpuUnsupported: 'non misurabile qui',
   tick: 'Durata tick p50 / p95',
   fault: 'Anomalia',
   loading: 'Caricamento',

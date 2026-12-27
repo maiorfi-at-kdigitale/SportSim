@@ -1437,6 +1437,9 @@ e stabilità. Il browser invece chiama `requestAnimationFrame` a intervalli irre
   Se il solo disegno supera 100 ms il tetto non si applica.
 - **Qualità adattiva** (`QualityGovernor`): se è il disegno a superare 22 ms per frame, toglie le
   ombre calcolate e poi riduce la risoluzione; l'HUD mostra «grafica ridotta». `adaptiveQuality = false` la spegne.
+- **Impostazioni grafiche** (`setGraphics`): valida le modifiche con lo schema di `view/graphicsSettings.ts` e le
+  passa a `SceneView.applyGraphics`, che ricostruisce solo ciò che è cambiato. Un limite sotto 60 fotogrammi
+  dirada il solo disegno: il ciclo della fisica resta a 60 Hz. Se cambia l'antialiasing 4× la vista è ricreata.
 - **HUD a 10 Hz.** L'attore XState emette uno snapshot a ogni evento, quindi a ogni
   tick (1000 al secondo). Prima ogni snapshot chiamava `publish`, che costava ≈ 0,7 ms e da solo
   occupava più tempo della fisica. Ora un semplice tick invalida solo la scena; comandi e cambi di
@@ -1467,7 +1470,8 @@ e stabilità. Il browser invece chiama `requestAnimationFrame` a intervalli irre
   `new Engine(...)` è in un try/catch: se il contesto WebGL non si crea, rimuove il canvas e lancia
   `WebGLUnavailableError`, che l'interfaccia mostra come errore leggibile.
 - Risoluzione: `setHardwareScalingLevel(1 / pixelRatio(...))`, con densità massima 1,5 e 2,5 milioni
-  di pixel (`renderPolicy.ts`). Antialiasing 4× solo sotto densità 1,5.
+  di pixel. Antialiasing 4× solo sotto densità 1,5. Questi e gli altri valori grafici di questa sezione sono i
+  predefiniti di `graphicsSettings.ts`, modificabili dal pannello «Grafica».
 - **`canvasTabIndex = -1`**: Babylon per default dà al canvas `tabindex=1`, un valore positivo che
   lo porterebbe *prima* di tutti i controlli nell'ordine di tabulazione (lo smoke test lo ha
   rilevato: il primo Tab finiva sul canvas invece che su «Avvia»). Con −1 il canvas non entra

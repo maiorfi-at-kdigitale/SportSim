@@ -7,8 +7,9 @@ import { createSimActor, Simulation, STABILIZATION_MODE, type LocomotionMode, ty
 import type { TechniqueMode } from '../sim/technique';
 import type { MotionIntent } from '../locomotion/planarMotion';
 import { percentiles } from '../telemetry/telemetry';
-import { FrameLimiter, QualityGovernor } from '../view/renderPolicy';
-import { SceneView, WebGLUnavailableError } from '../view/sceneView';
+import { DEFAULT_GRAPHICS, GRAPHICS_KEYS, normalizeGraphics, type GraphicsSettings } from '../view/graphicsSettings';
+import { FrameLimiter, QualityGovernor, TARGET_FPS } from '../view/renderPolicy';
+import { SceneView, WebGLUnavailableError, type RenderStats, type SceneReferences } from '../view/sceneView';
 
 export interface RuntimeStatus extends Partial<SimulationStatus> {
   state: SimulationStatus['state'];
@@ -24,6 +25,9 @@ export interface RuntimeStatus extends Partial<SimulationStatus> {
   droppedTime: number;
   /** Qualità grafica ridotta automaticamente (0 = piena). */
   quality: number;
+  /** Impostazioni grafiche in uso (stesso oggetto finché non cambiano). */
+  graphics: GraphicsSettings;
+  render: RenderStats | null;
 }
 
 export interface FrameScheduler {
@@ -60,9 +64,15 @@ export class AppRuntime {
   private lastPublish = 0;
   /** Tempo di calcolo della fisica nell'ultimo frame [ms]. */
   private physicsMs = 0;
-  /** Riduce risoluzione e ombre se la GPU non regge; disattivabile (screenshot, misure). */
-  private readonly governor = new QualityGovernor();
-  adaptiveQuality = true;
+  private settings: GraphicsSettings = DEFAULT_GRAPHICS;
+  /** Riduce risoluzione e ombre se la GPU non regge; disattivabile dalle impostazioni grafiche. */
+  private governor = new QualityGovernor();
+  /** Cadenza del ciclo di frame e, se il limite scelto è sotto 60, cadenza del solo disegno. */
+  private loopLimiter: FrameLimiter | null = new FrameLimiter();
+  private drawLimiter: FrameLimiter | null = null;
+  /** Tempo trascorso e fisica dall'ultimo fotogramma disegnato [ms]. */
+  private sinceDraw = { ms: 0, physicsMs: 0 };
+  private host: HTMLElement | null = null;
   /** Orologio del tempo di calcolo [ms] (sostituibile nei test). */
   now = () => performance.now();
   private lastState: string | null = null;
@@ -126,17 +136,10 @@ export class AppRuntime {
       return;
     }
     try {
-      this.view = new SceneView(host, this.sim.engine, {
-        nominalTargetZ: this.sim.nominalTargetZ,
-        targetMaxDeviation: this.config.palleggio.params.target.maxDeviation,
-        headReferenceZ: this.sim.headReferenceZ,
-        axis: this.sim.axis,
-      });
+      this.host = host;
+      this.view = this.createView(host, this.sim);
     } catch (e) {
-      this.fatalError =
-        e instanceof WebGLUnavailableError
-          ? `WebGL non disponibile: impossibile disegnare la scena (${e.message}).`
-          : `Errore del renderer: ${errMsg(e)}`;
+      this.fatalError = rendererError(e);
     }
     this.loadingMessage = null;
     document.addEventListener('visibilitychange', this.onVisibility);
@@ -144,14 +147,76 @@ export class AppRuntime {
     this.publish(true);
   }
 
+  private createView(host: HTMLElement, sim: Simulation): SceneView {
+    const refs: SceneReferences = {
+      nominalTargetZ: sim.nominalTargetZ,
+      targetMaxDeviation: this.config.palleggio.params.target.maxDeviation,
+      headReferenceZ: sim.headReferenceZ,
+      axis: sim.axis,
+    };
+    return new SceneView(host, sim.engine, refs, this.settings);
+  }
+
+  /** Impostazioni grafiche in uso. */
+  get graphics(): GraphicsSettings {
+    return this.settings;
+  }
+
+  /**
+   * Cambia le impostazioni grafiche (anche solo alcune) mentre la scena è in funzione; i valori non validi sono
+   * ignorati. Simulazione e fisica non cambiano. Restituisce le impostazioni risultanti.
+   */
+  setGraphics(patch: Partial<GraphicsSettings>): GraphicsSettings {
+    const next = normalizeGraphics(patch, this.settings);
+    if (GRAPHICS_KEYS.every((k) => next[k] === this.settings[k])) return this.settings;
+    this.settings = next;
+    // Le scelte dell'utente si applicano per intero; l'eventuale riduzione automatica si rivaluta da capo.
+    const { fpsLimit } = next;
+    this.governor = new QualityGovernor(fpsLimit);
+    this.loopLimiter = fpsLimit === 0 ? null : new FrameLimiter(Math.max(TARGET_FPS, fpsLimit));
+    this.drawLimiter = fpsLimit > 0 && fpsLimit < TARGET_FPS ? new FrameLimiter(fpsLimit) : null;
+    try {
+      if (this.view && this.view.multisampled !== SceneView.wantsMultisampling(next)) this.recreateView();
+      else this.view?.applyGraphics(next);
+      this.view?.setQuality(0);
+    } catch (e) {
+      this.fatalError = rendererError(e);
+    }
+    this.requestPublish();
+    return next;
+  }
+
+  /** Nuovo contesto WebGL con la stessa inquadratura (serve solo per l'antialiasing 4×). */
+  private recreateView(): void {
+    const old = this.view!;
+    const { followAthlete, isSkeletonVisible } = old;
+    const camera = old.cameraView();
+    const anchor = old.followAnchor;
+    old.dispose();
+    this.view = null;
+    const view = this.createView(this.host!, this.sim!);
+    view.setCameraView(camera.position, camera.target);
+    view.followAnchor = anchor;
+    view.followAthlete = followAthlete;
+    view.setSkeletonVisible(isSkeletonVisible);
+    this.view = view;
+  }
+
+  get adaptiveQuality(): boolean {
+    return this.settings.adaptiveQuality;
+  }
+
+  set adaptiveQuality(on: boolean) {
+    this.setGraphics({ adaptiveQuality: on });
+  }
+
   private startFrameLoop(): void {
     if (this.frameHandle !== null) return;
     this.activeLoops++;
     // Sugli schermi oltre 60 Hz si salta l'intero frame: la fisica recupera al successivo (passo fisso).
-    const limiter = new FrameLimiter();
     const frame = (t: number) => {
       this.frameHandle = this.scheduler.request(frame);
-      if (limiter.accept(t)) this.onFrame(t);
+      if (!this.loopLimiter || this.loopLimiter.accept(t)) this.onFrame(t);
     };
     this.frameHandle = this.scheduler.request(frame);
   }
@@ -192,9 +257,13 @@ export class AppRuntime {
       this.view.setTeam(sim.playerCount > 1 ? sim.teamOverlay() : []);
     }
     // Conta solo i fotogrammi disegnati: a scena ferma non se ne disegnano.
-    if (this.view?.renderIfNeeded()) {
+    this.sinceDraw.ms += delta * 1000;
+    this.sinceDraw.physicsMs += lastPhysics;
+    if ((!this.drawLimiter || this.drawLimiter.accept(t)) && this.view?.renderIfNeeded()) {
       this.fpsFrames++;
-      if (this.adaptiveQuality && sim.state === 'running') this.view.setQuality(this.governor.sample(delta * 1000, lastPhysics));
+      const { ms, physicsMs } = this.sinceDraw;
+      this.sinceDraw = { ms: 0, physicsMs: 0 };
+      if (this.adaptiveQuality && sim.state === 'running') this.view.setQuality(this.governor.sample(ms, physicsMs));
     }
     if (t - this.fpsT0 >= 1000) {
       this.fps = (this.fpsFrames * 1000) / (t - this.fpsT0);
@@ -306,6 +375,8 @@ export class AppRuntime {
       stabilization: STABILIZATION_MODE,
       status: s.status(),
       fps: this.fps,
+      graphics: this.settings,
+      render: this.view?.stats() ?? null,
       userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : 'n/d',
     });
   }
@@ -335,6 +406,8 @@ export class AppRuntime {
       stabilization: STABILIZATION_MODE,
       droppedTime: this.acc.droppedTime,
       quality: this.view?.quality ?? 0,
+      graphics: this.settings,
+      render: this.view?.stats() ?? null,
     });
   }
 
@@ -351,6 +424,12 @@ export class AppRuntime {
     else this.actor.stop();
     this.sim = null;
   }
+}
+
+function rendererError(e: unknown): string {
+  return e instanceof WebGLUnavailableError
+    ? `WebGL non disponibile: impossibile disegnare la scena (${e.message}).`
+    : `Errore del renderer: ${errMsg(e)}`;
 }
 
 function errMsg(e: unknown): string {

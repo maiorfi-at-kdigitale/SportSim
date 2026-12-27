@@ -8,10 +8,14 @@ import { playerColor } from '../src/view/playerColors';
 import {
   PLANAR_MAP,
   bake,
+  bakeNormals,
+  bodyRelief,
   detectSurfaceMap,
   inBodyFrame,
   torsoShader,
   upperArmShader,
+  floorRelief,
+  volleyballRelief,
   volleyballShader,
   type SurfaceShader,
   type TexelOut,
@@ -237,5 +241,29 @@ describe('pallone da pallavolo', () => {
     volleyballShader(Math.atan(1 / 3), 0.5, o);
     expect(o.r).toBeLessThan(panel - 0.2);
     expect(bake(64, 32, PLANAR_MAP, volleyballShader).length).toBe(64 * 32 * 4);
+  });
+});
+
+describe('rilievo (normal map)', () => {
+  /** Inclinazione massima della normale rispetto alla superficie, da 0 a 1. */
+  const tilt = (image: Uint8Array) => {
+    let most = 0;
+    for (let k = 0; k < image.length; k += 4) most = Math.max(most, Math.hypot(image[k] - 128, image[k + 1] - 128) / 127);
+    return most;
+  };
+
+  it('superficie liscia: normali verticali; pendenza: normale inclinata dal lato opposto alla salita', () => {
+    expect(tilt(bakeNormals(16, 8, PLANAR_MAP, () => 3, [100, 100]))).toBeLessThan(0.01);
+    const image = bakeNormals(8, 8, PLANAR_MAP, (_lon, s) => s * 100, [100, 100]); // 45° lungo v
+    const k = (4 * 8 + 4) * 4;
+    expect(image[k] / 255).toBeCloseTo(0.5, 1);
+    expect(image[k + 1] / 255).toBeCloseTo(0.5 - Math.SQRT1_2 / 2, 1);
+  });
+
+  it('pallone, parquet e tessuti hanno rilievo; le mani no', () => {
+    expect(tilt(bakeNormals(256, 128, PLANAR_MAP, volleyballRelief, [660, 330]))).toBeGreaterThan(0.1);
+    expect(tilt(bakeNormals(512, 512, PLANAR_MAP, floorRelief, [2000, 2000]))).toBeGreaterThan(0.05);
+    expect(tilt(bakeNormals(512, 64, PLANAR_MAP, bodyRelief('g_tronco')!, [817, 560]))).toBeGreaterThan(0.05);
+    expect(bodyRelief('g_mano_sx')).toBeNull();
   });
 });
