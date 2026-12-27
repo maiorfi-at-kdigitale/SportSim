@@ -5,7 +5,7 @@ const GAITS: Record<string, string> = {
   turning: 'Rotazione / ri-orientamento',
   running: 'Corsa',
   braking: 'Frenata',
-  jumping: 'Salto del fondamentale',
+  jumping: 'Gambe del fondamentale (salto o piegata)',
 };
 const SUPPORTS: Record<string, string> = {
   doubleSupport: 'doppio appoggio',
@@ -16,7 +16,7 @@ const SUPPORTS: Record<string, string> = {
 
 /** Testi dell'interfaccia. Italiano predefinito; le chiavi permettono altre lingue in futuro. */
 export const it = {
-  title: 'Corsa, inseguimento, palleggio e passaggi — Babylon.js + MuJoCo + XState',
+  title: 'Corsa, inseguimento, palleggio, bagher e passaggi — Babylon.js + MuJoCo + XState',
   subtitle: 'Dimostrazione meccanica controllata, non modello clinico',
   controls: 'Controlli',
   start: 'Avvia',
@@ -56,6 +56,22 @@ export const it = {
   gaze: 'Sguardo verso il pallone (IK)',
   gazeStates: { ok: 'realizzabile', limit: 'al limite del collo', off: 'non richiesto (riposo)' },
   selfContacts: 'Contatti tra segmenti del corpo',
+  // --- Scelta del fondamentale ---
+  technique: 'Fondamentale di ricezione',
+  techniqueModes: { auto: 'Automatico (palleggio o bagher)', palleggio: 'Solo palleggio', bagher: 'Solo bagher' } as Record<string, string>,
+  techniqueHint: 'In automatico si preferisce il palleggio sulle palle alte e centrate e il bagher su quelle basse, veloci, radenti o irraggiungibili in palleggio. La scelta vale dalla ricezione successiva; un gesto non eseguibile viene sostituito dall\'altro.',
+  techniqueNow: 'Ricezione in corso',
+  techniqueNames: { palleggio: 'Palleggio', bagher: 'Bagher' } as Record<string, string>,
+  receptionClasses: {
+    highCentered: 'palla alta e centrata',
+    offCenter: 'palla alta decentrata',
+    low: 'palla bassa',
+    fast: 'palla veloce',
+    flat: 'palla radente',
+    palleggioUnreachable: 'non raggiungibile in palleggio',
+    bagherUnreachable: 'non raggiungibile in bagher',
+  } as Record<string, string>,
+  techniqueCounts: 'Palleggi / bagher eseguiti',
   // --- Squadra: più uomini in cerchio e passaggi ---
   team: 'Squadra',
   playerCount: 'Numero di uomini',
@@ -162,6 +178,11 @@ export const it = {
     contact: 'Contatto (frenata)',
     push: 'Spinta',
     release: 'Rilascio',
+    platform: 'Bagher: mani giunte, piano degli avambracci',
+    crouch: 'Bagher: piegata sotto il pallone',
+    strike: 'Bagher: estensione di gambe e spalle',
+    impact: 'Bagher: rimbalzo sul piano',
+    follow: 'Bagher: accompagnamento',
   } as Record<string, string>,
   ballPhases: {
     rising: 'In salita',
@@ -196,7 +217,7 @@ export const it = {
     turning: 'turning · rotazione / ri-orientamento',
     'running.locomotion.running': 'running · corsa',
     braking: 'braking · frenata',
-    jumping: 'jumping · salto del fondamentale',
+    jumping: 'jumping · gambe del fondamentale',
     doubleSupport: 'doubleSupport · doppio appoggio',
     leftStance: 'leftStance · appoggio sinistro',
     rightStance: 'rightStance · appoggio destro',
@@ -217,6 +238,11 @@ export const it = {
     contact: 'contact · frenata',
     push: 'push · spinta',
     release: 'release · rilascio',
+    platform: 'platform · bagher, mani giunte',
+    crouch: 'crouch · bagher, piegata',
+    strike: 'strike · bagher, colpo',
+    impact: 'impact · bagher, rimbalzo sul piano',
+    follow: 'follow · bagher, accompagnamento',
     recovery: 'recovery · pallone perso',
     dropping: 'dropping · caduta fisica',
     grounded: 'grounded · a terra',

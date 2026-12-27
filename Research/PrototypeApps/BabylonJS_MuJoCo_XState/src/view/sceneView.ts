@@ -378,6 +378,8 @@ export class SceneView {
       const fullName = mj.mj_id2name(m, mj.mjtObj.mjOBJ_GEOM.value, g) ?? `geom${g}`;
       // Nel modello di squadra i geom degli uomini 2…N hanno il prefisso `u{k}_`: stessa pelle dell'uomo 1.
       const name = fullName.replace(/^u\d+_/, '');
+      // Superficie di contatto del bagher: coincide con gli avambracci già disegnati.
+      if (name.startsWith('g_piano')) continue;
       const athlete = this.engine.bodyAthlete?.[geomBody[g]] ?? -1;
       let mesh: Mesh;
       if (type[g] === GEOM_PLANE && this.floorMesh) {

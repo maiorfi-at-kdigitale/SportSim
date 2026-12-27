@@ -4,6 +4,7 @@ import { DEFAULT_CONFIG, type SimulationConfig } from '../model/config';
 import type { simMachine } from '../machine/simMachine';
 import { FixedStepAccumulator } from '../sim/fixedStep';
 import { createSimActor, Simulation, STABILIZATION_MODE, type LocomotionMode, type SimulationStatus } from '../sim/simulation';
+import type { TechniqueMode } from '../sim/technique';
 import type { MotionIntent } from '../locomotion/planarMotion';
 import { percentiles } from '../telemetry/telemetry';
 import { SceneView, WebGLUnavailableError } from '../view/sceneView';
@@ -144,7 +145,7 @@ export class AppRuntime {
       const focus = sim.focusPlayer;
       const ic = focus.interceptPlan;
       this.view.setMotion({
-        idealPoint: focus.controller.axis,
+        idealPoint: sim.idealPointOf(focus),
         body: sim.root.measuredPose(),
         catchPoint: ic?.catchPoint ?? null,
         bodyTarget: ic?.bodyTarget ?? null,
@@ -219,6 +220,12 @@ export class AppRuntime {
     this.requestPublish();
   }
 
+  /** Scelta del fondamentale: automatica (predefinita), solo palleggio o solo bagher, dalla ricezione successiva. */
+  setTechniqueMode(mode: TechniqueMode): void {
+    this.sim?.setTechniqueMode(mode);
+    this.requestPublish();
+  }
+
   /** Scenario verificabile: il prossimo rilancio riceve una deriva che rende la palla irraggiungibile. */
   forceUnreachable(): void {
     this.sim?.forceUnreachable(1);
@@ -255,6 +262,8 @@ export class AppRuntime {
       playerCount: s.playerCount,
       passes: { total: s.passes, toOthers: s.passesToOthers, receivedByDestination: s.receivedByDestination },
       receptions: s.receptions,
+      techniqueMode: s.techniqueMode,
+      techniqueCounts: s.techniqueCounts,
       stabilization: STABILIZATION_MODE,
       status: s.status(),
       fps: this.fps,

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { MainModule } from '@mujoco/mujoco';
-import { loadSolver, MODEL_XML } from './helpers';
+import { loadSolver, MODEL_XML, PALLEGGIO_ONLY } from './helpers';
 import { PhysicsEngine } from '../src/physics/engine';
 import { derivePalleggio } from '../src/fundamentals/palleggio';
 import { DEFAULT_CONFIG } from '../src/model/config';
@@ -218,7 +218,7 @@ describe('dinamica reale', () => {
 
 describe('simulazione completa con solver reale', () => {
   it('palleggio: rilanci consecutivi nei limiti, nessuna assistenza in volo, limiti articolari rispettati', () => {
-    const sim = new Simulation(mj, MODEL_XML);
+    const sim = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY);
     const e = sim.engine;
     const m = e.model;
     const range = Float64Array.from(m.jnt_range as Float64Array);
@@ -289,7 +289,7 @@ describe('simulazione completa con solver reale', () => {
   });
 
   it('pausa ferma il tempo; reset ripetuto riporta allo stesso stato iniziale (determinismo)', () => {
-    const sim = new Simulation(mj, MODEL_XML);
+    const sim = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY);
     const run = (n: number) => {
       for (let i = 0; i < n; i++) sim.tick();
       return { t: sim.engine.time, p: sim.engine.ballPosition(), q: Array.from(sim.engine.qpos()) };
@@ -319,7 +319,7 @@ describe('simulazione completa con solver reale', () => {
 
   it('pallone perso: recupero senza arresto né reset occulto; target irraggiungibile ferma; timeout = palla persa', () => {
     // Pallone lasciato cadere troppo lontano per essere raggiunto in tempo -> perso, a terra, nuova palla.
-    const miss = new Simulation(mj, MODEL_XML);
+    const miss = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY);
     miss.engine.qpos()[miss.engine.ballQposAdr] = 1.6;
     mj.mj_forward(miss.engine.model, miss.engine.data);
     miss.start();
@@ -339,7 +339,7 @@ describe('simulazione completa con solver reale', () => {
     miss.dispose();
 
     // Variante del fondamentale (target ~ 19,8 m, +1 m): oltre la velocità massima di rilascio.
-    const cfg = { ...DEFAULT_CONFIG, palleggio: derivePalleggio({ params: { target: { headMultiple: 10 } } }) };
+    const cfg = { ...PALLEGGIO_ONLY, palleggio: derivePalleggio({ params: { target: { headMultiple: 10 } } }) };
     const far = new Simulation(mj, MODEL_XML, cfg);
     far.start();
     expect(far.state).toBe('halted');
@@ -347,7 +347,7 @@ describe('simulazione completa con solver reale', () => {
     far.dispose();
 
     // Contatto oltre il timeout: rilancio fallito, la presa viene rilasciata e la palla è persa.
-    const cfg2 = { ...DEFAULT_CONFIG, palleggio: derivePalleggio({ params: { timing: { contactTimeout: 0.01 } } }) };
+    const cfg2 = { ...PALLEGGIO_ONLY, palleggio: derivePalleggio({ params: { timing: { contactTimeout: 0.01 } } }) };
     const slow = new Simulation(mj, MODEL_XML, cfg2);
     slow.start();
     for (let i = 0; i < 5000; i++) expect(slow.tick()).toBe(true);
@@ -358,7 +358,7 @@ describe('simulazione completa con solver reale', () => {
   });
 
   it('divergenza numerica -> stato error con diagnostica, simulazione arrestata', () => {
-    const sim = new Simulation(mj, MODEL_XML);
+    const sim = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY);
     sim.start();
     sim.tick();
     sim.engine.qvel()[0] = Number.POSITIVE_INFINITY;

@@ -6,7 +6,7 @@
   Filtri di collisione (collide se (contype1 & conaffinity2) || (contype2 & conaffinity1)):
     pavimento contype=1  conaffinity=22 -> piedi (2), pallone (4), segmenti del corpo (16)
     piedi     contype=18 conaffinity=16 -> pavimento, altri segmenti
-    pallone   contype=4  conaffinity=24 -> mani (8) e segmenti del corpo (16); col pavimento tramite <pair>
+    pallone   contype=4  conaffinity=56 -> mani (8), segmenti del corpo (16) e piano del bagher (32); col pavimento tramite <pair>
     palloni a terra (pallone_a_terra_N) contype=4 conaffinity=28 -> pavimento, mani, segmenti, pallone
               attivo e altri palloni a terra (4)
     mani      contype=24 conaffinity=16 -> pallone, altri segmenti (anche l'altra mano)
@@ -87,11 +87,19 @@
           </body>
         </body>
 
+        <!-- Adduzione orizzontale (spalla_add, asse verticale del tronco, positiva verso la linea mediana):
+             avvicina le braccia tese davanti al corpo per il bagher; tenuta a 0 nel palleggio e nella corsa.
+             Piano di rimbalzo del bagher (g_piano): faccia piatta 1,5 cm sopra l'avambraccio, superficie
+             equivalente dei due avambracci uniti (senza massa, senza attrito: la normale del piano governa
+             l'uscita del pallone). Tocca solo il pallone e solo quando il simulatore la attiva
+             (`setPlatform`) nelle fasi del bagher; il contype 32 qui serve a includerla nell'albero di collisione.
+             polso_dev: escursione positiva fino a 1,05 per giungere le mani davanti agli avambracci. -->
         <!-- Braccio sinistro (+Y). Ordine giunti: abduzione (asse X), flessione (asse -Y), rotazione (asse Z).
              Finecorsa dell'adduzione rigido come quello dei polsi (solreflimit 0,004 s): nelle frenate più
              energiche il vincolo di presa stringe i palmi verso l'interno e con il default (0,02 s) la
              spalla compenetrava il finecorsa fino a ~0,09 rad. -->
         <body name="omero_sx" pos="0 0.19 0.45">
+          <joint name="spalla_add_sx" axis="0 0 -1" range="-0.10 0.80"/>
           <joint name="spalla_abd_sx" axis="1 0 0" range="-0.50 1.60" solreflimit="0.004 1"/>
           <joint name="spalla_flex_sx" axis="0 -1 0" range="-0.80 3.10"/>
           <joint name="spalla_rot_sx" axis="0 0 1" range="-1.00 1.00"/>
@@ -99,9 +107,11 @@
           <body name="avambraccio_sx" pos="0 0 -0.30">
             <joint name="gomito_sx" axis="0 -1 0" range="0 2.60"/>
             <geom name="g_avambraccio_sx" class="segmento" type="capsule" fromto="0 0 0 0 0 -0.27" size="0.035" mass="1.3"/>
+            <geom name="g_piano_sx" type="box" pos="0.045 -0.060 -0.155" size="0.005 0.090 0.105" mass="0" contype="32" conaffinity="0"
+                  priority="2" condim="1" solref="-300000 -160" solimp="0.95 0.99 0.001"/>
             <body name="mano_sx" pos="0 0 -0.27">
               <joint name="polso_flex_sx" axis="0 -1 0" range="-1.60 1.20" armature="0.01" solreflimit="0.004 1"/>
-              <joint name="polso_dev_sx" axis="1 0 0" range="-0.40 0.40" armature="0.01" solreflimit="0.004 1"/>
+              <joint name="polso_dev_sx" axis="1 0 0" range="-0.40 1.05" armature="0.01" solreflimit="0.004 1"/>
               <!-- Mano orientata verso l'asse del corpo (posizione di palleggio): il palmo è spostato
                    di 0.09 m verso la linea mediana, così il braccio lavora nel piano sagittale. -->
               <geom name="g_dita_sx" class="segmento" type="capsule" fromto="0 0 0 0 -0.070 -0.05" size="0.022" mass="0.2"/>
@@ -114,6 +124,7 @@
 
         <!-- Braccio destro (-Y), speculare: asse di abduzione -X. -->
         <body name="omero_dx" pos="0 -0.19 0.45">
+          <joint name="spalla_add_dx" axis="0 0 1" range="-0.10 0.80"/>
           <joint name="spalla_abd_dx" axis="-1 0 0" range="-0.50 1.60" solreflimit="0.004 1"/>
           <joint name="spalla_flex_dx" axis="0 -1 0" range="-0.80 3.10"/>
           <joint name="spalla_rot_dx" axis="0 0 -1" range="-1.00 1.00"/>
@@ -121,9 +132,11 @@
           <body name="avambraccio_dx" pos="0 0 -0.30">
             <joint name="gomito_dx" axis="0 -1 0" range="0 2.60"/>
             <geom name="g_avambraccio_dx" class="segmento" type="capsule" fromto="0 0 0 0 0 -0.27" size="0.035" mass="1.3"/>
+            <geom name="g_piano_dx" type="box" pos="0.045 0.060 -0.155" size="0.005 0.090 0.105" mass="0" contype="32" conaffinity="0"
+                  priority="2" condim="1" solref="-300000 -160" solimp="0.95 0.99 0.001"/>
             <body name="mano_dx" pos="0 0 -0.27">
               <joint name="polso_flex_dx" axis="0 -1 0" range="-1.60 1.20" armature="0.01" solreflimit="0.004 1"/>
-              <joint name="polso_dev_dx" axis="-1 0 0" range="-0.40 0.40" armature="0.01" solreflimit="0.004 1"/>
+              <joint name="polso_dev_dx" axis="-1 0 0" range="-0.40 1.05" armature="0.01" solreflimit="0.004 1"/>
               <!-- Mano orientata verso l'asse del corpo (posizione di palleggio): il palmo è spostato
                    di 0.09 m verso la linea mediana, così il braccio lavora nel piano sagittale. -->
               <geom name="g_dita_dx" class="segmento" type="capsule" fromto="0 0 0 0 0.070 -0.05" size="0.022" mass="0.2"/>
@@ -176,7 +189,7 @@
     <body name="pallone" pos="0 0 3.0">
       <joint name="pallone_libero" type="free" damping="0" armature="0" limited="false"/>
       <geom name="g_pallone" type="sphere" size="0.105" mass="0.27" shellinertia="true"
-            contype="4" conaffinity="24" solref="0.01 1" solimp="0.9 0.99 0.001"/>
+            contype="4" conaffinity="56" solref="0.01 1" solimp="0.9 0.99 0.001"/>
       <site name="centro_pallone" pos="0 0 0" size="0.01"/>
     </body>
 
@@ -271,6 +284,7 @@
     <general name="a_lombare_lat" joint="lombare_lat" gainprm="12000" biasprm="0 -12000 -400" forcerange="-1500 1500"/>
     <general name="a_collo_flex" joint="collo_flex" gainprm="300" biasprm="0 -300 -15" forcerange="-80 80"/>
 
+    <general name="a_spalla_add_sx" joint="spalla_add_sx" gainprm="12000" biasprm="0 -12000 -400" forcerange="-600 600"/>
     <general name="a_spalla_abd_sx" joint="spalla_abd_sx" gainprm="3500" biasprm="0 -3500 -140" forcerange="-400 400"/>
     <general name="a_spalla_flex_sx" joint="spalla_flex_sx" gainprm="3500" biasprm="0 -3500 -140" forcerange="-400 400"/>
     <general name="a_spalla_rot_sx" joint="spalla_rot_sx" gainprm="2500" biasprm="0 -2500 -100" forcerange="-300 300"/>
@@ -278,6 +292,7 @@
     <general name="a_polso_flex_sx" joint="polso_flex_sx" gainprm="3000" biasprm="0 -3000 -60" forcerange="-300 300"/>
     <general name="a_polso_dev_sx" joint="polso_dev_sx" gainprm="3000" biasprm="0 -3000 -60" forcerange="-300 300"/>
 
+    <general name="a_spalla_add_dx" joint="spalla_add_dx" gainprm="12000" biasprm="0 -12000 -400" forcerange="-600 600"/>
     <general name="a_spalla_abd_dx" joint="spalla_abd_dx" gainprm="3500" biasprm="0 -3500 -140" forcerange="-400 400"/>
     <general name="a_spalla_flex_dx" joint="spalla_flex_dx" gainprm="3500" biasprm="0 -3500 -140" forcerange="-400 400"/>
     <general name="a_spalla_rot_dx" joint="spalla_rot_dx" gainprm="2500" biasprm="0 -2500 -100" forcerange="-300 300"/>

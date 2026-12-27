@@ -99,12 +99,16 @@ export interface BallEvent {
   time: number;
   generation: number;
   /** `retired`: la palla persa passa al deposito dei palloni a terra (`reason` = corpo che la continua). */
-  event: 'lost' | 'grounded' | 'retired' | 'respawned' | 'pass' | 'formation';
+  event: 'lost' | 'grounded' | 'retired' | 'respawned' | 'pass' | 'formation' | 'technique';
   reason?: string;
   /** Squadra: lanciatore e destinatario del rilancio (`pass`), numero di uomini (`formation`). */
   thrower?: number;
   destination?: number;
   players?: number;
+  /** Scelta del fondamentale (`technique`): ricevitore, gesto; `reason` = classe della ricezione. */
+  player?: number;
+  technique?: 'palleggio' | 'bagher';
+  probability?: number;
   position: { x: number; y: number; z: number };
 }
 
@@ -159,6 +163,8 @@ export interface CycleMetrics {
   thrower?: number;
   destination?: number | null;
   receiver?: number | null;
+  /** Fondamentale con cui è stato eseguito il rilancio che apre il ciclo. */
+  technique?: 'palleggio' | 'bagher';
 }
 
 export interface CycleInProgress {
@@ -186,6 +192,7 @@ export interface CycleInProgress {
   /** Squadra: lanciatore, destinatario e posa di tutti gli uomini al rilascio. */
   thrower?: number;
   destination?: number | null;
+  technique: 'palleggio' | 'bagher';
   bodiesAtRelease?: Record<number, { x: number; y: number }>;
 }
 

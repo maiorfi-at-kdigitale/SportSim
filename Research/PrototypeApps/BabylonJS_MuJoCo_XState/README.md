@@ -1,4 +1,4 @@
-# Prototipo: corsa, inseguimento, palleggio e passaggi in squadra (Babylon.js + MuJoCo + XState)
+# Prototipo: corsa, inseguimento, palleggio, bagher e passaggi in squadra (Babylon.js + MuJoCo + XState)
 
 > **Squadra in cerchio e passaggi casuali (KDP-67/68)**: il numero di uomini si cambia
 > dall'interfaccia (1–6, anche durante l'esecuzione). Gli uomini stanno su un cerchio di
@@ -66,7 +66,7 @@ npm run dev            # http://127.0.0.1:5174
 | --- | --- |
 | `npm run typecheck` | `vue-tsc --noEmit` su sorgenti, test e script |
 | `npm test` | Vitest: unità (moto generico nel piano, stato locomotorio deterministico: attesa senza deriva, soglia 4 km/h, otto direzioni con yaw ≠ 0, passi laterali e all'indietro, direzione locale in rotazione, allineamento prima della corsa, frenata/arrivo, reset/pausa, indipendenza tra atleti; intercettazione, deriva, IK della gamba, IK analitica e generica, target gaussiano, ring buffer, passo fisso, macchina XState con recupero e osservazioni di squadra, aggiornamento HUD per frame, viste MuJoCo in cache, texture procedurali, formazione, destinatario e ricevitore) + test con il solver reale (passo misurato nel solver: slittamento del piede in attesa, camminata a 4 km/h in 5 direzioni, rotazione, corsa e frenata; locomozione fisica, palleggio con deriva, recupero del pallone, squadra: passaggi fra uomini diversi, un solo ricevitore, presa esclusiva, cambi di N e ciclo di vita) |
-| `npm run validate` | 5 s di riscaldamento + 60 s simulati con il solver reale → `validation/results.json`; direzioni e rotazione manuali, palleggio con yaw ≠ 0, 60 s con 4 palle perse → `validation/locomotion.json`; squadra: 60 s per N = 2…6 e cambi dinamici di N → `validation/team.json`; passo nel solver (8 scenari, slittamento, appoggi, postura) → `validation/gait.json` |
+| `npm run validate` | 5 s di riscaldamento + 60 s simulati con il solver reale → `validation/results.json`; direzioni e rotazione manuali, palleggio con yaw ≠ 0, 60 s con 4 palle perse → `validation/locomotion.json`; squadra: 60 s per N = 2…6 e cambi dinamici di N → `validation/team.json`; passo nel solver (8 scenari, slittamento, appoggi, postura) → `validation/gait.json`; bagher e scelta automatica, 1 e 4 uomini → `validation/bagher.json` |
 | `npm run build` | typecheck + build di produzione in `dist/` |
 | `npm run preview` | serve `dist/` su http://127.0.0.1:4174 |
 | `npm run smoke` | smoke test in Chromium reale (Playwright) sulla build → `validation/smoke.json` + screenshot |
@@ -146,6 +146,9 @@ src/
   model/config.ts         SimulationConfig tipizzata + releaseSpeed()
   fundamentals/contract.ts contratto generico di un fondamentale: storyboard di fasi, intenzioni, avanzamento, varianti
   fundamentals/palleggio.ts definizione del palleggio (fasi, posture, ricezione, colpo, tempi), immutabile (PALLEGGIO.md)
+  fundamentals/bagher.ts    definizione del bagher (piano degli avambracci, piegata, colpo), immutabile (BAGHER.md)
+  controller/platform.ts   piano del bagher: geometria di avambracci e spalle, rimbalzo, profilo del colpo
+  sim/technique.ts         scelta palleggio/bagher, una per ricezione, casuale e riproducibile
   fundamentals/adapters.ts adattatori del palleggio verso statechart, locomozione e inseguimento
   physics/engine.ts       PhysicsEngine: init modello, passo, contatti, attuazione, presa, snapshot, dispose
   locomotion/planarMotion.ts moto generico di un corpo nel piano (contratti, limiti, politiche; senza Babylon/MuJoCo)
@@ -214,6 +217,7 @@ sim
       ├─ free                                 ∥ pallone libero
       │  ├─ ball: rising → falling            balistica (apice: vz < 0)
       │  └─ arms: lowering → rest → raising → load → anticipate … land   (palleggio in salto, PALLEGGIO.md)
+      │           oppure platform → crouch → strike → (handling.impact) → follow   (bagher, BAGHER.md)
       ├─ handling: contact → push → release   pallone nelle mani
       └─ recovery: dropping → grounded → respawn   pallone perso (vedi LOCOMOZIONE.md)
 ```

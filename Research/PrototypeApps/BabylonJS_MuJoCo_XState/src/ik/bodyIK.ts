@@ -24,6 +24,8 @@ import { BufferView, FieldViews } from '../physics/views';
 export const JOINT_GROUPS: Record<string, readonly string[]> = {
   /** Root del bacino (stabilizzazione assistita): esclusi dai giunti liberi di default dell'IK. */
   bacino: ['root_x', 'root_y', 'root_z', 'root_yaw'],
+  /** Adduzione orizzontale delle braccia, usata solo dal piano del bagher (IK analitica): esclusa di default. */
+  spalle: ['spalla_add_sx', 'spalla_add_dx'],
   schiena: ['lombare_flex', 'lombare_lat'],
   collo: ['collo_flex'],
   braccio_sx: ['spalla_abd_sx', 'spalla_flex_sx', 'spalla_rot_sx', 'gomito_sx', 'polso_flex_sx', 'polso_dev_sx'],
@@ -673,9 +675,9 @@ export class BodyIK {
         return d;
       });
     }
-    // Default: giunti attuati sulle catene dei nodi, escluso il bacino (stabilizzazione dichiarata).
+    // Default: giunti attuati sulle catene dei nodi, esclusi bacino (stabilizzazione dichiarata) e adduzione delle spalle.
     return [...this.dofs.values()].filter(
-      (d) => d.actuator && !JOINT_GROUPS.bacino.includes(d.joint) && bodies.some((b) => this.moves(d, b)),
+      (d) => d.actuator && !JOINT_GROUPS.bacino.includes(d.joint) && !JOINT_GROUPS.spalle.includes(d.joint) && bodies.some((b) => this.moves(d, b)),
     );
   }
 

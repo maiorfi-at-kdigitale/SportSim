@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { MainModule } from '@mujoco/mujoco';
-import { loadSolver, MODEL_XML } from './helpers';
+import { loadSolver, MODEL_XML, PALLEGGIO_ONLY } from './helpers';
 import { blendDuration, validateFundamental } from '../src/fundamentals/contract';
 import {
   derivePalleggio,
@@ -146,7 +146,7 @@ const obs = (o: Partial<TickObservation>): TickObservation => ({
 
 /** Attore reale (`createSimActor`) per una definizione, avviato e in `running`. */
 function actorFor(def: PalleggioDefinition = PALLEGGIO) {
-  const a = createSimActor({ ...DEFAULT_CONFIG, palleggio: def });
+  const a = createSimActor({ ...PALLEGGIO_ONLY, palleggio: def });
   a.send({ type: 'LOADED' });
   a.send({ type: 'START' });
   let t = 0;
@@ -302,7 +302,7 @@ describe('statechart compilata dallo storyboard (attore)', () => {
     // Definizione costruita a mano senza `derivePalleggio`: la statechart la rifiuta comunque.
     const manual = { ...PALLEGGIO, initial: 'push' } as PalleggioDefinition;
     expect(() => createSimMachine(manual)).toThrow(/non supportato dalla statechart/);
-    expect(() => createSimActor({ ...DEFAULT_CONFIG, palleggio: manual })).toThrow(/fase iniziale «push»/);
+    expect(() => createSimActor({ ...PALLEGGIO_ONLY, palleggio: manual })).toThrow(/fase iniziale «push»/);
     // Uscita dopo il rilascio verso una fase libera diversa: supportata e compilata nella statechart.
     const toRest = actorFor(derivePalleggio({ phases: { release: { advance: [{ to: 'rest', when: ev('noHandBall') }] } } }));
     toRest.tick({ handBall: true, ballVz: -3 });
@@ -508,17 +508,17 @@ describe('simulazione con il solver', () => {
     };
     // Salto (base): tronco quasi verticale al contatto; sul posto: inclinato di backLean (0,18 rad).
     const base = leanAt(DEFAULT_CONFIG);
-    const onPlace = leanAt({ ...DEFAULT_CONFIG, palleggio: SUL_POSTO });
-    const deeper = leanAt({ ...DEFAULT_CONFIG, palleggio: derivePalleggio({ params: { posture: { aerialLean: 0.15 } } }) });
+    const onPlace = leanAt({ ...PALLEGGIO_ONLY, palleggio: SUL_POSTO });
+    const deeper = leanAt({ ...PALLEGGIO_ONLY, palleggio: derivePalleggio({ params: { posture: { aerialLean: 0.15 } } }) });
     expect(Math.abs(base)).toBeLessThan(0.07);
     expect(onPlace).toBeCloseTo(-0.18, 1);
     expect(deeper).toBeCloseTo(-0.15, 1);
   });
 
   it('variante dei tempi: la risalita più breve cambia l\'esecuzione senza perdere il pallone', () => {
-    const a = new Simulation(mj, MODEL_XML);
+    const a = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY);
     const b = new Simulation(mj, MODEL_XML, {
-      ...DEFAULT_CONFIG,
+      ...PALLEGGIO_ONLY,
       palleggio: derivePalleggio({ params: { timing: { raiseDuration: 0.35 } } }),
     });
     a.start();
@@ -532,7 +532,7 @@ describe('simulazione con il solver', () => {
 
   it('fase iniziale e avanzamenti della variante consumati dalla simulazione completa', () => {
     // Avvio a riposo: le braccia risalgono solo con l'impatto imminente, il palleggio prosegue.
-    const sim = new Simulation(mj, MODEL_XML, { ...DEFAULT_CONFIG, palleggio: derivePalleggio({ initial: 'rest' }) });
+    const sim = new Simulation(mj, MODEL_XML, { ...PALLEGGIO_ONLY, palleggio: derivePalleggio({ initial: 'rest' }) });
     sim.start();
     expect(sim.status().phase).toBe('rest');
     const seen = new Set<string>();
@@ -547,7 +547,7 @@ describe('simulazione con il solver', () => {
     // Riposo senza risalita: dopo il primo rilancio le braccia non tornano in ricezione, la palla è
     // persa e recuperata; nessun errore né presa senza contatto (sicurezza invariata).
     const stuck = new Simulation(mj, MODEL_XML, {
-      ...DEFAULT_CONFIG,
+      ...PALLEGGIO_ONLY,
       palleggio: derivePalleggio({ phases: { rest: { advance: [] } } }),
     });
     stuck.start();
@@ -564,7 +564,7 @@ describe('simulazione con il solver', () => {
   });
 
   it('isolamento tra atleti: definizioni immutabili, nessun oggetto di stato condiviso', () => {
-    const sim = new Simulation(mj, MODEL_XML, DEFAULT_CONFIG, undefined, { players: 3 });
+    const sim = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY, undefined, { players: 3 });
     sim.start();
     run(sim, 3000);
     const [p1, p2, p3] = sim.players;
@@ -596,11 +596,11 @@ describe('simulazione con il solver', () => {
   });
 
   it('reset deterministico: dopo il reset la simulazione ripete esattamente una partita nuova', () => {
-    const fresh = new Simulation(mj, MODEL_XML);
+    const fresh = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY);
     fresh.start();
     const ref = run(fresh, 2500);
     fresh.dispose();
-    const sim = new Simulation(mj, MODEL_XML);
+    const sim = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY);
     sim.start();
     run(sim, 1700); // a metà di un ciclo
     sim.reset();

@@ -42,6 +42,8 @@ export interface ContactObservation {
   handBallCount: number;
   /** Contatti mani-pallone per atleta (indice in `PhysicsEngine.athletes`). */
   handBallBy?: number[];
+  /** Contatti tra il piano degli avambracci (bagher) e il pallone, per atleta. */
+  platformBallBy?: number[];
   ballFloor: boolean;
   /** Forza totale (mondo) esercitata dalle mani sul pallone [N]. */
   handForceOnBall: Vec3;
@@ -58,6 +60,8 @@ export interface AthleteBinding {
   prefix: string;
   handGeomIds: ReadonlySet<number>;
   grip: { eqId: number; tendonId: number };
+  /** Piani degli avambracci (sinistro, destro) attivi solo nel bagher. */
+  platformGeomIds: readonly number[];
   headTopSiteId: number;
   rootBodyId: number;
 }
@@ -89,6 +93,9 @@ interface GeomContactParams {
   solimp: number[];
 }
 
+/** Bit di collisione del piano del bagher (vedi filtri in athlete.xml). */
+const PLATFORM_CONTYPE = 32;
+
 /**
  * Involucro del solver MuJoCo WASM: caricamento modello, passo fisso, contatti,
  * attuazione e snapshot. Tutti gli indici sono risolti per nome dal modello compilato.
@@ -109,6 +116,7 @@ export class PhysicsEngine {
   /** Indice dell'atleta proprietario di ogni corpo (-1: mondo, palloni). */
   readonly bodyAthlete: Int16Array;
   private readonly handAthlete = new Map<number, number>();
+  private readonly platformAthlete = new Map<number, number>();
   private readonly ballConaffinity: number;
   /** Vincolo di presa (equality sul tendine palmo-pallone-palmo), risolto per nome. */
   readonly grips: { eqId: number; tendonId: number }[];
@@ -175,11 +183,14 @@ export class PhysicsEngine {
       const rootBodyId = this.requireId(MJOBJ_BODY, `${prefix}bacino`);
       for (let b = 1; b < m.nbody; b++) for (let a = b; a > 0; a = parent[a]) if (a === rootBodyId) this.bodyAthlete[b] = index;
       const hands = [this.requireId(MJOBJ_GEOM, `${prefix}g_mano_sx`), this.requireId(MJOBJ_GEOM, `${prefix}g_mano_dx`)];
+      const platforms = [this.requireId(MJOBJ_GEOM, `${prefix}g_piano_sx`), this.requireId(MJOBJ_GEOM, `${prefix}g_piano_dx`)];
       for (const h of hands) this.handAthlete.set(h, index);
+      for (const h of platforms) this.platformAthlete.set(h, index);
       return {
         index,
         prefix,
         handGeomIds: new Set(hands),
+        platformGeomIds: platforms,
         grip: { eqId: this.requireId(MJOBJ_EQUALITY, `${prefix}presa`), tendonId: this.requireId(MJOBJ_TENDON, `${prefix}t_presa`) },
         headTopSiteId: this.requireId(MJOBJ_SITE, `${prefix}sommita_testa`),
         rootBodyId,
@@ -281,6 +292,7 @@ export class PhysicsEngine {
     for (const s of this.groundSlots) gravcomp[s.bodyId] = 1;
     this.groundActive = [];
     this.setBallLoose(false);
+    this.athletes?.forEach((_, i) => this.setPlatform(false, i));
     if (ballHeight !== undefined) this.dv.f64('qpos')[this.ballQposAdr + 2] = ballHeight;
     if (ballX !== undefined) this.dv.f64('qpos')[this.ballQposAdr] = ballX;
     if (ballY !== undefined) this.dv.f64('qpos')[this.ballQposAdr + 1] = ballY;
@@ -556,6 +568,19 @@ export class PhysicsEngine {
     return true;
   }
 
+  /**
+   * Attiva o disattiva il piano di rimbalzo del bagher dell'atleta `who`: collide solo con il pallone
+   * attivo (contype 32) e solo mentre lo storyboard tiene le mani giunte sotto la palla.
+   */
+  setPlatform(on: boolean, who = 0): void {
+    const contype = this.mv.i32('geom_contype');
+    for (const g of this.athletes[who].platformGeomIds) contype[g] = on ? PLATFORM_CONTYPE : 0;
+  }
+
+  platformActive(who = 0): boolean {
+    return this.mv.i32('geom_contype')[this.athletes[who].platformGeomIds[0]] !== 0;
+  }
+
   /** Il contatto mani-pallone è sospeso (presa attiva o appena rilasciata). */
   get handContactSuspended(): boolean {
     return this.mv.i32('geom_conaffinity')[this.ballGeomId] !== this.ballConaffinity;
@@ -662,6 +687,7 @@ export class PhysicsEngine {
       handForceOnBall: { x: 0, y: 0, z: 0 },
       samples: [],
       handBallBy: this.athletes.map(() => 0),
+      platformBallBy: this.athletes.map(() => 0),
     };
     if (d.ncon === 0) return obs;
     const contacts = d.contact;
@@ -684,6 +710,8 @@ export class PhysicsEngine {
         const other = ballIdx === 1 ? g2 : g1;
         if (other === this.floorGeomId) {
           obs.ballFloor = true;
+        } else if (this.platformAthlete.has(other)) {
+          obs.platformBallBy![this.platformAthlete.get(other)!]++;
         } else if (this.handGeomIds.has(other)) {
           obs.handBall = true;
           obs.handBallCount++;

@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { MainModule } from '@mujoco/mujoco';
-import { loadSolver, MODEL_XML } from './helpers';
+import { loadSolver, MODEL_XML, PALLEGGIO_ONLY } from './helpers';
 import { Simulation } from '../src/sim/simulation';
 import { isFreePhase } from '../src/machine/simMachine';
 import { bodyPointToWorld, wrapAngle, type MotionIntent } from '../src/locomotion/planarMotion';
@@ -26,7 +26,7 @@ const feetOnFloor = (sim: Simulation) =>
 
 describe('locomozione con il solver reale (adattatore MuJoCo del root)', () => {
   it('traslazione e rotazione fisiche: il corpo nel solver segue il riferimento, geometrie e contatti si spostano', () => {
-    const sim = new Simulation(mj, MODEL_XML);
+    const sim = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY);
     const e = sim.engine;
     const head = e.bodyId('testa');
     sim.start();
@@ -73,7 +73,7 @@ describe('locomozione con il solver reale (adattatore MuJoCo del root)', () => {
   });
 
   it('palleggio automatico: deriva casuale reale, inseguimento, contatto mani-pallone, nessuna assistenza in volo', () => {
-    const sim = new Simulation(mj, MODEL_XML);
+    const sim = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY);
     const e = sim.engine;
     const g = (e.model.opt.gravity as Float64Array)[2];
     let maxBallisticErr = 0;

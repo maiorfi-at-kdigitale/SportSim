@@ -4,7 +4,7 @@
 import { createHash } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { MainModule } from '@mujoco/mujoco';
-import { loadSolver, MODEL_XML } from './helpers';
+import { loadSolver, MODEL_XML, PALLEGGIO_ONLY } from './helpers';
 import { derivePalleggio, PALLEGGIO, palleggioJump, palleggioSulPosto, type PalleggioDefinition } from '../src/fundamentals/palleggio';
 import { jumpAt, jumpDuration, jumpProfile, standHipHeight } from '../src/controller/jump';
 import { HIP_HEIGHT0 } from '../src/controller/gait';
@@ -245,7 +245,7 @@ function observe(sim: Simulation, seconds: number, who = 0) {
 
 describe('palleggio in salto nel solver', () => {
   it('ogni contatto reale avviene in volo, con il corpo elevato e il tronco quasi verticale', () => {
-    const sim = new Simulation(mj, MODEL_XML);
+    const sim = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY);
     sim.start();
     const o = observe(sim, 12);
     expect(sim.status().losses).toBe(0);
@@ -277,7 +277,7 @@ describe('palleggio in salto nel solver', () => {
 
   it('ripetizioni ravvicinate (palla bassa): mani alte tra un contatto e l\'altro, ogni contatto in volo', () => {
     const close = derivePalleggio({ params: { target: { headMultiple: 0.7, sigma: 0.05, maxDeviation: 0.1 } } });
-    const sim = new Simulation(mj, MODEL_XML, { ...DEFAULT_CONFIG, palleggio: close });
+    const sim = new Simulation(mj, MODEL_XML, { ...PALLEGGIO_ONLY, palleggio: close });
     sim.start();
     const o = observe(sim, 12);
     expect(sim.status().losses).toBe(0);
@@ -296,7 +296,7 @@ describe('palleggio in salto nel solver', () => {
 
   it('varianti consumate: volo più lungo → elevazione misurata maggiore; sul posto → nessun salto', () => {
     const maxZ = (def: PalleggioDefinition) => {
-      const sim = new Simulation(mj, MODEL_XML, { ...DEFAULT_CONFIG, palleggio: def });
+      const sim = new Simulation(mj, MODEL_XML, { ...PALLEGGIO_ONLY, palleggio: def });
       sim.start();
       const o = observe(sim, 5);
       expect(sim.status().losses).toBe(0);
@@ -320,11 +320,11 @@ describe('palleggio in salto nel solver', () => {
       }
       return h.digest('hex');
     };
-    const fresh = new Simulation(mj, MODEL_XML);
+    const fresh = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY);
     fresh.start();
     const ref = hash(fresh, 2500);
     fresh.dispose();
-    const sim = new Simulation(mj, MODEL_XML);
+    const sim = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY);
     sim.start();
     let n = 0;
     while (!sim.players[0].controller.airborne && n++ < 3000) sim.tick();
@@ -337,7 +337,7 @@ describe('palleggio in salto nel solver', () => {
   });
 
   it('squadra: salta solo chi riceve, gli altri restano in corsa; passaggi e ricezioni preservati', () => {
-    const sim = new Simulation(mj, MODEL_XML, DEFAULT_CONFIG, undefined, { players: 3 });
+    const sim = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY, undefined, { players: 3 });
     sim.start();
     let overlap = 0;
     const jumpedBy = new Set<number>();
@@ -364,7 +364,7 @@ describe('palleggio in salto nel solver', () => {
   });
 
   it('palla irraggiungibile: dopo l\'atterraggio l\'atleta corre, la palla persa è recuperata e il salto riprende', () => {
-    const sim = new Simulation(mj, MODEL_XML);
+    const sim = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY);
     sim.start();
     sim.forceUnreachable(1);
     const o = observe(sim, 9);
@@ -495,7 +495,7 @@ describe('estensione delle braccia nel palleggio in salto (KDP-73)', () => {
   });
 
   it('solver: gomiti flessi in preparazione e frenata, estesi sopra la testa a fine spinta e nell\'accompagnamento, senza ricolpire il pallone', () => {
-    const sim = new Simulation(mj, MODEL_XML);
+    const sim = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY);
     sim.start();
     const o = observeArms(sim, 12);
     expect(sim.status().losses).toBe(0);
@@ -526,7 +526,7 @@ describe('estensione delle braccia nel palleggio in salto (KDP-73)', () => {
 
   it('solver: l\'estensione è consumata dai parametri (followReach minore → gomiti più flessi; senza `follow` → nessuna estensione)', () => {
     const run = (def: PalleggioDefinition) => {
-      const sim = new Simulation(mj, MODEL_XML, { ...DEFAULT_CONFIG, palleggio: def });
+      const sim = new Simulation(mj, MODEL_XML, { ...PALLEGGIO_ONLY, palleggio: def });
       sim.start();
       const o = observeArms(sim, 6);
       expect(sim.status().losses).toBe(0);
@@ -552,7 +552,7 @@ describe('estensione delle braccia nel palleggio in salto (KDP-73)', () => {
     // rilanci (anche i passaggi) con le mani in estensione; passaggi e ricezioni preservati.
     let cycles = 0;
     for (const who of [0, 1, 2]) {
-      const team = new Simulation(mj, MODEL_XML, DEFAULT_CONFIG, undefined, { players: 3 });
+      const team = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY, undefined, { players: 3 });
       team.start();
       const o = observeArms(team, 9, who);
       expect(team.status().losses).toBe(0);
@@ -566,7 +566,7 @@ describe('estensione delle braccia nel palleggio in salto (KDP-73)', () => {
       team.dispose();
     }
     expect(cycles).toBeGreaterThanOrEqual(5);
-    const lost = new Simulation(mj, MODEL_XML);
+    const lost = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY);
     lost.start();
     lost.forceUnreachable(1);
     const l = observeArms(lost, 9);

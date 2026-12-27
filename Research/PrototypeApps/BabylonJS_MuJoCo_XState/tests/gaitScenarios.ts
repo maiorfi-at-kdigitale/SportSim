@@ -10,7 +10,7 @@ import type { MainModule } from '@mujoco/mujoco';
 import { Simulation } from '../src/sim/simulation';
 import type { MotionIntent } from '../src/locomotion/planarMotion';
 import { FootSlipMeter, type SlipReport } from './gaitMetrics';
-import { MODEL_XML } from './helpers';
+import { MODEL_XML, PALLEGGIO_ONLY } from './helpers';
 
 export interface GaitSegment {
   intent: MotionIntent;
@@ -52,7 +52,7 @@ export interface GaitResult {
 }
 
 export function runGaitScenario(mj: MainModule, sc: GaitScenario): GaitResult {
-  const sim = new Simulation(mj, MODEL_XML);
+  const sim = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY);
   const e = sim.engine;
   sim.start();
   sim.setLocomotionMode('manual');

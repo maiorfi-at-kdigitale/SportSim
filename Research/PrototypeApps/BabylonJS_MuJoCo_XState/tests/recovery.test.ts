@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { MainModule } from '@mujoco/mujoco';
-import { loadSolver, MODEL_XML } from './helpers';
+import { loadSolver, MODEL_XML, PALLEGGIO_ONLY } from './helpers';
 import { Simulation } from '../src/sim/simulation';
 import { recoveryPhase } from '../src/machine/simMachine';
 
@@ -24,7 +24,7 @@ function runUntil(sim: Simulation, until: () => boolean, maxSeconds: number, eac
 
 describe('recupero del pallone perso (solver reale)', () => {
   it('scenario irraggiungibile ripetuto: caduta fino al pavimento, nuova palla dall\'alto, il palleggio riprende', () => {
-    const sim = new Simulation(mj, MODEL_XML);
+    const sim = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY);
     const e = sim.engine;
     const r = sim.config.ball.radius;
     sim.start();
@@ -121,7 +121,7 @@ describe('recupero del pallone perso (solver reale)', () => {
     expect(st.fault).toBeNull();
     expect(sim.lostBallForceViolations).toBe(0);
     expect(sim.flightAssistViolations).toBe(0);
-    expect(sim.telemetry.ballEvents.toArray().map((b) => b.event)).toEqual([
+    expect(sim.telemetry.ballEvents.toArray().map((b) => b.event).filter((x) => x !== 'technique')).toEqual([
       'lost', 'grounded', 'retired', 'respawned', 'lost', 'grounded', 'retired', 'respawned',
     ]);
     // Due palle perse ancora nel mondo, ferme o in moto libero, oltre alla palla in gioco.
@@ -136,7 +136,7 @@ describe('recupero del pallone perso (solver reale)', () => {
     // `respawn` è atomico: la nuova palla è posta nello stesso tick in cui la macchina vi entra
     // (BALL_RESPAWNED), quindi la pausa si prova a palla persa in caduta, a terra e appena comparsa.
     const trace = (pauseInRecovery: boolean) => {
-      const sim = new Simulation(mj, MODEL_XML);
+      const sim = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY);
       sim.start();
       sim.forceUnreachable(1);
       const pausedIn = new Set<string>();
