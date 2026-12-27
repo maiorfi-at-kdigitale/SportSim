@@ -50,6 +50,13 @@ export interface BagherParams {
     wristClasp: number;
     /** Flessione dei polsi verso il basso (avambracci esposti) [rad]. */
     wristDown: number;
+    /**
+     * Inclinazione massima della testa verso il basso rispetto all'orizzonte [rad]: vicino all'impatto lo
+     * sguardo smette di inseguire il pallone fin sugli avambracci e il collo non si piega in avanti.
+     */
+    maxHeadDrop: number;
+    /** Ampiezza del raccordo graduale verso quel limite [rad]. */
+    headDropBlend: number;
   };
   legs: {
     /** Abbassamento del bacino all'istante dell'impatto [m]. */
@@ -179,7 +186,7 @@ const definition: BagherFundamental & { source: string } = {
       minSpeed: -0.5,
       maxSpeed: 5,
     },
-    posture: { trunkLean: 0.42, shoulderTilt: 0.6, wristClasp: 0.945, wristDown: 0.35 },
+    posture: { trunkLean: 0.42, shoulderTilt: 0.6, wristClasp: 0.945, wristDown: 0.35, maxHeadDrop: 0, headDropBlend: 0.12 },
     legs: { contactDepth: 0.15, endDepth: 0.03, speedShare: 0.45, maxLiftSpeed: 1.1, footHalfWidth: 0.17, footStagger: 0.07 },
     timing: {
       joinDuration: 0.35,
@@ -220,6 +227,7 @@ export function validateBagher(def: FundamentalShape): string[] {
   const p = def.params as unknown as BagherParams;
   if (!(p.platform.restitution > 0 && p.platform.restitution < 1)) errors.push(`restituzione fuori da (0, 1) (${p.platform.restitution})`);
   if (!(p.platform.minSpeed < p.platform.maxSpeed)) errors.push('limiti di velocità del piano incoerenti');
+  if (!(p.posture.headDropBlend > 0)) errors.push(`raccordo della testa non positivo (${p.posture.headDropBlend})`);
   for (const k of ['joinDuration', 'crouchDuration', 'strikeDuration', 'followDuration', 'brakeDuration'] as const) {
     if (!(p.timing[k] > 0)) errors.push(`tempo «${k}» non positivo`);
   }

@@ -1,6 +1,6 @@
 {
   "url": "http://127.0.0.1:4174/",
-  "startedAt": "2026-12-27T11:37:36.081Z",
+  "startedAt": "2026-12-27T12:54:22.691Z",
   "checks": {
     "wasmInitializedAndModelLoaded": true,
     "sceneCanvasVisible": true,
@@ -25,6 +25,11 @@
     "manualDirectionAndYaw": true,
     "backToAuto": true,
     "pauseFreezesTime": true,
+    "idleStopsDrawing": true,
+    "idleDragRedraws": true,
+    "idleWheelRedraws": true,
+    "idleSkeletonRedraws": true,
+    "idleResizeRedraws": true,
     "resumeAdvancesTime": true,
     "activeLoopsAfterResets": 1,
     "timeAfterReset": 0
@@ -38,11 +43,11 @@
   },
   "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/160.0.8195.19 Safari/537.36",
   "firstTabFocus": "BUTTON:Avvia",
-  "screenshotApexBallZ": 4.987474442062642,
+  "screenshotApexBallZ": 5.100889527291888,
   "screenshotTargetZ": 5.552100108677297,
   "screenshotArms": "Discesa a riposo",
-  "contactPhase": "Spinta",
-  "contactArmsHudWhilePaused": "Spinta",
+  "contactPhase": "Contatto (frenata)",
+  "contactArmsHudWhilePaused": "Contatto (frenata)",
   "contactLocomotionHudWhilePaused": "Gambe del fondamentale (salto o piegata) · volo",
   "gazeHudAtContact": "al limite del collo",
   "jump": {
@@ -88,47 +93,47 @@
     },
     "fineSpintaAccompagnamento": {
       "key": "fineSpintaAccompagnamento",
-      "time": 7.584,
+      "time": 5.802,
       "phase": "land",
       "jumpStage": "air",
       "feet": "none",
-      "rootZ": 0.0014,
-      "lumbar": -0.0345,
+      "rootZ": 0.0016,
+      "lumbar": -0.0337,
       "palmZ": [
         2.014,
         2.014
       ],
       "elbow": [
-        0.99,
-        0.99
+        0.996,
+        0.996
       ],
-      "headTopZ": 1.676,
-      "ballZ": 2.628,
+      "headTopZ": 1.677,
+      "ballZ": 2.669,
       "hudPhase": "Accompagnamento e atterraggio a braccia alte"
     },
     "atterraggio": {
       "key": "atterraggio",
-      "time": 9.268,
+      "time": 5.847,
       "phase": "land",
       "jumpStage": "land",
       "feet": "both",
-      "rootZ": -0.0506,
-      "lumbar": -0.0467,
+      "rootZ": -0.0505,
+      "lumbar": -0.0487,
       "palmZ": [
-        2.007,
-        2.007
+        2.008,
+        2.008
       ],
       "elbow": [
-        0.599,
-        0.599
+        0.596,
+        0.587
       ],
       "headTopZ": 1.613,
-      "ballZ": 2.883,
+      "ballZ": 3,
       "hudPhase": "Accompagnamento e atterraggio a braccia alte"
     }
   },
   "fpsObserved": 4,
-  "cyclesAfterRun": 6,
+  "cyclesAfterRun": 4,
   "stateTree": {
     "activeLeaves": [
       "● doubleSupport · doppio appoggio (attivo)",
@@ -142,12 +147,10 @@
     5.236,
     5.552,
     5.112,
-    5.557,
-    5.104,
-    4.62
+    5.557
   ],
   "locomotion": {
-    "hudPos": "x -0.62 m · y 0.73 m",
+    "hudPos": "x -0.39 m · y 0.61 m",
     "hudMode": "automatica (inseguimento)",
     "maxBodyTravel": 0.4148892296193206,
     "maxCatchOffset": 0.01800466443231008,
@@ -158,20 +161,20 @@
   "groundBallsAtShot": {
     "balls": [
       {
-        "x": 2.1764239439671416,
-        "y": -3.063430225296464,
-        "z": 2.9102237373278763
+        "x": 1.827809861370595,
+        "y": -3.300138828267631,
+        "z": 2.8325608569508978
       }
     ],
     "activeBall": {
-      "x": 0.5447074908736843,
-      "y": -1.5067970931003625,
+      "x": 0.3167910340065537,
+      "y": -1.4257587432304795,
       "z": 4.954320189999999
     },
     "athlete": {
-      "x": 0.5092697079484377,
-      "y": -1.4985101285715514,
-      "yaw": -0.6294676703031106
+      "x": 0.18258905270022932,
+      "y": -1.1954519961172239,
+      "yaw": -1.0654935605750597
     }
   },
   "recoveryHudLosses": "1 / 1",
@@ -186,14 +189,10 @@
       "technique",
       "technique",
       "technique",
-      "technique",
-      "technique",
-      "technique",
       "lost",
       "grounded",
       "retired",
       "respawned",
-      "technique",
       "technique",
       "technique"
     ],
@@ -203,9 +202,9 @@
         "name": "pallone_a_terra_1",
         "generation": 1,
         "position": {
-          "x": 4.056165990284754,
-          "y": -5.611041933409549,
-          "z": 0.10100881929735993
+          "x": 3.2549208701039603,
+          "y": -5.906370597620938,
+          "z": 0.3993728980415401
         }
       }
     ],
@@ -214,13 +213,13 @@
     ]
   },
   "manual": {
-    "dx": 1.1518985479170576,
-    "dy": 0.8720278206933904,
-    "dirDeg": 37.12700585703031,
-    "yawDeg": 90.58782959368995,
-    "hudYaw": "91°",
+    "dx": 1.1747282156030368,
+    "dy": 0.8799634826788616,
+    "dirDeg": 36.83608672120995,
+    "yawDeg": 89.19513077439217,
+    "hudYaw": "89°",
     "hudDirection": "37°"
   },
   "ok": true,
-  "finishedAt": "2026-12-27T11:42:21.847Z"
+  "finishedAt": "2026-12-27T12:58:54.387Z"
 }

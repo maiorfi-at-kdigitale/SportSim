@@ -29,6 +29,9 @@ di `v' − v`) e la velocità `u` del piano (`solveRebound`).
 - **Posizione** (`contactGeometry`): la palla si colpisce circa 0,6 m davanti al bacino e a 1,2–1,4 m di quota; è questo il
   punto che l'inseguimento porta sotto il pallone.
 - **Colpo** (`strikePose`): `u` è divisa fra estensione delle gambe e rotazione delle braccia attorno alle spalle.
+- **Testa**: lo sguardo segue il pallone, ma vicino all'impatto si ferma circa all'orizzonte
+  (`posture.maxHeadDrop`, con raccordo graduale `headDropBlend`), come nel video. Prima inseguiva la palla fin
+  sugli avambracci: la testa si chinava fino a 39°, ora resta entro circa 11°. Il limite vale solo per il bagher.
 - **Bersaglio**: in squadra il destinatario è estratto alla scelta del bagher, perché il piano va orientato prima
   dell'impatto. Da soli la palla torna sulla verticale del punto d'impatto, con un richiamo verso il centro.
 

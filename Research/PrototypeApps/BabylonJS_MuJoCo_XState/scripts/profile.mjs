@@ -178,6 +178,15 @@ try {
       return { drawCalls: info.render.calls, triangles: info.render.triangles, geometries: info.memory.geometries, canvas: `${v.renderer.domElement.width}×${v.renderer.domElement.height}` };
     }, RENDERER);
     const paused = await page.evaluate(() => window.__profPaused === true);
+    // A scena ferma l'app non disegna: per misurare il solo rendering si chiede ogni frame.
+    if (paused)
+      await page.evaluate(() => {
+        const draw = () => {
+          window.__runtime.view.invalidate?.();
+          requestAnimationFrame(draw);
+        };
+        draw();
+      });
     await page.evaluate(() => window.__runtime.reset());
     if (!paused) await page.evaluate(() => window.__runtime.start());
     await sleep(WARMUP * 1000);

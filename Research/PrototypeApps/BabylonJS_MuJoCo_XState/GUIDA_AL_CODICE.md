@@ -222,7 +222,8 @@ Babylon.js è un motore di grafica 3D su WebGL. Concetti usati:
 - **`Engine`**: possiede il contesto WebGL di un `<canvas>`. **`Scene`**: l'insieme di mesh,
   luci, camere e materiali; `scene.render()` disegna un frame. Il prototipo **non** usa
   `engine.runRenderLoop`: il ciclo di frame resta quello unico del runtime, che chiama
-  `view.render()`.
+  `view.renderIfNeeded()`: disegna solo se la simulazione, la camera o un comando hanno cambiato la
+  scena. Chi modifica la scena in un altro modo deve chiamare `view.invalidate()`.
 - **`Mesh`**: vertici (posizioni, normali, UV) + **materiale**. Le mesh si creano con i builder
   (`CreateCapsule`, `CreateSphere`, `CreateBox`, `CreateGround`, `CreateTorus`, …), importati
   da percorsi profondi (`@babylonjs/core/Meshes/Builders/...`) per non includere l'intera libreria.
@@ -282,6 +283,7 @@ src/
   telemetry/telemetry.ts    ring buffer, campioni, metriche per ciclo, export JSON
   app/runtime.ts            AppRuntime: requestAnimationFrame, collega sim, vista e UI
   view/sceneView.ts         SceneView: Babylon.js, sola lettura dal solver
+  view/renderPolicy.ts      limiti di risoluzione e di fotogrammi al secondo (carico GPU)
   view/textures.ts          texture procedurali (colore + normal map) del pallone, dell'atleta e del parquet
   ui/App.vue, StateTreeNode.vue, i18n/it.ts, style.css
 ```
@@ -869,6 +871,9 @@ e l'uomo guarda +X). Il collo:
 
 Il limite di estensione del collo nell'XML è −0,90 rad. Mentre il pallone è alto lo sguardo
 resta al limite, e il risultato lo dichiara (`limiteArticolare`).
+
+Nel bagher il pallone scende fin sotto il mento: lo sguardo è limitato da `s.headLimit`
+(`posture.maxHeadDrop` del bagher), così la testa resta circa all'orizzonte invece di chinarsi.
 
 ### 10.5 Bersagli dei palmi per fase
 

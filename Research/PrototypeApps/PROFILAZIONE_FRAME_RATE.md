@@ -6,6 +6,35 @@ Prima misura: 14 dicembre 2026, su `ThreeJS_MuJoCo_XState` e `BabylonJS_MuJoCo_X
 sezione [Dopo le correzioni](#dopo-le-correzioni-15-dicembre-2026). Il resto del documento descrive
 la misura iniziale.
 
+## Occupazione della GPU, versione Babylon (27 dicembre 2026)
+
+**Cause trovate e misure applicate** (`src/view/renderPolicy.ts`, `src/view/sceneView.ts`, `src/app/runtime.ts`).
+Simulazione e fisica non cambiano.
+
+| Causa | Prima | Ora |
+|---|---|---|
+| Scena ridisegnata anche da ferma (pronta o in pausa) | ogni frame, stesso carico della corsa | nessun disegno finché non si muove la camera o cambia qualcosa |
+| Schermi oltre 60 Hz | un disegno per ogni aggiornamento dello schermo | cadenza regolare, mai sotto 60: 120→60, 144→72, 240→60 |
+| Schermi ad alta densità | fino a 2 pixel per pixel CSS, con antialiasing 4× | massimo 1,5 e 3,2 milioni di pixel in totale |
+| Ombre sul pavimento | filtro 5×5 | filtro 3×3, bordo appena più netto |
+
+**Misure** (`npm run gpu-load`, Chromium con SwiftShader, finestra 1600×900; file `validation/gpu-load-*.json`).
+Il tempo del processo GPU qui è CPU: vale come confronto, **non è una misura su GPU reale**.
+
+| Scena | Processo GPU, s/s prima | dopo | Fotogrammi/s prima | dopo |
+|---|---:|---:|---:|---:|
+| Ferma, 1 uomo | 1,93 | **0** | 2,7 | 0 |
+| Ferma, 4 uomini | 1,93 | **0** | 1,0 | 0 |
+| In corsa, densità 2, 1 uomo | 1,91 | 1,71 | 1,6 | 4,2 |
+| In corsa, densità 2, 4 uomini | 1,86 | 1,75 | 0,7 | 2,0 |
+
+In corsa SwiftShader usa comunque tutta la CPU disponibile: il guadagno si legge nei fotogrammi. A densità 2 il
+canvas passa da 4,03 a 2,26 megapixel (−44 %). Il limite di frequenza è verificato solo con test automatici,
+perché questo ambiente non ha uno schermo oltre 60 Hz.
+
+**Cosa resta:** in un fotogramma il pavimento pesa circa il 30 % e le ombre circa il 15 % (misura in SwiftShader).
+Se la GPU reale resta troppo occupata, i passi successivi sono spegnere le ombre o la normal map del parquet.
+
 ## Dopo le correzioni (15 dicembre 2026)
 
 **Cosa è cambiato** (identico nelle due versioni; fisica, controllo, IK e macchina a stati invariati):
