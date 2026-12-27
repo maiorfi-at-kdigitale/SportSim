@@ -2,7 +2,7 @@
 // un solo ricevitore e presa esclusiva, cambi del numero di uomini e ciclo di vita delle risorse.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { MainModule } from '@mujoco/mujoco';
-import { loadSolver, MODEL_XML } from './helpers';
+import { loadSolver, MODEL_XML, PALLEGGIO_ONLY } from './helpers';
 import {
   formationRadius,
   formationSlots,
@@ -17,7 +17,6 @@ import { athletePrefix, buildTeamXml } from '../src/model/team';
 import { PhysicsEngine } from '../src/physics/engine';
 import { Simulation } from '../src/sim/simulation';
 import { AppRuntime, type FrameScheduler } from '../src/app/runtime';
-import { DEFAULT_CONFIG } from '../src/model/config';
 import { wrapAngle } from '../src/locomotion/planarMotion';
 
 let mj: MainModule;
@@ -183,7 +182,7 @@ describe('squadra nel solver reale', () => {
   afterAll(() => sim?.dispose());
 
   it('collocazione iniziale in formazione, attori e controllori indipendenti per uomo', () => {
-    sim = new Simulation(mj, MODEL_XML, DEFAULT_CONFIG, undefined, { players: 4 });
+    sim = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY, undefined, { players: 4 });
     const slots = formationSlots(4);
     expect(sim.players.map((p) => p.id)).toEqual([1, 2, 3, 4]);
     sim.players.forEach((p, i) => {
@@ -236,7 +235,7 @@ describe('squadra nel solver reale', () => {
   });
 
   it('ricezione e rilancio fra uomini diversi: traiettoria diretta al destinatario estratto, palla mai teletrasportata', () => {
-    const s2 = new Simulation(mj, MODEL_XML, DEFAULT_CONFIG, undefined, { players: 3 });
+    const s2 = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY, undefined, { players: 3 });
     try {
       s2.start();
       let prev = s2.engine.ballPosition();
@@ -267,9 +266,9 @@ describe('squadra nel solver reale', () => {
 
   it('RNG controllabile: destinatario sempre il lanciatore stesso (autopassaggio) o sempre un altro', () => {
     // u = 0,999 → sempre l'ultimo uomo: palla iniziale a lui e solo autopassaggi.
-    const self = new Simulation(mj, MODEL_XML, DEFAULT_CONFIG, undefined, { players: 3, random: () => 0.999 });
+    const self = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY, undefined, { players: 3, random: () => 0.999 });
     // u = 0 → sempre l'uomo 1: chi lo riceve rilancia all'uomo 1, che rilancia a se stesso.
-    const one = new Simulation(mj, MODEL_XML, DEFAULT_CONFIG, undefined, { players: 3, random: () => 0 });
+    const one = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY, undefined, { players: 3, random: () => 0 });
     try {
       for (const s of [self, one]) {
         s.start();
@@ -289,7 +288,7 @@ describe('squadra nel solver reale', () => {
 
 describe('cambi del numero di uomini e ciclo di vita', () => {
   it('aggiunta durante l\'esecuzione: stato fisico conservato, nuovi uomini fuori dal cerchio, tutti raggiungono il nuovo posto', () => {
-    const sim = new Simulation(mj, MODEL_XML, DEFAULT_CONFIG, undefined, { players: 2 });
+    const sim = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY, undefined, { players: 2 });
     try {
       sim.start();
       for (let k = 0; k < 1500; k++) sim.tick();
@@ -327,7 +326,7 @@ describe('cambi del numero di uomini e ciclo di vita', () => {
   });
 
   it('riduzione con il lanciatore o chi tiene la palla tolto: presa sciolta, la squadra prosegue', () => {
-    const sim = new Simulation(mj, MODEL_XML, DEFAULT_CONFIG, undefined, { players: 4, random: () => 0.999 });
+    const sim = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY, undefined, { players: 4, random: () => 0.999 });
     try {
       sim.start();
       // Destinatario sempre l'uomo 4: si aspetta che abbia la palla in presa.
@@ -352,8 +351,8 @@ describe('cambi del numero di uomini e ciclo di vita', () => {
   });
 
   it('N impostato con cambi successivi prima dell\'avvio = stessa squadra costruita direttamente (stessa evoluzione)', () => {
-    const direct = new Simulation(mj, MODEL_XML, DEFAULT_CONFIG, undefined, { players: 4 });
-    const changed = new Simulation(mj, MODEL_XML);
+    const direct = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY, undefined, { players: 4 });
+    const changed = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY);
     try {
       changed.setPlayerCount(6);
       changed.setPlayerCount(2);
@@ -372,7 +371,7 @@ describe('cambi del numero di uomini e ciclo di vita', () => {
   });
 
   it('pausa, reset, valori non validi e ritorno alla modalità singola', () => {
-    const sim = new Simulation(mj, MODEL_XML, DEFAULT_CONFIG, undefined, { players: 3 });
+    const sim = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY, undefined, { players: 3 });
     try {
       sim.start();
       for (let k = 0; k < 800; k++) sim.tick();
@@ -448,7 +447,7 @@ describe('cambi del numero di uomini e ciclo di vita', () => {
 
 describe('modalità singola invariata', () => {
   it('con un uomo nessuna osservazione di squadra e nessun evento di passaggio', () => {
-    const sim = new Simulation(mj, MODEL_XML);
+    const sim = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY);
     try {
       expect(sim.playerCount).toBe(1);
       expect(sim.engine.athletes).toHaveLength(1);

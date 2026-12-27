@@ -34,6 +34,7 @@ import {
   type Region,
   type simMachine,
 } from '../machine/simMachine';
+import type { Technique } from './technique';
 import type { Telemetry } from '../telemetry/telemetry';
 
 /** Modalità di locomozione: inseguimento automatico del pallone o comandi manuali dall'interfaccia. */
@@ -96,6 +97,10 @@ export class Player {
   manualIntent: MotionIntent = { kind: 'stop', heading: { mode: 'hold' } };
   interceptPlan: InterceptPlan | null = null;
   posture: MotionPosture = 'receive';
+  /** Fondamentale scelto per la ricezione in corso (dal coordinatore). */
+  technique: Technique = 'palleggio';
+  /** Orientamento da tenere nella ricezione in bagher [rad]. */
+  receptionYaw = 0;
   feet: 'none' | 'sx' | 'dx' | 'both' = 'none';
   /** Forza orizzontale non dovuta all'assistenza sul pallone in presa, all'ultimo passo [N]. */
   graspDisturbance: Vec3 = { x: 0, y: 0, z: 0 };
@@ -194,6 +199,7 @@ export class Player {
     this.locomotion.reset(this.root.measuredPose(), this.measuredFeet());
     this.interceptPlan = null;
     this.posture = 'receive';
+    this.technique = 'palleggio';
     this.mode = 'auto';
     this.manualIntent = { kind: 'stop', heading: { mode: 'hold' } };
     this.intentKind = 'stop';

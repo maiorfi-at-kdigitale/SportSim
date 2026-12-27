@@ -8,6 +8,7 @@ import { stateTree } from '../machine/simMachine';
 import { it as t } from '../i18n/it';
 import StateTreeNode from './StateTreeNode.vue';
 import type { MotionIntent } from '../locomotion/planarMotion';
+import { TECHNIQUE_MODES, type TechniqueMode } from '../sim/technique';
 import { MAX_PLAYERS, MIN_PLAYERS } from '../sim/formation';
 import { playerColor } from '../view/playerColors';
 
@@ -105,6 +106,17 @@ const ballLife = computed(() => {
   return `${t.generation} ${st.ballGeneration} · ${where}`;
 });
 
+// --- Scelta del fondamentale di ricezione ---
+function onTechnique(e: Event) {
+  runtime.value?.setTechniqueMode((e.target as HTMLSelectElement).value as TechniqueMode);
+}
+const techniqueNow = computed(() => {
+  const c = s.value?.technique;
+  if (!c) return t.none;
+  const who = (s.value?.playerCount ?? 1) > 1 ? `${t.playerShort(c.player)} · ` : '';
+  return `${who}${t.techniqueNames[c.technique]} (${t.receptionClasses[c.reception]})`;
+});
+
 // --- Squadra: numero di uomini, uomo selezionato, ruoli ---
 const countInput = ref('1');
 const countMessage = ref<{ kind: 'error' | 'info'; text: string } | null>(null);
@@ -190,6 +202,13 @@ function exportJson() {
           <label><input type="radio" name="speed" value="1" :checked="s?.speed === 1" @change="onSpeed" /> 1×</label>
           <small>{{ t.speedHint }}</small>
         </fieldset>
+        <label class="select">
+          <span>{{ t.technique }}</span>
+          <select data-testid="technique-mode" :value="s?.techniqueMode ?? 'auto'" :disabled="!runtime?.sim" aria-describedby="technique-hint" @change="onTechnique">
+            <option v-for="mode in TECHNIQUE_MODES" :key="mode" :value="mode">{{ t.techniqueModes[mode] }}</option>
+          </select>
+          <small id="technique-hint">{{ t.techniqueHint }}</small>
+        </label>
         <label class="check">
           <input type="checkbox" data-testid="chk-skeleton" :checked="s?.skeleton" @change="onSkeleton" /> {{ t.skeleton }}
         </label>
@@ -355,6 +374,10 @@ function exportJson() {
           <dd>{{ s?.state === 'running' || s?.state === 'paused' ? t.feetStates[s?.feet ?? 'none'] : t.none }}</dd>
           <dt>{{ t.phase }}</dt>
           <dd data-testid="hud-phase">{{ s?.phase ? t.phases[s.phase] : t.none }}</dd>
+          <dt>{{ t.techniqueNow }}</dt>
+          <dd data-testid="hud-technique">{{ techniqueNow }}</dd>
+          <dt>{{ t.techniqueCounts }}</dt>
+          <dd data-testid="hud-technique-counts">{{ `${s?.techniqueCounts?.palleggio ?? 0} / ${s?.techniqueCounts?.bagher ?? 0}` }}</dd>
           <dt>{{ t.ballPhase }}</dt>
           <dd data-testid="hud-ball-phase">
             {{ s?.ballPhase ? t.ballPhases[s.ballPhase] : s?.recovery ? t.ballPhases[`lost.${s.recovery}`] : s?.phase ? t.ballPhases.held : t.none }}

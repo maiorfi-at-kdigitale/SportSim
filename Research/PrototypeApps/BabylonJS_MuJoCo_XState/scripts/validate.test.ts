@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import { expect, test } from 'vitest';
-import { loadSolver, MODEL_XML } from '../tests/helpers';
+import { loadSolver, MODEL_XML, PALLEGGIO_ONLY } from '../tests/helpers';
 import { isSelfContact, Simulation, STABILIZATION_MODE } from '../src/sim/simulation';
 import { isFreePhase } from '../src/machine/simMachine';
 import { percentiles } from '../src/telemetry/telemetry';
@@ -16,7 +16,7 @@ const MEASURED = 60;
 
 test('validazione 60 s simulati dopo riscaldamento', async () => {
   const mj = await loadSolver();
-  const sim = new Simulation(mj, MODEL_XML);
+  const sim = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY);
   const e = sim.engine;
   const m = e.model;
   const dt = sim.config.dt;

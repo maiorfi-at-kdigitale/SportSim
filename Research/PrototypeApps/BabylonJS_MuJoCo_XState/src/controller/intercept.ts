@@ -3,6 +3,7 @@ import {
   cruiseSpeedFor,
   localToWorld,
   minTravelTime,
+  wrapAngle,
   type MotionIntent,
   type MotionLimits,
   type PlanarPose,
@@ -31,6 +32,14 @@ export interface InterceptInput {
   idealOffset: PlanarVector;
   limits: MotionLimits;
   arriveRadius: number;
+  /**
+   * Orientamento da tenere alla ricezione [rad]: l'offset ideale è portato nel mondo con questo yaw e
+   * l'intenzione lo richiede. Assente = yaw corrente, mantenuto. Serve quando l'offset è ampio (bagher): una
+   * corsa intermedia ruota il corpo e il bersaglio non deve ruotare con lui.
+   */
+  receptionYaw?: number;
+  /** Limiti di camminata: se bastano ad arrivare in tempo, o prima di una corsa che richiede di voltarsi, non si corre. */
+  walk?: MotionLimits;
 }
 
 export interface InterceptPlan {
@@ -47,6 +56,9 @@ export interface InterceptPlan {
   travelTime: number;
   intent: MotionIntent;
 }
+
+/** Frazione del tempo all'impatto entro cui la camminata deve bastare perché non si corra (`walk`). */
+const WALK_TIME_MARGIN = 0.9;
 
 /** Frazione del tempo all'impatto entro cui l'inseguimento chiede di arrivare (margine). */
 export const INTERCEPT_TIME_MARGIN = 0.7;
@@ -79,13 +91,22 @@ export function planIntercept(inp: InterceptInput): InterceptPlan {
     return { status: 'noPrediction', timeToCatch: Infinity, catchPoint: null, bodyTarget: null, distance: 0, travelTime: 0, intent: stop };
   }
   const catchPoint = { x: p.x + v.x * t, y: p.y + v.y * t };
-  const off = localToWorld(inp.idealOffset, inp.pose.yaw);
+  const off = localToWorld(inp.idealOffset, inp.receptionYaw ?? inp.pose.yaw);
   const bodyTarget = { x: catchPoint.x - off.x, y: catchPoint.y - off.y };
   const distance = Math.hypot(bodyTarget.x - inp.pose.x, bodyTarget.y - inp.pose.y);
   const travelTime = minTravelTime(Math.max(0, distance - inp.arriveRadius), inp.limits);
   // Velocità richiesta: la crociera minima che arriva con margine (entro il 70% del tempo disponibile).
   // È questa a scegliere l'andatura: i piccoli spostamenti si camminano, il pallone lontano si corre.
-  const speed = cruiseSpeedFor(Math.max(0, distance - inp.arriveRadius), INTERCEPT_TIME_MARGIN * t, inp.limits);
+  let speed = cruiseSpeedFor(Math.max(0, distance - inp.arriveRadius), INTERCEPT_TIME_MARGIN * t, inp.limits);
+  if (inp.walk) {
+    const d = Math.max(0, distance - inp.arriveRadius);
+    const walkTime = minTravelTime(d, inp.walk);
+    // La corsa richiede di voltarsi verso il bersaglio e poi tornare all'orientamento di ricezione.
+    const travel = Math.atan2(bodyTarget.y - inp.pose.y, bodyTarget.x - inp.pose.x);
+    const turns = Math.abs(wrapAngle(travel - inp.pose.yaw)) + Math.abs(wrapAngle(travel - (inp.receptionYaw ?? inp.pose.yaw)));
+    const runTime = minTravelTime(d, inp.limits) + turns / inp.limits.maxYawRate;
+    if (walkTime <= Math.max(WALK_TIME_MARGIN * t, runTime)) speed = Math.min(speed, inp.walk.maxSpeed);
+  }
   return {
     status: travelTime <= t ? 'tracking' : 'unreachable',
     timeToCatch: t,
@@ -93,6 +114,6 @@ export function planIntercept(inp: InterceptInput): InterceptPlan {
     bodyTarget,
     distance,
     travelTime,
-    intent: { kind: 'goTo', target: bodyTarget, arriveRadius: inp.arriveRadius, speed, heading: { mode: 'hold' } },
+    intent: { kind: 'goTo', target: bodyTarget, arriveRadius: inp.arriveRadius, speed, heading: inp.receptionYaw === undefined ? { mode: 'hold' } : { mode: 'yaw', yaw: inp.receptionYaw } },
   };
 }

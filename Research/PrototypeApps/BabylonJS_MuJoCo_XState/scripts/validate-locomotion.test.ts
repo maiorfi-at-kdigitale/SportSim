@@ -6,7 +6,7 @@
 //  C) 60 s con quattro rilanci resi irraggiungibili: perdita, caduta, pavimento, nuova palla, ripresa.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
-import { loadSolver, MODEL_XML } from '../tests/helpers';
+import { loadSolver, MODEL_XML, PALLEGGIO_ONLY } from '../tests/helpers';
 import { Simulation, STABILIZATION_MODE } from '../src/sim/simulation';
 import { recoveryPhase } from '../src/machine/simMachine';
 import { wrapAngle, type MotionIntent } from '../src/locomotion/planarMotion';
@@ -21,7 +21,7 @@ test('validazione locomozione e recupero', async () => {
 
   // --- A) Moto manuale: direzioni continue e rotazione ---------------------------------------
   {
-    const sim = new Simulation(mj, MODEL_XML);
+    const sim = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY);
     const e = sim.engine;
     const qv = () => sim.root.measuredTwist();
     sim.start();
@@ -92,7 +92,7 @@ test('validazione locomozione e recupero', async () => {
   // --- B) Palleggio automatico con yaw non nullo ------------------------------------------------
   const yawRuns: Record<string, unknown>[] = [];
   for (const yaw of [2.0, -2.8]) {
-    const sim = new Simulation(mj, MODEL_XML);
+    const sim = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY);
     sim.start();
     sim.setLocomotionMode('manual');
     sim.setManualIntent({ kind: 'stop', heading: { mode: 'yaw', yaw } });
@@ -121,7 +121,7 @@ test('validazione locomozione e recupero', async () => {
 
   // --- C) Recupero: quattro rilanci irraggiungibili in 60 s ---------------------------------------
   {
-    const sim = new Simulation(mj, MODEL_XML);
+    const sim = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY);
     const e = sim.engine;
     const forceAt = [5, 20, 35, 50];
     const losses: Record<string, number>[] = [];

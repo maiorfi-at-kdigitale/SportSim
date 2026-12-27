@@ -2,7 +2,7 @@
 // del numero di uomini in esecuzione e in pausa. Uso: npm run validate -> scrive validation/team.json
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
-import { loadSolver, MODEL_XML } from '../tests/helpers';
+import { loadSolver, MODEL_XML, PALLEGGIO_ONLY } from '../tests/helpers';
 import { Simulation } from '../src/sim/simulation';
 import { formationRadius } from '../src/sim/formation';
 import { percentiles } from '../src/telemetry/telemetry';
@@ -45,7 +45,7 @@ it('squadra: 60 s simulati per N = 2…6 e cambi dinamici', async () => {
   const mj = await loadSolver();
   const out: Record<string, unknown> = { generatedAt: new Date().toISOString(), node: process.version, seconds: SECONDS, runs: {} };
   for (let n = 2; n <= 6; n++) {
-    const sim = new Simulation(mj, MODEL_XML, undefined, undefined, { players: n });
+    const sim = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY, undefined, { players: n });
     sim.start();
     // Un solo inseguitore e un solo uomo in gestione della palla a ogni tick.
     let maxChasing = 0;
@@ -64,7 +64,7 @@ it('squadra: 60 s simulati per N = 2…6 e cambi dinamici', async () => {
   }
 
   // Scenario: 2 → 4 (in esecuzione) → 6 (in pausa) → 3 → 1 → 3, 60 s in tutto.
-  const sim = new Simulation(mj, MODEL_XML, undefined, undefined, { players: 2 });
+  const sim = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY, undefined, { players: 2 });
   sim.start();
   const log: unknown[] = [];
   const at = (t: number, fn: () => void) => ({ t, fn });

@@ -74,13 +74,13 @@ dd.small, dd small { font-size: 0.8rem; }
   .panel { border-left: none; border-top: 1px solid #ced4da; }
 }
 /* Squadra: numero di uomini, uomo selezionato, tabella dei ruoli */
-.team .count label, .team .select span { display: block; font-weight: 600; font-size: 0.88rem; }
+.team .count label, .select span { display: block; font-weight: 600; font-size: 0.88rem; }
 .team .count-row { display: flex; gap: 0.4rem; align-items: center; }
 .team .count-row button { margin-top: 0; min-width: 2.5rem; font-size: 1.1rem; padding: 0.2rem 0.6rem; }
 .team .count-row input { width: 4.5rem; font: inherit; padding: 0.35rem 0.4rem; border: 1px solid #868e96; border-radius: 6px; text-align: center; }
-.team small { display: block; color: #495057; font-size: 0.8rem; }
-.team .select { display: block; margin: 0.6rem 0; }
-.team select { font: inherit; padding: 0.3rem 0.4rem; border: 1px solid #868e96; border-radius: 6px; min-height: 2.25rem; }
+.team small, .select small { display: block; color: #495057; font-size: 0.8rem; }
+.select { display: block; margin: 0.6rem 0; }
+.select select { font: inherit; padding: 0.3rem 0.4rem; border: 1px solid #868e96; border-radius: 6px; min-height: 2.25rem; }
 select:focus-visible { outline: 3px solid #f08c00; outline-offset: 2px; }
 .team .hint { margin: 0.3rem 0; font-size: 0.8rem; color: #495057; }
 .count-msg { min-height: 1.2em; margin: 0.25rem 0 0; font-size: 0.82rem; color: #1c3d5a; }

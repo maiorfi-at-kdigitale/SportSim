@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { MainModule } from '@mujoco/mujoco';
-import { loadSolver, MODEL_XML } from './helpers';
+import { loadSolver, MODEL_XML, PALLEGGIO_ONLY } from './helpers';
 import { PhysicsEngine, type Vec3 } from '../src/physics/engine';
 import { BodyIK, JOINT_GROUPS, solveSPD } from '../src/ik/bodyIK';
 import { DEFAULT_CONFIG } from '../src/model/config';
@@ -240,7 +240,7 @@ describe('cinematica inversa generica del corpo (solver reale)', () => {
   });
 
   it('nella simulazione completa lo sguardo è una volontà IK e i segmenti non si compenetrano', () => {
-    const sim = new Simulation(mj, MODEL_XML);
+    const sim = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY);
     sim.start();
     const seen = new Set<string>();
     let worst = 0;

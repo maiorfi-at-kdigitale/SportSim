@@ -352,9 +352,9 @@ try {
     await page.getByTestId('loco-heading-yaw').check();
     await page.getByTestId('loco-yaw').fill('90');
     await page.getByTestId('loco-speed').fill('1');
-    // Avanza di ~1,5 s simulati (indipendente dai fps del browser).
+    // Avanza di ~2 s simulati (indipendente dai fps del browser): un gesto in corso ritarda la rotazione.
     const tStart = await page.evaluate(() => window.__runtime.sim.engine.time);
-    await page.waitForFunction((t) => window.__runtime.sim.engine.time > t + 1.5, tStart, { timeout: 90000 });
+    await page.waitForFunction((t) => window.__runtime.sim.engine.time > t + 2, tStart, { timeout: 90000 });
     result.manual = await page.evaluate((p) => {
       const sim = window.__runtime.sim;
       const q = sim.root.measuredPose();

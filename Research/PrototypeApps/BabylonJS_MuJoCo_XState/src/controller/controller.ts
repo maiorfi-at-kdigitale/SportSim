@@ -1,6 +1,20 @@
 import { releaseSpeed, type SimulationConfig } from '../model/config';
-import { blendDuration } from '../fundamentals/contract';
+import { blendDuration, type LegsIntent } from '../fundamentals/contract';
 import { palleggioJump, type PalleggioDefinition, type PalleggioJump, type PalleggioPhase } from '../fundamentals/palleggio';
+import { isBagherPhase, type BagherDefinition, type BagherPhase } from '../fundamentals/bagher';
+import {
+  contactGeometry,
+  pitchPlatform,
+  platformArms,
+  platformFrame,
+  shoulderTilt,
+  solveRebound,
+  stanceLegs,
+  strikePose,
+  strikeSpeeds,
+  type BagherPlan,
+  type StrikePose,
+} from './platform';
 import { jumpAt, jumpDuration, type JumpStage } from './jump';
 import { abandonCycle, createGestureState, type ArmPose, type ContactPlan, type GestureState } from './gestureState';
 import type { ActuationCommand, ContactObservation, Vec3 } from '../physics/engine';
@@ -12,8 +26,8 @@ import { descendingRootTime } from './intercept';
 import { armIKSwivel, clamp, feasibleSwivel, FOREARM, HAND_PALM, HAND_PALM_INWARD, toBodyFrame, UPPER_ARM, wristForVerticalHand } from './kinematics';
 import { DriftSampler, TargetSampler } from './targets';
 
-/** Fase che guida il controllore: fase dello storyboard del palleggio. */
-export type JugglePhase = PalleggioPhase;
+/** Fase che guida il controllore: fase dello storyboard del palleggio o del bagher. */
+export type JugglePhase = PalleggioPhase | BagherPhase;
 export type { ArmPose, ContactPlan };
 
 const ARM_KEYS = ['abd', 'flex', 'rot', 'elbow', 'wristFlex', 'wristDev'] as const;
@@ -148,6 +162,10 @@ export interface ArmReference {
 /** Rapporto kv/kp di ogni attuatore, per tradurre il feedforward di velocità in un riferimento. */
 export type FeedforwardRatios = Record<string, number>;
 
+/** Bagher in modalità singola: raggio senza richiamo verso il centro e richiamo massimo per rilancio [m]. */
+const HOME_RADIUS = 1;
+const HOME_PULL_MAX = 0.4;
+
 /** Parametri di squadra (configurazioni parziali dei test possono non averli). */
 const cfg_team = (c: SimulationConfig) => c.team ?? { maxPassSpeed: Infinity, maxPassApex: 0 };
 
@@ -166,6 +184,21 @@ export function pushAcceleration(vRel: number, stroke: number): number {
  * Non scrive mai posizioni/velocità del pallone né applica forze esterne, e non tocca le mesh:
  * il pallone è mosso dal solver attraverso contatti e vincolo di presa.
  */
+/** Estrazioni di un rilancio (una volta per colpo): quota nominale e deriva orizzontale. */
+interface ThrowDraw {
+  target: number;
+  drift: PlanarVector;
+  forced: boolean;
+}
+
+/** Riferimenti delle gambe comandati da una fase in appoggio (piegata del bagher). */
+interface StanceGoal {
+  now: { left: LegTargets; right: LegTargets; rootZ: number };
+  ahead: { left: LegTargets; right: LegTargets; rootZ: number };
+  lift: [number, number];
+  blend: number;
+}
+
 export class JuggleController {
   /** Stato dell'esecuzione del gesto di questo atleta (sostituito al reset). */
   private s: GestureState = createGestureState();
@@ -196,6 +229,11 @@ export class JuggleController {
    * invece che sul punto ideale proprio. null = modalità singola (rilancio verso il punto ideale proprio).
    */
   throwTarget: PlanarVector | null = null;
+  /** Bagher in preparazione o in corso: rilancio estratto e piano corrente (null = nessuna ricezione in bagher). */
+  private bagherDraw: ThrowDraw | null = null;
+  bagherPlan: BagherPlan | null = null;
+  /** Deriva dell'ultimo colpo in bagher (telemetria del ciclo). */
+  private bagherThrow: { vxr: number; vyr: number; drift: PlanarVector; forced: boolean } | null = null;
 
   constructor(
     private readonly cfg: SimulationConfig,
@@ -212,6 +250,7 @@ export class JuggleController {
      * della configurazione; una variante (`derivePalleggio`) cambia l'esecuzione senza toccare il controllore.
      */
     readonly gesture: PalleggioDefinition = cfg.palleggio,
+    readonly bagher: BagherDefinition = cfg.bagher,
   ) {
     const t = gesture.params.target;
     const d = gesture.params.drift;
@@ -230,7 +269,7 @@ export class JuggleController {
 
   /** Le gambe sono comandate dal fondamentale (salto, appoggio bipodale o transizione) e non dall'andatura. */
   get legsHeld(): boolean {
-    return this.s.legsMode === 'jump' || this.s.legsFrom !== null;
+    return this.s.legsMode !== 'gait' || this.s.legsFrom !== null;
   }
 
   /** Il corpo è in volo (stacco avvenuto, atterraggio non ancora iniziato): nessuna traslazione. */
@@ -256,11 +295,12 @@ export class JuggleController {
   private legsAndBody(
     targets: Record<string, number>,
     inp: ControllerInput,
-    legs: 'run' | 'load' | 'air',
+    legs: LegsIntent,
     phaseChanged: boolean,
     gait0: GaitTargets,
     gait1: GaitTargets,
     h: number,
+    stance?: StanceGoal,
   ): { lift: number; liftVel: number } {
     const s = this.s;
     const tm = this.gesture.params.timing;
@@ -282,8 +322,12 @@ export class JuggleController {
     }
     const jt = s.jumpStart === null ? null : t - s.jumpStart;
     const flying = jt !== null && jt < total;
-    let mode: 'gait' | 'jump';
+    let mode: GestureState['legsMode'];
     if (flying) mode = 'jump';
+    else if (stance) {
+      mode = 'stance';
+      s.jumpStart = null;
+    }
     else if (legs === 'run') {
       mode = 'gait';
       s.jumpStart = null;
@@ -292,7 +336,7 @@ export class JuggleController {
     const tj = jt ?? total;
     if ((mode !== s.legsMode || restart) && s.lastLegs) {
       const L1 = tm.loadDuration * this.gesture.params.jump.descentFraction;
-      s.legsFrom = { q: { ...s.lastLegs }, start: t, duration: restart ? Math.max(L1 - skip, 0.05) : tm.legBlend };
+      s.legsFrom = { q: { ...s.lastLegs }, start: t, duration: restart ? Math.max(L1 - skip, 0.05) : mode === 'stance' && stance ? stance.blend : tm.legBlend };
     }
     s.legsMode = mode;
     const goal0: Record<string, number> = {};
@@ -318,6 +362,10 @@ export class JuggleController {
       fill(goal0, j0, j0.profile.lift);
       fill(goal1, j1, j1.profile.lift);
       this.jumpStage = j0.profile.stage;
+    } else if (mode === 'stance' && stance) {
+      fill(goal0, stance.now, stance.lift[0]);
+      fill(goal1, stance.ahead, stance.lift[1]);
+      this.jumpStage = null;
     } else {
       fill(goal0, gait0, 0);
       fill(goal1, gait1, 0);
@@ -390,6 +438,70 @@ export class JuggleController {
    */
   abandonBall(): void {
     abandonCycle(this.s);
+    this.cancelBagher();
+  }
+
+  /**
+   * Prepara la ricezione in bagher: estrae una volta la quota e la deriva del rilancio. La destinazione
+   * (`throwTarget`) deve essere già fissata: il piano degli avambracci si orienta prima dell'impatto.
+   */
+  prepareBagher(): void {
+    this.bagherDraw = this.drawThrow();
+    this.bagherPlan = null;
+  }
+
+  cancelBagher(): void {
+    this.bagherDraw = null;
+    this.bagherPlan = null;
+  }
+
+  /**
+   * Aggiorna il piano della ricezione in bagher dalla balistica del pallone e dall'orientamento `yaw` da tenere: punto e
+   * istante d'impatto, normale e velocità del piano per l'uscita verso il bersaglio. Durante il colpo il
+   * piano è bloccato. Restituisce null se il pallone non raggiunge la quota d'impatto.
+   */
+  planBagher(time: number, p: Vec3, v: Vec3, yaw: number): BagherPlan | null {
+    const phase = this.s.prevPhase;
+    if (!this.bagherDraw || phase === 'strike' || phase === 'impact' || phase === 'follow') return this.bagherPlan;
+    this.bagherPlan = this.solveBagher(time, p, v, yaw, this.bagherDraw, this.throwTarget);
+    return this.bagherPlan;
+  }
+
+  /** Piano di prova per la scelta del fondamentale: nessuna estrazione, uscita verticale. */
+  probeBagher(time: number, p: Vec3, v: Vec3, yaw: number): BagherPlan | null {
+    return this.solveBagher(time, p, v, yaw, { target: this.nominalTarget, drift: { x: 0, y: 0 }, forced: false }, null);
+  }
+
+  private solveBagher(time: number, p: Vec3, v: Vec3, yaw: number, draw: ThrowDraw, target: PlanarVector | null): BagherPlan | null {
+    const g = this.cfg.gravity;
+    const def = this.bagher;
+    const knee = this.cfg.athlete.touchdownKnee;
+    let geo = contactGeometry([0, 0, 1], yaw, def, this.cfg.ball.radius, knee);
+    let plan: BagherPlan | null = null;
+    // Quota, normale e punto d'impatto dipendono l'uno dall'altro: poche iterazioni bastano.
+    for (let k = 0; k < 4; k++) {
+      const t = descendingRootTime(p.z, v.z, geo.height, g);
+      if (!Number.isFinite(t)) return null;
+      const incoming = { x: v.x, y: v.y, z: v.z - g * t };
+      const x0 = p.x + v.x * t;
+      const y0 = p.y + v.y * t;
+      // Modalità singola: rilancio sulla verticale del punto d'impatto, così il corpo non arretra a ogni bagher.
+      // Lontano dal centro del campo il rilancio riporta gradualmente verso il centro (il campo è finito).
+      const r = Math.hypot(x0, y0);
+      const home = r > HOME_RADIUS ? Math.min(HOME_PULL_MAX, (r - HOME_RADIUS) / 2) / r : 0;
+      const aim = target ?? { x: x0 * (1 - home), y: y0 * (1 - home) };
+      const out = this.aimThrow(draw, x0, y0, geo.height, aim, target !== null);
+      const outgoing = { x: out.vx, y: out.vy, z: releaseSpeed(g, out.target, geo.height) };
+      const rebound = solveRebound(incoming, outgoing, yaw, def.params.platform);
+      plan = { time: time + t, height: geo.height, offset: geo.offset, incoming, outgoing, rebound, target: out.target };
+      geo = contactGeometry(rebound.n, yaw, def, this.cfg.ball.radius, knee);
+    }
+    return plan;
+  }
+
+  /** Punto ideale di ricezione nel mondo per la fase corrente: piano del bagher o asse di palleggio. */
+  receptionPoint(phase: JugglePhase, pose: PlanarPose): PlanarVector {
+    return isBagherPhase(phase) && this.bagherPlan ? bodyPointToWorld(pose, this.bagherPlan.offset) : { ...this.axis };
   }
 
   /** Reset deterministico: nuovo stato del gesto, generatori ri-inizializzati, nessuna memoria del ciclo. */
@@ -405,6 +517,8 @@ export class JuggleController {
     this.lateral = { x: 0, y: 1 };
     this.throwTarget = null;
     this.jumpStage = null;
+    this.cancelBagher();
+    this.bagherThrow = null;
   }
 
   /** Copia dello stato del gesto (diagnostica e test di isolamento/reset). */
@@ -416,47 +530,69 @@ export class JuggleController {
     return this.s.plan;
   }
 
-  private makePlan(z0: number, v0: number, x0: number, y0: number, axisX: number, axisY: number, vIn: PlanarVector): ContactPlan {
-    const { stroke, drift: driftCfg, reception } = this.gesture.params;
-    const g = this.cfg.gravity;
-    // Nuovo ciclo: quota target del prossimo rilancio estratta dalla gaussiana troncata.
-    this.zTarget = this.sampler.next();
-    const zLow = z0 - stroke.cushionDepth;
-    const zRel = zLow + stroke.pushStroke;
-    // Il riferimento parte dalla velocità delle mani (in discesa sincronizzata), non da quella del
-    // pallone: la differenza è assorbita dall'urto e dalla presa, senza strappi del riferimento.
-    const vStart = Math.max(Math.min(v0, 0), Math.min(this.s.antV, 0));
-    // Tempo fino al prossimo contatto: volo balistico dal rilascio al target e ritorno alla quota di presa.
-    const flight = (z: number) => releaseSpeed(g, z, zRel) / g + Math.sqrt((2 * Math.max(z - reception.catchHeight - this.jump.contactLift, 0.1)) / g);
-    let tNext = flight(this.zTarget);
-    // Passaggio a un altro uomo (squadra): se il volo alla quota estratta richiede una velocità orizzontale
-    // oltre `maxPassSpeed` il rilancio viene alzato (al più fino a `maxPassApex`) per allungare il volo;
-    // se nemmeno così basta, la velocità è limitata e il pallone ricade prima del destinatario.
-    let passScale = 1;
-    if (this.throwTarget) {
-      const t = cfg_team(this.cfg);
-      const d = Math.hypot(axisX - x0, axisY - y0);
-      if (d / tNext > t.maxPassSpeed && t.maxPassApex > this.zTarget) {
-        let lo = this.zTarget;
-        let hi = t.maxPassApex;
-        if (d / flight(hi) > t.maxPassSpeed) lo = hi;
-        else for (let k = 0; k < 40; k++) (d / flight((lo + hi) / 2) > t.maxPassSpeed ? (lo = (lo + hi) / 2) : (hi = (lo + hi) / 2));
-        this.zTarget = d / flight(lo) > t.maxPassSpeed ? hi : lo;
-        tNext = flight(this.zTarget);
-      }
-      if (d / tNext > t.maxPassSpeed) passScale = (t.maxPassSpeed * tNext) / d;
-    }
-    // Deriva del rilancio: estratta una volta per ciclo; nello scenario forzato è diretta verso
-    // l'origine del mondo (o +X vicino all'origine) con modulo tale da non poter essere raggiunta.
+  /** Rilancio corrente per la telemetria: ricentraggio più deriva (palleggio o bagher). */
+  get currentThrow(): { vxr: number; vyr: number; drift: PlanarVector; forced: boolean } | null {
+    return this.s.plan ?? this.bagherThrow;
+  }
+
+  /** Estrae quota target e deriva di un rilancio (una volta per colpo). */
+  private drawThrow(): ThrowDraw {
+    const target = this.sampler.next();
+    const { x: axisX, y: axisY } = this.throwTarget ?? this.axis;
     let drift = this.drift.next();
+    // Nello scenario forzato la deriva è diretta verso l'origine del mondo (o +X vicino all'origine) con
+    // modulo tale da non poter essere raggiunta.
     const forced = this.forcedDrifts > 0;
     if (forced) {
       this.forcedDrifts--;
       const d = Math.hypot(axisX, axisY);
       const ux = d > 0.5 ? -axisX / d : 1;
       const uy = d > 0.5 ? -axisY / d : 0;
-      drift = { x: driftCfg.forcedSpeed * ux, y: driftCfg.forcedSpeed * uy };
+      const speed = this.gesture.params.drift.forcedSpeed;
+      drift = { x: speed * ux, y: speed * uy };
     }
+    return { target, drift, forced };
+  }
+
+  /** Velocità orizzontale e quota del rilancio da (x0, y0, zRel) verso `aim`, entro i limiti di passaggio. */
+  private aimThrow(draw: ThrowDraw, x0: number, y0: number, zRel: number, aim: PlanarVector, pass: boolean): { target: number; vx: number; vy: number } {
+    const g = this.cfg.gravity;
+    const { reception } = this.gesture.params;
+    // Tempo fino al prossimo contatto: volo balistico dal rilascio al target e ritorno alla quota di presa.
+    const flight = (z: number) => releaseSpeed(g, z, zRel) / g + Math.sqrt((2 * Math.max(z - reception.catchHeight - this.jump.contactLift, 0.1)) / g);
+    let target = draw.target;
+    let tNext = flight(target);
+    // Passaggio a un altro uomo (squadra): se il volo alla quota estratta richiede una velocità orizzontale
+    // oltre `maxPassSpeed` il rilancio viene alzato (al più fino a `maxPassApex`) per allungare il volo;
+    // se nemmeno così basta, la velocità è limitata e il pallone ricade prima del destinatario.
+    let scale = 1;
+    if (pass) {
+      const t = cfg_team(this.cfg);
+      const d = Math.hypot(aim.x - x0, aim.y - y0);
+      if (d / tNext > t.maxPassSpeed && t.maxPassApex > target) {
+        let lo = target;
+        let hi = t.maxPassApex;
+        if (d / flight(hi) > t.maxPassSpeed) lo = hi;
+        else for (let k = 0; k < 40; k++) (d / flight((lo + hi) / 2) > t.maxPassSpeed ? (lo = (lo + hi) / 2) : (hi = (lo + hi) / 2));
+        target = d / flight(lo) > t.maxPassSpeed ? hi : lo;
+        tNext = flight(target);
+      }
+      if (d / tNext > t.maxPassSpeed) scale = (t.maxPassSpeed * tNext) / d;
+    }
+    return { target, vx: ((aim.x - x0) / tNext) * scale + draw.drift.x, vy: ((aim.y - y0) / tNext) * scale + draw.drift.y };
+  }
+
+  private makePlan(z0: number, v0: number, x0: number, y0: number, axisX: number, axisY: number, vIn: PlanarVector): ContactPlan {
+    const { stroke } = this.gesture.params;
+    const zLow = z0 - stroke.cushionDepth;
+    const zRel = zLow + stroke.pushStroke;
+    // Il riferimento parte dalla velocità delle mani (in discesa sincronizzata), non da quella del
+    // pallone: la differenza è assorbita dall'urto e dalla presa, senza strappi del riferimento.
+    const vStart = Math.max(Math.min(v0, 0), Math.min(this.s.antV, 0));
+    // Nuovo ciclo: quota target (gaussiana troncata) e deriva estratte una volta, poi mira al bersaglio.
+    const draw = this.drawThrow();
+    const out = this.aimThrow(draw, x0, y0, zRel, { x: axisX, y: axisY }, this.throwTarget !== null);
+    this.zTarget = out.target;
     return {
       zLow,
       zRel,
@@ -469,12 +605,12 @@ export class JuggleController {
       aPush: 0,
       xr: x0,
       yr: y0,
-      vxr: ((axisX - x0) / tNext) * passScale + drift.x,
-      vyr: ((axisY - y0) / tNext) * passScale + drift.y,
+      vxr: out.vx,
+      vyr: out.vy,
       vxc: Number.isFinite(vIn.x) ? vIn.x : 0,
       vyc: Number.isFinite(vIn.y) ? vIn.y : 0,
-      drift,
-      forced,
+      drift: draw.drift,
+      forced: draw.forced,
     };
   }
 
@@ -569,20 +705,173 @@ export class JuggleController {
     };
   }
 
+  /** Collo: postura a riposo, sguardo verso il pallone in ricezione (peso `lean`), testa orizzontale col busto in avanti. */
+  private neck(targets: Record<string, number>, inp: ControllerInput, lean: number, leanRate: number, trunk: number): void {
+    // Corsa: la testa torna neutra (sguardo avanti) invece dell'estensione di riposo del fondamentale.
+    const ps = this.gesture.params.posture;
+    const neckRest = ps.neckRest * (1 - (inp.posture?.headLevel ?? 0));
+    const neckSpan = ps.neckExtension - neckRest;
+    // Busto in avanti (trunk < 0): il collo si estende di altrettanto, lo sguardo resta orizzontale.
+    const neckComp = Math.min(0, trunk) * (1 - lean);
+    let neckQ = -(neckRest + neckSpan * lean) + neckComp;
+    let neckQd = -neckSpan * leanRate;
+    this.gazeFeasible = null;
+    if (this.gazeSolver && inp.headCenter && lean > 0) {
+      // Volontà «guarda il pallone» (IK generica sul solo collo), pesata come l'inclinazione:
+      // a riposo il collo resta alla postura eretta, in ricezione segue il pallone.
+      const g = this.gazeSolver.gaze(inp.tick, inp.headCenter, inp.ballPosition, inp.ballVelocity);
+      this.gazeFeasible = g.feasible;
+      neckQ = -neckRest * (1 - lean) + g.q * lean + neckComp;
+      neckQd = (g.q + neckRest) * leanRate + g.qd * lean;
+    }
+    this.ref(targets, 'a_collo_flex', neckQ, neckQd);
+  }
+
+  /** Tavola dello storyboard (palleggio o bagher) di una fase. */
+  stepOf(phase: JugglePhase) {
+    return isBagherPhase(phase) ? this.bagher.phases[phase] : this.gesture.phases[phase];
+  }
+
+  /**
+   * Bagher: mani giunte e braccia tese, piano degli avambracci orientato dal piano di ricezione, piegata ed
+   * estensione delle gambe. Nessuna presa e nessuna forza sul pallone: l'uscita nasce dal contatto con il
+   * piano (normale e velocità) calcolato dal solver.
+   */
+  private computeBagher(inp: ControllerInput, phase: BagherPhase, recompute: boolean): ControllerOutput {
+    const s = this.s;
+    const def = this.bagher;
+    const { posture, timing } = def.params;
+    const targets: Record<string, number> = {};
+    const h = 0.002;
+    this.updateBodyFrame(inp.bodyPose);
+    const yaw = Math.atan2(-this.lateral.x, this.lateral.y);
+    if (!recompute) {
+      s.palmVxyPrev = s.palmVxy;
+      s.lastAcc = 0;
+      s.prevVz = inp.ballVelocity.z;
+      s.prevTick = inp.tick;
+      s.prevShoulder = null;
+      s.shoulderVel = [
+        { x: 0, y: 0, z: 0 },
+        { x: 0, y: 0, z: 0 },
+      ];
+    }
+    s.palmVxy = { x: 0, y: 0 };
+    s.palmL = null;
+    s.palmR = null;
+    s.plan = null;
+    s.follow = null;
+    const phaseChanged = phase !== s.prevPhase;
+    if (phaseChanged) {
+      const measured = (m: ArmMeasure): ArmPose => ({ abd: m.abd, flex: m.flex, rot: m.rot, elbow: m.elbow, wristFlex: 0, wristDev: 0 });
+      s.fromPose = s.lastPose ? [{ ...s.lastPose[0] }, { ...s.lastPose[1] }] : [measured(inp.armLeft), measured(inp.armRight)];
+      s.fromLean = s.lastLean;
+      s.fromTrunk = s.lastTrunk;
+      s.fromTilt = s.lastTilt;
+      s.fromAdd = [...s.lastAdd];
+      const plan = this.bagherPlan;
+      if (phase === 'impact' && plan && this.bagherDraw) {
+        this.zTarget = plan.target;
+        this.bagherThrow = { vxr: plan.outgoing.x, vyr: plan.outgoing.y, drift: this.bagherDraw.drift, forced: this.bagherDraw.forced };
+      }
+    }
+    s.prevPhase = phase;
+    const step = def.phases[phase];
+    // Unione delle mani e piegata interpolano dalla posa d'ingresso; il colpo insegue direttamente il piano.
+    const elapsed = Math.max(0, inp.time - inp.armPhaseStart);
+    const dur = step.blend ? timing[step.blend] : 0;
+    const w = dur > 0 ? smoothstep(elapsed / dur) : 1;
+    const wRate = dur > 0 ? smoothstepRate(elapsed / dur) / dur : 0;
+    const mix = (from: number, goal: number, rate: number): [number, number] => [from + (goal - from) * w, rate * w + (goal - from) * wRate];
+
+    // Profilo del colpo rispetto all'impatto previsto; prima del colpo si resta nella posa pronta.
+    const plan = this.bagherPlan;
+    const n = plan?.rebound.n ?? [0, 0, 1];
+    const speeds = plan ? strikeSpeeds(plan.rebound, def) : { lift: 0, swing: 0 };
+    const ready = !plan || phase === 'platform' || phase === 'crouch';
+    const tau = ready ? -Infinity : inp.time - plan.time;
+    const pose0: StrikePose = strikePose(tau, speeds, def);
+    const pose1: StrikePose = strikePose(tau + h, speeds, def);
+
+    // Gambe: andatura finché ci si sposta, poi piegata ed estensione.
+    const gait = inp.gait ?? this.standing;
+    const knee = this.cfg.athlete.touchdownKnee;
+    const stance: StanceGoal | undefined =
+      step.body.legs === 'stance'
+        ? { now: stanceLegs(pose0.lift, def, knee), ahead: stanceLegs(pose1.lift, def, knee), lift: [pose0.lift, pose1.lift], blend: timing.crouchDuration }
+        : undefined;
+    const body = this.legsAndBody(targets, inp, step.body.legs, phaseChanged, gait.now, gait.ahead, stance ? h : gait.h, stance);
+
+    // Tronco in avanti, spalle inclinate con il piano, sguardo verso il pallone.
+    const [trunk, trunkRate] = mix(s.fromTrunk, -posture.trunkLean, 0);
+    const [lean, leanRate] = mix(s.fromLean, 1, 0);
+    const [tilt, tiltRate] = mix(s.fromTilt, shoulderTilt(n, yaw, def), 0);
+    s.lastTrunk = trunk;
+    s.lastLean = lean;
+    s.lastTilt = tilt;
+    this.ref(targets, 'a_lombare_flex', -trunk, -trunkRate);
+    this.ref(targets, 'a_lombare_lat', tilt, tiltRate);
+    this.neck(targets, inp, lean, leanRate, trunk);
+
+    // Braccia: piano d'impatto ruotato dal profilo del colpo attorno alle spalle misurate.
+    const R = inp.torsoRotation ?? IDENTITY;
+    const shoulders: [Vec3, Vec3] = [inp.shoulderLeft, inp.shoulderRight];
+    const frame = platformFrame(n, yaw);
+    const arms0 = platformArms(pitchPlatform(frame, pose0.pitch), shoulders, R, def);
+    const arms1 = platformArms(pitchPlatform(frame, pose1.pitch), shoulders, R, def);
+    const poses: ArmPose[] = [];
+    for (const [i, side] of [
+      [0, 'sx'],
+      [1, 'dx'],
+    ] as const) {
+      const from = s.fromPose![i];
+      const q = {} as ArmPose;
+      const put = (name: string, a: number, goal: number, next: number): number => {
+        const [v, vd] = mix(a, goal, (next - goal) / h);
+        this.ref(targets, `a_${name}_${side}`, v, vd);
+        return v;
+      };
+      const a0 = arms0[i];
+      const a1 = arms1[i];
+      q.abd = put('spalla_abd', from.abd, a0.q.abd, a1.q.abd);
+      q.flex = put('spalla_flex', from.flex, a0.q.flex, a1.q.flex);
+      q.rot = put('spalla_rot', from.rot, a0.q.rot, a1.q.rot);
+      q.elbow = put('gomito', from.elbow, a0.q.elbow, a1.q.elbow);
+      q.wristFlex = put('polso_flex', from.wristFlex, a0.q.wristFlex, a1.q.wristFlex);
+      q.wristDev = put('polso_dev', from.wristDev, a0.q.wristDev, a1.q.wristDev);
+      s.lastAdd[i] = put('spalla_add', s.fromAdd[i], a0.add, a1.add);
+      poses.push(q);
+    }
+    s.lastPose = [poses[0], poses[1]];
+
+    return {
+      command: { tick: inp.tick, jointTargets: targets },
+      horizontalAssist: { x: 0, y: 0, z: 0 },
+      grip: false,
+      requiredSpeed: releaseSpeed(this.cfg.gravity, this.zTarget, inp.ballPosition.z),
+      releaseReady: false,
+      planAcceleration: 0,
+      bodyLift: body.lift,
+      jumpStage: this.jumpStage,
+    };
+  }
+
   /** `recompute` = stesso tick ricalcolato dopo un cambio di fase (non aggiorna la stima d'accelerazione). */
   compute(inp: ControllerInput, recompute = false): ControllerOutput {
+    if (isBagherPhase(inp.phase)) return this.computeBagher(inp, inp.phase, recompute);
     const { cfg } = this;
     const { reception: rc, posture: ps, timing: tm, stroke: st, interaction: ia } = this.gesture.params;
     const dt = cfg.dt;
     const targets: Record<string, number> = {};
-    const phase = inp.phase;
+    const phase: PalleggioPhase = inp.phase;
     const R = inp.torsoRotation ?? IDENTITY;
     this.updateBodyFrame(inp.bodyPose);
     const lat = this.lateral;
     if (!recompute) this.s.palmVxyPrev = this.s.palmVxy;
     // Tavola dello storyboard: intenzioni di mani e tronco e interazione ammessa nella fase.
     const step = this.gesture.phases[phase];
-    const prevStep = this.s.prevPhase === null ? null : this.gesture.phases[this.s.prevPhase];
+    const prevStep = this.s.prevPhase === null ? null : this.stepOf(this.s.prevPhase);
+    if (step.hands === 'carry') this.bagherThrow = null;
     // Verso il riposo (dopo un rilascio o a palla persa: stesso profilo continuo) o verso la ricezione.
     const lowering = step.hands === 'toRest';
     const raising = step.hands === 'toReady';
@@ -593,6 +882,8 @@ export class JuggleController {
     if (phaseChanged) {
       this.s.fromLean = this.s.lastLean;
       this.s.fromTrunk = this.s.lastTrunk;
+      this.s.fromTilt = this.s.lastTilt;
+      this.s.fromAdd = [...this.s.lastAdd];
     }
     // Ingresso in una fase di transizione delle braccia: la posa di partenza è l'ultimo riferimento.
     if (phaseChanged && (lowering || raising)) {
@@ -603,7 +894,7 @@ export class JuggleController {
       // Braccia già basse (palla persa a riposo o in discesa, es. pallone irraggiungibile): nessuna
       // ritrazione alla quota di presa, che le farebbe risalire verso il pallone; si prosegue verso il
       // riposo (oscillazione della corsa) dalla posa corrente.
-      const armsDown = prevStep !== null && (prevStep.hands === 'rest' || prevStep.hands === 'toRest');
+      const armsDown = prevStep !== null && (prevStep.hands === 'rest' || prevStep.hands === 'toRest' || prevStep.hands === 'platform');
       const follow = prevStep?.hands === 'follow' ? this.s.follow : null;
       if (lowering && armsDown) {
         this.s.retractPose = [{ ...this.s.fromPose[0] }, { ...this.s.fromPose[1] }];
@@ -682,24 +973,14 @@ export class JuggleController {
     this.s.lastTrunk = trunk;
     // lombare_flex negativo = tronco inclinato all'indietro (asse +Y, il corpo guarda verso +X).
     this.ref(targets, 'a_lombare_flex', -trunk, -trunkRate);
-    targets['a_lombare_lat'] = 0;
-    // Corsa: la testa torna neutra (sguardo avanti) invece dell'estensione di riposo del fondamentale.
-    const neckRest = ps.neckRest * (1 - (inp.posture?.headLevel ?? 0));
-    const neckSpan = ps.neckExtension - neckRest;
-    // Busto in avanti (trunk < 0): il collo si estende di altrettanto, lo sguardo resta orizzontale.
-    const neckComp = Math.min(0, trunk) * (1 - lean);
-    let neckQ = -(neckRest + neckSpan * lean) + neckComp;
-    let neckQd = -neckSpan * leanRate;
-    this.gazeFeasible = null;
-    if (this.gazeSolver && inp.headCenter && lean > 0) {
-      // Volontà «guarda il pallone» (IK generica sul solo collo), pesata come l'inclinazione:
-      // a riposo il collo resta alla postura eretta, in ricezione segue il pallone.
-      const g = this.gazeSolver.gaze(inp.tick, inp.headCenter, inp.ballPosition, inp.ballVelocity);
-      this.gazeFeasible = g.feasible;
-      neckQ = -neckRest * (1 - lean) + g.q * lean + neckComp;
-      neckQd = (g.q + neckRest) * leanRate + g.qd * lean;
-    }
-    this.ref(targets, 'a_collo_flex', neckQ, neckQd);
+    // Dopo un bagher spalle e tronco tornano neutri con la transizione della fase.
+    const undo = dur > 0 ? 1 - sArm : 0;
+    this.s.lastTilt = this.s.fromTilt * undo;
+    this.ref(targets, 'a_lombare_lat', this.s.lastTilt, dur > 0 ? -this.s.fromTilt * sArmRate : 0);
+    this.s.lastAdd = [this.s.fromAdd[0] * undo, this.s.fromAdd[1] * undo];
+    this.ref(targets, 'a_spalla_add_sx', this.s.lastAdd[0], dur > 0 ? -this.s.fromAdd[0] * sArmRate : 0);
+    this.ref(targets, 'a_spalla_add_dx', this.s.lastAdd[1], dur > 0 ? -this.s.fromAdd[1] * sArmRate : 0);
+    this.neck(targets, inp, lean, leanRate, trunk);
 
     // --- Stato del pallone ------------------------------------------------------------
     const p = inp.ballPosition;
@@ -767,6 +1048,7 @@ export class JuggleController {
     let palmVx = cx === p.x ? v.x : 0;
     let palmVy = cy === p.y ? v.y : 0;
     switch (step.hands) {
+      case 'platform': // solo nel bagher (`computeBagher`)
       case 'toRest':
       case 'rest':
       case 'toReady':
@@ -934,7 +1216,9 @@ export class JuggleController {
       this.ref(targets, `a_spalla_rot_${side}`, q.rot, qd.rot);
       this.ref(targets, `a_gomito_${side}`, q.elbow, qd.elbow);
       this.ref(targets, `a_polso_flex_${side}`, clamp(q.wristFlex, -1.55, 1.15), qd.wristFlex);
-      this.ref(targets, `a_polso_dev_${side}`, clamp(q.wristDev, -0.38, 0.38), qd.wristDev);
+      // Uscita dal bagher: i polsi lasciano le mani giunte con la transizione, oltre il limite del palleggio.
+      const devMax = lowering || raising ? Math.max(0.38, this.s.fromPose?.[i].wristDev ?? 0) : 0.38;
+      this.ref(targets, `a_polso_dev_${side}`, clamp(q.wristDev, -0.38, devMax), qd.wristDev);
     }
     this.s.lastPose = [poses[0], poses[1]];
 

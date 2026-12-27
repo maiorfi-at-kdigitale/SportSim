@@ -19,24 +19,28 @@ export type MotionPosture = 'run' | 'receive' | 'hold';
  * - `separate`: presa disattivata, le mani frenano e il pallone, più veloce, si separa;
  * - `high`: mani alte sopra la fronte, solidali con la quota del corpo (atterraggio e ripetizioni ravvicinate);
  * - `follow`: accompagnamento dopo il rilascio: dalla posa di rilascio le braccia si estendono sopra la
- *   testa (posa di estensione solidale con la quota del corpo), mai oltre la quota del pallone in uscita.
+ *   testa (posa di estensione solidale con la quota del corpo), mai oltre la quota del pallone in uscita;
+ * - `platform`: mani giunte e braccia tese; avambracci e spalle formano il piano di rimbalzo del bagher,
+ *   orientato verso il bersaglio.
  */
-export type HandsIntent = 'toRest' | 'rest' | 'toReady' | 'sync' | 'carry' | 'separate' | 'high' | 'follow';
+export type HandsIntent = 'toRest' | 'rest' | 'toReady' | 'sync' | 'carry' | 'separate' | 'high' | 'follow' | 'platform';
 
 /**
  * Intenzione del tronco: eretto (sguardo a riposo), inclinato all'indietro in ricezione (schiena e
- * sguardo verso il pallone) oppure prevalentemente verticale in salto (sguardo verso il pallone).
+ * sguardo verso il pallone), prevalentemente verticale in salto (sguardo verso il pallone) oppure
+ * inclinato in avanti sopra il piano degli avambracci (`forward`, sguardo verso il pallone).
  */
-export type TrunkIntent = 'upright' | 'receive' | 'aerial';
+export type TrunkIntent = 'upright' | 'receive' | 'aerial' | 'forward';
 
 /**
  * Intenzione delle gambe (quota verticale del corpo):
  * - `run`: corsa saltellata; se un salto è in corso si completa prima l'atterraggio (il volo non si interrompe);
  * - `load`: all'ingresso nella fase avvia un salto: caricamento (flessione) → spinta → stacco → volo →
  *   atterraggio ammortizzato → appoggio bipodale;
- * - `air`: prosegue il salto in corso senza avviarne uno nuovo; senza salto in corso, corsa.
+ * - `air`: prosegue il salto in corso senza avviarne uno nuovo; senza salto in corso, corsa;
+ * - `stance`: piedi a terra larghi e sfalsati, piegata ed estensione delle gambe senza stacco.
  */
-export type LegsIntent = 'run' | 'load' | 'air';
+export type LegsIntent = 'run' | 'load' | 'air' | 'stance';
 
 /**
  * Eventi che fanno avanzare lo storyboard. Sono osservazioni del solver o dell'inseguimento, valutate
@@ -54,6 +58,14 @@ export type FundamentalEvent =
   | 'chase'
   /** Impatto previsto abbastanza lontano da abbassare le braccia a riposo e risalire in tempo. */
   | 'restWindow'
+  /** Bagher: impatto sul piano previsto entro il tempo di unione delle mani, piegata e colpo. */
+  | 'platformSoon'
+  /** Bagher: impatto previsto entro il tempo di piegata e colpo. */
+  | 'crouchSoon'
+  /** Bagher: impatto previsto entro la durata del colpo (estensione di gambe e spalle). */
+  | 'strikeSoon'
+  /** Contatto reale tra il piano degli avambracci e il pallone rilevato dal solver. */
+  | 'platformBall'
   /** Contatto reale mani-pallone rilevato dal solver. */
   | 'handBall'
   /** Pallone in salita durante il contatto (frenata completata). */
@@ -157,6 +169,8 @@ export interface FundamentalShape {
   readonly id: string;
   readonly initial: string;
   readonly sequence: readonly string[];
+  /** Fasi comuni esterne allo storyboard ammesse come destinazione (es. `lowering` per il bagher). */
+  readonly exits?: readonly string[];
   readonly phases: {
     readonly [phase: string]: {
       readonly id: string;
@@ -209,7 +223,7 @@ export function validateFundamental(def: FundamentalShape): string[] {
     if (s.interaction.assist && !s.interaction.grip) errors.push(`fase «${id}»: assistenza senza presa`);
     if (s.interaction.releaseOnSpeed && !s.interaction.grip) errors.push(`fase «${id}»: rilascio senza presa`);
     for (const a of s.advance) {
-      if (!ids.includes(a.to)) errors.push(`fase «${id}»: destinazione «${a.to}» non definita`);
+      if (!ids.includes(a.to) && !def.exits?.includes(a.to)) errors.push(`fase «${id}»: destinazione «${a.to}» non definita`);
       if (a.when.kind === 'elapsed' && !(a.when.duration in timing)) {
         errors.push(`fase «${id}»: durata «${a.when.duration}» non definita`);
       }

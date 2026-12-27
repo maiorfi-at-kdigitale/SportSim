@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createActor } from 'xstate';
+import { DEFAULT_CONFIG } from '../src/model/config';
+import { createSimActor } from '../src/sim/simulation';
 import {
   activePaths,
   ballPhase,
@@ -399,7 +401,12 @@ describe('macchina XState', () => {
       'load',
       'anticipate',
       'land',
+      'platform',
+      'crouch',
+      'strike',
+      'follow',
     ]);
+    expect(juggle.children[1].children.map((c) => c.key)).toEqual(['contact', 'push', 'impact', 'release']);
     const all: string[] = [];
     const walk = (n: typeof tree) => {
       all.push(n.type);
@@ -445,5 +452,64 @@ describe('macchina XState: osservazioni di squadra (assenti nella modalità sing
     expect(phase(a)).toBe('anticipate');
     tick(a, { tick: 691, timeToCatch: 0.1 });
     expect(phase(a)).toBe('anticipate');
+  });
+});
+
+describe('bagher nella macchina a stati', () => {
+  const start = () => {
+    const actor = createSimActor(DEFAULT_CONFIG);
+    actor.send({ type: 'LOADED' });
+    actor.send({ type: 'START' });
+    let tick = 0;
+    return {
+      actor,
+      send: (o: Partial<TickObservation>) => {
+        tick++;
+        const obs: TickObservation = {
+          tick,
+          time: tick * DEFAULT_CONFIG.dt,
+          ballZ: 4,
+          ballVz: -1,
+          handBall: false,
+          grip: false,
+          ballFloor: false,
+          releaseReady: false,
+          timeToCatch: 0.2,
+          catchUnreachable: false,
+          gait: { mode: 'ready', support: 'both', stanceProgress: null },
+          ...o,
+        };
+        actor.send({ type: 'TICK', obs });
+        return jugglePhase(actor.getSnapshot().value);
+      },
+    };
+  };
+
+  it('platform → crouch → strike → impact → follow → lowering, in base al tempo all\'impatto', () => {
+    const { send } = start();
+    const low = { bagher: true, lowPlay: true };
+    expect(send({ ...low, timeToPlatform: 1.5 })).toBe('raising');
+    expect(send({ ...low, timeToPlatform: 0.9 })).toBe('platform');
+    expect(send({ ...low, timeToPlatform: 0.7 })).toBe('platform');
+    expect(send({ ...low, timeToPlatform: 0.55 })).toBe('crouch');
+    expect(send({ ...low, timeToPlatform: 0.17 })).toBe('strike');
+    // Sotto la quota di perdita del palleggio la palla è ancora giocabile in bagher.
+    expect(send({ ...low, ballZ: 1.45, ballVz: -8, timeToPlatform: 0 })).toBe('strike');
+    expect(send({ ...low, ballZ: 1.42, ballVz: -8, handBall: true, platformBall: true })).toBe('impact');
+    expect(send({ lowPlay: true, ballZ: 1.42, ballVz: 8 })).toBe('follow');
+    let phase: string | null = 'follow';
+    for (let k = 0; k < 301; k++) phase = send({ timeToCatch: 1.2, ballVz: 8 });
+    expect(phase).toBe('lowering');
+  });
+
+  it('senza la scelta del bagher le sue fasi non partono; palla mancata e ricevitore cambiato escono dal gesto', () => {
+    const a = start();
+    expect(a.send({ timeToCatch: 1.5, timeToPlatform: 0.1 })).not.toBe('platform');
+    const b = start();
+    b.send({ bagher: true, lowPlay: true, timeToPlatform: 0.9 });
+    expect(b.send({ standDown: true })).toBe('lowering');
+    const c = start();
+    c.send({ bagher: true, lowPlay: true, timeToPlatform: 0.9 });
+    expect(c.send({ bagher: true, lowPlay: true, ballZ: 0.8, ballVz: -9 })).toBe('recover');
   });
 });

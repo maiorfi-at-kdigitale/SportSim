@@ -1,6 +1,8 @@
 import type { MotionLimits, MotionPolicy } from '../locomotion/planarMotion';
 import type { MotionPosture } from '../fundamentals/contract';
 import { PALLEGGIO, type PalleggioDefinition } from '../fundamentals/palleggio';
+import { BAGHER, type BagherDefinition } from '../fundamentals/bagher';
+import { DEFAULT_TECHNIQUE, type TechniqueConfig } from '../sim/technique';
 
 /** Postura che seleziona la politica di moto (vedi `locomotion.policies`), richiesta dallo storyboard. */
 export type { MotionPosture };
@@ -187,6 +189,10 @@ export interface SimulationConfig {
    * colpo (`src/fundamentals/palleggio.ts`). Immutabile e condiviso; varianti con `derivePalleggio`.
    */
   palleggio: PalleggioDefinition;
+  /** Fondamentale bagher (`src/fundamentals/bagher.ts`). Immutabile e condiviso; varianti con `deriveBagher`. */
+  bagher: BagherDefinition;
+  /** Scelta del fondamentale, una volta per ricezione (`src/sim/technique.ts`). */
+  technique: TechniqueConfig;
   ik: {
     /**
      * Calcolo degli angoli delle braccia: 'analytic' = IK analitica dedicata (`kinematics.ts`, tarata
@@ -329,6 +335,8 @@ export const DEFAULT_CONFIG: SimulationConfig = {
     },
   },
   palleggio: PALLEGGIO,
+  bagher: BAGHER,
+  technique: DEFAULT_TECHNIQUE,
   ik: {
     armSolver: 'analytic',
     gaze: true,

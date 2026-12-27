@@ -5,6 +5,8 @@ import { descendingRootTime, planIntercept, type InterceptPlan, type InterceptSt
 import {
   bodyId,
   bodyPointToWorld,
+  minTravelTime,
+  wrapAngle,
   worldToLocal,
   type MotionIntent,
   type MotionOutput,
@@ -15,7 +17,10 @@ import {
 import type { MujocoPlanarRoot } from '../locomotion/mujocoRoot';
 import type { LocomotionMode as GaitMode } from '../controller/locomotionState';
 import type { MotionPosture } from '../model/config';
-import { palleggioContactHeight, palleggioInterceptParams, palleggioMachineParams, palleggioPosture } from '../fundamentals/adapters';
+import { isBagherPhase, bagherLeads, BAGHER, BAGHER_PREP_PHASES, type BagherDefinition } from '../fundamentals/bagher';
+import { contactGeometry } from '../controller/platform';
+import { chooseTechnique, isFeasible, type Technique, type TechniqueChoice, type TechniqueMode } from './technique';
+import { bagherMachineParams, palleggioContactHeight, palleggioInterceptParams, palleggioMachineParams, palleggioPosture } from '../fundamentals/adapters';
 import { PALLEGGIO, type PalleggioDefinition } from '../fundamentals/palleggio';
 import { DEFAULT_CONFIG, releaseSpeed, type SimulationConfig } from '../model/config';
 import { athletePrefix, buildTeamXml } from '../model/team';
@@ -61,6 +66,12 @@ export const PASS_SEED = 20261219;
  * è più vicino al punto di ricaduta di almeno questo margine.
  */
 export const INTERCEPTOR_MARGIN = 0.5;
+/** Scarto orizzontale assorbito dalla lunghezza del piano degli avambracci [m]. */
+const PLATFORM_TOLERANCE = 0.06;
+/** Semilato del campo utile al bacino nella modalità singola (guide a ±5,5 m) [m]. */
+const SINGLE_FIELD = 5.2;
+/** Da soli si torna all'orientamento precedente una corsa solo se la rotazione è entro questo angolo [rad]. */
+const HOME_YAW_RANGE = 0.6;
 /** Distanza minima dagli altri uomini alla comparsa di un uomo aggiunto durante l'esecuzione [m]. */
 const SPAWN_CLEARANCE = 1.2;
 
@@ -68,7 +79,8 @@ const SPAWN_CLEARANCE = 1.2;
  * Postura (politica di moto) richiesta dallo storyboard del fondamentale nella fase delle braccia/mani:
  * corsa libera a riposo/in discesa/a palla persa, ricezione in risalita/anticipazione, ferma in presa.
  */
-export function postureFor(phase: JugglePhase, gesture: PalleggioDefinition = PALLEGGIO): MotionPosture {
+export function postureFor(phase: JugglePhase, gesture: PalleggioDefinition = PALLEGGIO, bagher: BagherDefinition = BAGHER): MotionPosture {
+  if (isBagherPhase(phase)) return bagher.phases[phase].body.locomotion;
   return palleggioPosture(gesture, phase);
 }
 
@@ -182,6 +194,10 @@ export interface SimulationStatus {
   passes: number;
   passesToOthers: number;
   receivedByDestination: number;
+  /** Modalità di scelta del fondamentale, scelta della ricezione in corso e ricezioni eseguite per gesto. */
+  techniqueMode: TechniqueMode;
+  technique: (TechniqueChoice & { player: number }) | null;
+  techniqueCounts: Record<Technique, number>;
   players: PlayerStatus[];
 }
 
@@ -193,7 +209,7 @@ export function isSelfContact(c: ContactSample): boolean {
 }
 
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
-const HANDLING: readonly (JugglePhase | null)[] = ['contact', 'push', 'release'];
+const HANDLING: readonly (JugglePhase | null)[] = ['contact', 'push', 'release', 'impact'];
 
 export interface SimulationOptions {
   /** Numero iniziale di uomini (normalizzato, default 1 = modalità singola). */
@@ -260,6 +276,18 @@ export class Simulation {
   receivedByDestination = 0;
   /** Ricezioni per coppia «lanciatore→ricevitore» (diagnostica dei passaggi fra uomini diversi). */
   readonly receptions: { thrower: number; destination: number | null; receiver: number; tick: number }[] = [];
+  /** Scelta del fondamentale: modalità, generatore riproducibile e decisione della ricezione in corso. */
+  techniqueMode: TechniqueMode;
+  private techniqueRng: Rng;
+  /** Numero casuale del volo corrente (null = non ancora estratto): uno solo per ricezione. */
+  private flightDraw: number | null = null;
+  private choice: (TechniqueChoice & { player: number }) | null = null;
+  /** Destinatario del rilancio in bagher, estratto alla scelta: il piano si orienta prima dell'impatto. */
+  private pendingDestination: number | null = null;
+  /** Il pallone sale da un bagher ed è ancora sotto la quota minima del palleggio. */
+  private lowRise = false;
+  private readonly lowRiseEnd: number;
+  readonly techniqueCounts: Record<Technique, number> = { palleggio: 0, bagher: 0 };
   /** Numero di ricostruzioni del modello per cambio del numero di uomini. */
   rebuilds = 0;
 
@@ -275,6 +303,9 @@ export class Simulation {
     this.passSeed = options.passSeed ?? PASS_SEED;
     this.fixedRng = options.random !== undefined;
     this.rng = options.random ?? mulberry32(this.passSeed);
+    this.techniqueMode = config.technique.mode;
+    this.lowRiseEnd = palleggioMachineParams(config.palleggio, config.dt, config.gravity).missHeight + 0.05;
+    this.techniqueRng = mulberry32(config.technique.seed);
     const ids = Array.from({ length: n }, (_, i) => i + 1);
     const engine = new PhysicsEngine(mj, buildTeamXml(baseXml, ids), ids.map(athletePrefix));
     if (Math.abs(engine.timestep - config.dt) > 1e-12) {
@@ -445,6 +476,11 @@ export class Simulation {
     return formationSlots(this.team.length);
   }
 
+  /** Quota nominale del centro del pallone all'impatto in bagher (piano orizzontale) [m]. */
+  private get bagherHeight(): number {
+    return bagherContactHeight(this.config);
+  }
+
   private byId(id: number | null): Player | undefined {
     return id === null ? undefined : this.team.find((p) => p.id === id);
   }
@@ -495,6 +531,11 @@ export class Simulation {
     const e = this.engineRef;
     const n = this.team.length;
     this.rng = this.fixedRng ? this.rng : mulberry32(this.passSeed);
+    this.techniqueRng = mulberry32(this.config.technique.seed);
+    this.techniqueCounts.palleggio = 0;
+    this.techniqueCounts.bagher = 0;
+    this.lowRise = false;
+    this.clearChoice();
     this.interceptorId = null;
     this.throwerId = null;
     this.landing = null;
@@ -598,6 +639,8 @@ export class Simulation {
     } else {
       if (removed.some((p) => p.id === this.interceptorId)) this.interceptorId = null;
       if (removed.some((p) => p.id === this.destinationId)) this.destinationId = null;
+      // Ricezione in preparazione: con un'altra formazione destinatario e bersaglio vanno estratti di nuovo.
+      if (this.choice && !HANDLING.includes(this.byId(this.choice.player)?.phase ?? null)) this.releaseChoice();
       if (removed.some((p) => p.id === this.throwerId)) this.throwerId = null;
       // Chi resta mantiene il proprio piano di rilancio solo se il destinatario esiste ancora.
       for (const p of this.team) if (p.controller.throwTarget && this.destinationId === null) p.controller.throwTarget = null;
@@ -633,6 +676,8 @@ export class Simulation {
     e.setBallExternalForce({ x: 0, y: 0, z: 0 });
     // Da qui il pallone è libero: rimbalzi e urti con i parametri di un pallone da pallavolo.
     e.setBallLoose(true);
+    this.lowRise = false;
+    this.clearChoice();
     const c = this.cycle;
     if (c) {
       if (c.inFlight) this.closeCycle(e.tick, true);
@@ -677,6 +722,7 @@ export class Simulation {
     for (const p of this.team) p.controller.abandonBall();
     this.cycle = null;
     this.suspendedTicks = 0;
+    this.clearChoice();
     this.generation++;
     this.interceptorId = null;
     this.throwerId = null;
@@ -699,9 +745,120 @@ export class Simulation {
     return found;
   }
 
-  /** Punto ideale di ricezione corrente di un uomo, dalla posa misurata. */
-  private idealPointOf(p: Player): PlanarVector {
-    return bodyPointToWorld(p.root.measuredPose(), this.idealOffset);
+  /** Punto ideale di ricezione corrente di un uomo, dalla posa misurata (davanti al corpo se riceve in bagher). */
+  idealPointOf(p: Player): PlanarVector {
+    const plan = p.technique === 'bagher' ? p.controller.bagherPlan : null;
+    return bodyPointToWorld(p.root.measuredPose(), plan?.offset ?? this.idealOffset);
+  }
+
+  /** Annulla la scelta in corso senza perdere il numero casuale del volo (es. cambio di ricevitore). */
+  private releaseChoice(): void {
+    const pl = this.byId(this.choice?.player ?? null);
+    if (pl) {
+      pl.technique = 'palleggio';
+      pl.controller.cancelBagher();
+    }
+    this.choice = null;
+    this.pendingDestination = null;
+  }
+
+  /** Fine della ricezione (contatto, palla persa o nuova): il prossimo volo avrà una nuova estrazione. */
+  private clearChoice(): void {
+    for (const p of this.team) p.technique = 'palleggio';
+    this.choice = null;
+    this.pendingDestination = null;
+    this.flightDraw = null;
+  }
+
+  /** Imposta la modalità di scelta del fondamentale (dalla ricezione successiva). */
+  setTechniqueMode(mode: TechniqueMode): void {
+    this.techniqueMode = mode;
+  }
+
+  /**
+   * Fondamentale della ricezione: deciso una sola volta per volo, appena il pallone è libero e il ricevitore
+   * è noto. Se il ricevitore cambia prima di prepararsi si rivaluta la traiettoria per il nuovo uomo con lo
+   * stesso numero casuale. Aggiorna poi il piano degli avambracci finché il colpo non è partito.
+   */
+  private updateTechnique(p: Vec3, v: Vec3, poses: PlanarPose[], receiver: number, handler: number): void {
+    const cfg = this.config;
+    const e = this.engineRef;
+    if (handler >= 0 || receiver < 0 || this.lostGeneration === this.generation) return;
+    const pl = this.team[receiver];
+    if (this.choice && this.choice.player !== pl.id) this.releaseChoice();
+    if (!this.choice) {
+      // Chi ha appena giocato completa prima il gesto (accompagnamento del bagher, rilascio).
+      if (!isFreePhase(pl.phase) || pl.phase === 'strike' || pl.phase === 'follow') return;
+      this.flightDraw ??= this.techniqueRng();
+      // Scelta annullata a mani già giunte (es. cambio di formazione): il gesto avviato resta il bagher.
+      const mode = isBagherPhase(pl.phase) ? 'bagher' : pl.mode === 'manual' ? 'palleggio' : this.techniqueMode;
+      // In squadra si riceve rivolti al centro del cerchio, da soli con l'orientamento tenuto finora.
+      const yaw = poses[receiver].yaw;
+      const home = this.team.length > 1 ? formationSlots(this.team.length)[receiver].yaw : pl.locomotion.homeYaw(yaw);
+      pl.receptionYaw = this.team.length > 1 || Math.abs(wrapAngle(home - yaw)) < HOME_YAW_RANGE ? home : yaw;
+      const choice = chooseTechnique(this.receptionFeatures(pl, p, v, poses[receiver]), cfg.technique, mode, this.flightDraw);
+      this.choice = { ...choice, player: pl.id };
+      pl.technique = choice.technique;
+      if (choice.technique === 'bagher') {
+        const n = this.team.length;
+        if (n > 1) {
+          this.pendingDestination = pickDestination(this.team.map((q) => q.id), this.rng);
+          const k = this.team.findIndex((q) => q.id === this.pendingDestination);
+          pl.controller.throwTarget = slotIdealPoint(formationSlots(n)[k], this.idealOffset);
+        } else pl.controller.throwTarget = null;
+        pl.controller.prepareBagher();
+      }
+      this.recordBallEvent('technique', choice.reception, { player: pl.id, technique: choice.technique, probability: choice.probability });
+    }
+    if (pl.technique === 'bagher') pl.controller.planBagher(e.time, p, v, pl.receptionYaw);
+  }
+
+  /** Traiettoria ed eseguibilità dei due fondamentali per il ricevitore (con i limiti della corsa). */
+  private receptionFeatures(pl: Player, p: Vec3, v: Vec3, pose: PlanarPose) {
+    const cfg = this.config;
+    const g = cfg.gravity;
+    const height = palleggioContactHeight(cfg.palleggio, g);
+    const base = {
+      ballPosition: p,
+      ballVelocity: v,
+      gravity: g,
+      pose,
+      limits: cfg.locomotion.policies.run.limits,
+      arriveRadius: cfg.locomotion.arriveRadius,
+    };
+    const high = planIntercept({ ...base, catchHeight: height, idealOffset: this.idealOffset });
+    const probe = pl.controller.probeBagher(this.engineRef.time, p, v, pl.receptionYaw);
+    const low = probe ? planIntercept({ ...base, catchHeight: probe.height, idealOffset: probe.offset, receptionYaw: pl.receptionYaw }) : null;
+    const t = Number.isFinite(high.timeToCatch) ? high.timeToCatch : (low?.timeToCatch ?? 0);
+    // Modalità singola: le guide del bacino arrivano a ±5,5 m, chi arretra oltre non raggiunge il pallone.
+    const inside = this.team.length > 1 || !low?.bodyTarget || Math.max(Math.abs(low.bodyTarget.x), Math.abs(low.bodyTarget.y)) < SINGLE_FIELD;
+    const turn = Math.max(0, Math.abs(wrapAngle(pl.receptionYaw - pose.yaw)) - 0.3) / cfg.locomotion.policies.receive.limits.maxYawRate;
+    const vz = v.z - g * t;
+    const vh = Math.hypot(v.x, v.y);
+    return {
+      apex: v.z > 0 ? p.z + (v.z * v.z) / (2 * g) : p.z,
+      palleggioHeight: height,
+      speed: Math.hypot(vh, vz),
+      descentAngle: Math.atan2(-vz, vh),
+      distance: high.distance,
+      palleggioFeasible: isFeasible(high, palleggioMachineParams(cfg.palleggio, cfg.dt, g).jumpLead),
+      // In bagher il corpo deve anche essere girato verso la ricezione prima del colpo.
+      bagherFeasible: low !== null && inside && isFeasible(low, bagherLeads(cfg.bagher).crouch + turn),
+    };
+  }
+
+  /** Tempo all'impatto sul piano se il corpo può arrivarci camminando a braccia unite; altrimenti Infinity. */
+  private timeToPlatform(pl: Player): number {
+    const plan = pl.technique === 'bagher' ? pl.controller.bagherPlan : null;
+    if (!plan) return Infinity;
+    const t = plan.time - this.engineRef.time;
+    // Bagher già in preparazione: si prosegue fino all'impatto.
+    if (isBagherPhase(pl.phase)) return t;
+    const ic = pl.interceptPlan;
+    if (!ic || (ic.status === 'unreachable' && ic.distance > PLATFORM_TOLERANCE)) return Infinity;
+    const walk = minTravelTime(Math.max(0, ic.distance - PLATFORM_TOLERANCE), this.config.locomotion.policies.receive.limits);
+    // Finché serve correre si corre: le mani si uniscono al più tardi in tempo per la piegata.
+    return walk <= t || t <= bagherLeads(this.config.bagher).crouch ? t : Infinity;
   }
 
   /**
@@ -716,7 +873,9 @@ export class Simulation {
       this.landing = null;
       return;
     }
-    const t = descendingRootTime(p.z, v.z, palleggioInterceptParams(cfg.palleggio, cfg.gravity).catchHeight, cfg.gravity);
+    let t = descendingRootTime(p.z, v.z, palleggioInterceptParams(cfg.palleggio, cfg.gravity).catchHeight, cfg.gravity);
+    // Palla che non arriva alla quota del palleggio: ricaduta alla quota del bagher.
+    if (!Number.isFinite(t)) t = descendingRootTime(p.z, v.z, this.bagherHeight, cfg.gravity);
     this.landing = Number.isFinite(t) ? { x: p.x + v.x * t, y: p.y + v.y * t } : null;
     if (handler >= 0) {
       this.interceptorId = this.team[handler].id;
@@ -724,7 +883,7 @@ export class Simulation {
     }
     if (!this.landing) return;
     const cur = this.byId(this.interceptorId);
-    const locked = cur && (cur.phase === 'raising' || cur.phase === 'load' || cur.phase === 'anticipate');
+    const locked = cur && (cur.phase === 'raising' || cur.phase === 'load' || cur.phase === 'anticipate' || (BAGHER_PREP_PHASES as readonly (JugglePhase | null)[]).includes(cur.phase));
     if (locked) return;
     this.interceptorId = selectInterceptor(
       this.team.map((pl) => ({ id: pl.id, point: this.idealPointOf(pl) })),
@@ -755,12 +914,17 @@ export class Simulation {
     const interceptorIdx = n > 1 ? team.findIndex((pl) => pl.id === this.interceptorId) : 0;
     // Contatto mani-pallone «valido» (che avvia la gestione): solo chi gestisce la palla o, con la palla
     // libera, il ricevitore. Gli urti degli altri restano urti fisici (il pallone rimbalza), senza presa.
-    const own = (i: number) => (n === 1 ? contacts.handBall : (contacts.handBallBy?.[i] ?? 0) > 0);
+    // Nelle fasi del bagher conta il piano degli avambracci: le mani giunte non prendono il pallone.
+    const phaseBefore = team.map((pl) => pl.phase ?? 'raising');
+    const onPlatform = (i: number) => isBagherPhase(phaseBefore[i]);
+    const own = (i: number) => onPlatform(i) ? (contacts.platformBallBy?.[i] ?? 0) > 0 : (n === 1 ? contacts.handBall : (contacts.handBallBy?.[i] ?? 0) > 0);
     const allowed = (i: number) => n === 1 || (handlerBefore >= 0 ? i === handlerBefore : i === interceptorIdx);
     const handBall = team.map((_, i) => own(i) && allowed(i));
 
     const poses = team.map((pl) => pl.root.measuredPose());
-    const phaseBefore = team.map((pl) => pl.phase ?? 'raising');
+    this.updateTechnique(p, v, poses, interceptorIdx, n > 1 ? handlerBefore : this.handlerIndex());
+    if (this.lowRise && p.z > this.lowRiseEnd) this.lowRise = false;
+    const lowPlay = this.lowRise || team.some((pl) => pl.technique === 'bagher');
     // Stato locomotorio di ogni uomo: fase, appoggi e postura dal moto realizzato e dalla posa misurata.
     const frames = team.map((pl, i) => pl.advanceLocomotion(poses[i]));
     const pre = team.map((pl, i) => {
@@ -791,6 +955,9 @@ export class Simulation {
             pl.interceptPlan?.status === 'unreachable' &&
             pl.interceptPlan.distance > pl.controller.gesture.params.reception.trackRange,
           gait: pl.locomotion.observation(),
+          ...(pl.technique === 'bagher' ? { bagher: true, timeToPlatform: this.timeToPlatform(pl) } : {}),
+          ...(onPlatform(i) ? { platformBall: handBall[i] } : {}),
+          lowPlay,
           ...(n > 1 ? { ballHeld: heldByOther(i), standDown: i !== interceptorIdx && i !== handlerBefore } : {}),
         },
       }),
@@ -827,14 +994,21 @@ export class Simulation {
     }
     const phases = team.map((pl) => pl.phase ?? 'raising');
     // Assi prima del ricalcolo (errore orizzontale alla ricezione, come nella modalità singola).
-    const axes = team.map((pl) => ({ ...pl.controller.axis }));
+    const axes = team.map((pl, i) => pl.controller.receptionPoint(phases[i], poses[i]));
     // Nuovo rilancio: al primo contatto del ciclo si estrae il destinatario (lanciatore incluso).
     team.forEach((pl, i) => {
-      if (phases[i] !== 'contact' || phaseBefore[i] === 'contact') return;
+      const technique: Technique | null =
+        phases[i] === 'contact' && phaseBefore[i] !== 'contact' ? 'palleggio' : phases[i] === 'impact' && phaseBefore[i] !== 'impact' ? 'bagher' : null;
+      if (!technique) return;
+      this.techniqueCounts[technique]++;
+      const pending = technique === 'bagher' ? this.pendingDestination : null;
+      this.lowRise = technique === 'bagher';
+      this.clearChoice();
       this.passes++;
       this.throwerId = pl.id;
       if (n > 1) {
-        const dest = pickDestination(team.map((q) => q.id), this.rng);
+        // In bagher il destinatario è già estratto: il piano è orientato verso di lui.
+        const dest = pending ?? pickDestination(team.map((q) => q.id), this.rng);
         this.destinationId = dest;
         if (dest !== pl.id) this.passesToOthers++;
         const k = team.findIndex((q) => q.id === dest);
@@ -858,20 +1032,23 @@ export class Simulation {
       const phase = phases[i];
       // In volo (dallo stacco all'atterraggio) il corpo non trasla né ruota, qualunque sia la fase (es.
       // palla persa in volo) e anche in modalità manuale: nessun moto del bacino senza appoggio.
-      const phasePosture = postureFor(phase, pl.controller.gesture);
+      const phasePosture = postureFor(phase, pl.controller.gesture, pl.controller.bagher);
       pl.posture = pl.controller.airborne ? 'hold' : phasePosture;
       const base = cfg.locomotion.policies[pl.posture];
       const free = isFreePhase(phase) && !handBall[i];
       const chasing = n === 1 || (i === interceptNow && !lost);
+      // Punto di ricezione del fondamentale scelto: sopra la fronte oppure sul piano davanti al corpo.
+      const platform = pl.technique === 'bagher' ? pl.controller.bagherPlan : null;
       pl.interceptPlan =
         pl.mode === 'auto' && free && chasing
           ? planIntercept({
               ballPosition: p,
               ballVelocity: v,
-              ...palleggioInterceptParams(pl.controller.gesture, cfg.gravity),
+              catchHeight: platform?.height ?? palleggioInterceptParams(pl.controller.gesture, cfg.gravity).catchHeight,
               gravity: cfg.gravity,
               pose: pl.motion.reference,
-              idealOffset: this.idealOffset,
+              idealOffset: platform?.offset ?? this.idealOffset,
+              ...(platform ? { receptionYaw: pl.receptionYaw, walk: cfg.locomotion.policies.receive.limits } : {}),
               // Raggiungibilità con la politica della fase: il blocco del salto è temporaneo (fino all'appoggio).
               limits: cfg.locomotion.policies[phasePosture].limits,
               arriveRadius: cfg.locomotion.arriveRadius,
@@ -904,6 +1081,9 @@ export class Simulation {
       Object.assign(targets, pl.root.commands(motion, frames[i].sway));
       e.applyActuation({ tick: outs[i].command.tick, jointTargets: targets });
     });
+
+    // Il piano del bagher collide con il pallone solo mentre il ricevitore ha le mani giunte sotto la palla.
+    team.forEach((_, i) => e.setPlatform(!lost && (phases[i] === 'crouch' || phases[i] === 'strike' || phases[i] === 'impact'), i));
 
     // La presa si attiva solo su contatto reale rilevato dal solver e resta solo in contact/push;
     // è esclusiva (un solo vincolo attivo, solo per chi gestisce la palla).
@@ -1061,6 +1241,7 @@ export class Simulation {
         readyAt: NaN,
         drift: { x: 0, y: 0 },
         forcedDrift: false,
+        technique: isBagherPhase(phases[catcher]) ? 'bagher' : 'palleggio',
         recenter: { x: 0, y: 0 },
         releaseVelocityXY: { x: 0, y: 0 },
         bodyAtRelease: { x: poses[catcher].x, y: poses[catcher].y },
@@ -1080,7 +1261,7 @@ export class Simulation {
         c.peakHandForce = Math.max(c.peakHandForce, handForce);
       }
       if (grip) c.gripTicks++;
-      const plan = thrower?.controller.currentPlan;
+      const plan = thrower?.controller.currentThrow;
       if (plan) {
         c.drift = { ...plan.drift };
         c.forcedDrift = plan.forced;
@@ -1101,7 +1282,7 @@ export class Simulation {
       if (throwerPhase === 'rest') c.restReached = true;
       const ri = n === 1 ? 0 : team.findIndex((pl) => pl.id === this.interceptorId);
       // Preparazione al contatto avviata: caricamento del salto (mani in salita) o, senza salto, posa pronta.
-      if (ri >= 0 && (phases[ri] === 'load' || phases[ri] === 'anticipate') && Number.isNaN(c.readyAt)) c.readyAt = this.engineRef.time;
+      if (ri >= 0 && (phases[ri] === 'load' || phases[ri] === 'crouch' || phases[ri] === 'anticipate') && Number.isNaN(c.readyAt)) c.readyAt = this.engineRef.time;
       if (thrower) for (const s of thrower.palmSites) c.minPalmZ = Math.min(c.minPalmZ, this.engineRef.sitePosition(s).z);
     }
   }
@@ -1140,6 +1321,7 @@ export class Simulation {
       readyLead: Number.isNaN(c.readyAt) ? 0 : this.engineRef.time - c.readyAt,
       drift: c.drift,
       forcedDrift: c.forcedDrift,
+      technique: c.technique,
       releaseVelocityXY: c.releaseVelocityXY,
       effectiveDrift: { x: c.releaseVelocityXY.x - c.recenter.x, y: c.releaseVelocityXY.y - c.recenter.y },
       bodyTravel: Math.hypot(body.x - start.x, body.y - start.y),
@@ -1179,7 +1361,7 @@ export class Simulation {
       historyPaths: this.state === 'paused' ? [...s.pausedPaths] : [],
       recentTransitions: this.telemetry.transitions.lastN(10),
       feet: s.feet,
-      timeToCatch: this.timeToCatch,
+      timeToCatch: s.technique === 'bagher' && s.controller.bagherPlan ? s.controller.bagherPlan.time - e.time : this.timeToCatch,
       nominalTargetZ: this.nominalTargetZ,
       tick: e.tick,
       time: e.time,
@@ -1207,7 +1389,7 @@ export class Simulation {
         runRequested: s.locomotion.lastPlan?.run ?? false,
         aligned: s.locomotion.lastPlan?.aligned ?? false,
       },
-      idealPoint: { ...s.controller.axis },
+      idealPoint: this.idealPointOf(s),
       intercept: s.interceptPlan?.status ?? null,
       catchPoint: s.interceptPlan?.catchPoint ?? null,
       bodyTarget: s.interceptPlan?.bodyTarget ?? null,
@@ -1229,6 +1411,9 @@ export class Simulation {
       passes: this.passes,
       passesToOthers: this.passesToOthers,
       receivedByDestination: this.receivedByDestination,
+      techniqueMode: this.techniqueMode,
+      technique: this.choice ? { ...this.choice } : null,
+      techniqueCounts: { ...this.techniqueCounts },
       players: this.team.map((pl, i) => {
         const pose = pl.root.measuredPose();
         return {
@@ -1317,13 +1502,22 @@ function spawnPose(slot: PlanarPose, others: readonly PlanarPose[]): PlanarPose 
   return best;
 }
 
+/** Quota nominale del centro del pallone all'impatto in bagher con il piano orizzontale [m]. */
+export function bagherContactHeight(config: SimulationConfig): number {
+  return contactGeometry([0, 0, 1], 0, config.bagher, config.ball.radius, config.athlete.touchdownKnee).height;
+}
+
 /** Crea e avvia l'attore XState (stato iniziale `loading`), con guard espressi in tick e metri. */
 export function createSimActor(config: SimulationConfig): Actor<typeof simMachine> {
   // Tempi e soglie dei guard dallo storyboard del fondamentale (adattatore verso la statechart).
-  // Struttura (fase iniziale, avanzamenti nominali) dalla stessa definizione: varianti non supportate rifiutate.
-  const actor = createActor(createSimMachine(config.palleggio), {
+  // Struttura (fase iniziale, avanzamenti nominali) dalle stesse definizioni: varianti non supportate rifiutate.
+  const high = palleggioMachineParams(config.palleggio, config.dt, config.gravity);
+  const low = bagherMachineParams(config.bagher, bagherContactHeight(config), config.dt);
+  const actor = createActor(createSimMachine(config.palleggio, config.bagher), {
     input: {
-      ...palleggioMachineParams(config.palleggio, config.dt, config.gravity),
+      ...high,
+      ...low,
+      durationTicks: { ...high.durationTicks, ...low.durationTicks },
       groundTicks: Math.round(config.ball.groundDwell / config.dt),
     },
   });

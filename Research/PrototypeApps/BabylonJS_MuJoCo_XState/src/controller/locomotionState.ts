@@ -189,6 +189,11 @@ export class AthleteLocomotion {
     return this.frameRef;
   }
 
+  /** Orientamento a cui il corpo torna dopo una corsa (o quello corrente se non ne sta recuperando uno). */
+  homeYaw(current: number): number {
+    return this.restoreYaw ?? current;
+  }
+
   get aligned(): boolean {
     return this.alignedRef;
   }

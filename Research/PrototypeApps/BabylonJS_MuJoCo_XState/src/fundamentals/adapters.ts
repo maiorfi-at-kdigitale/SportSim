@@ -1,3 +1,4 @@
+import { bagherLeads, type BagherDefinition } from './bagher';
 import type { MotionPosture } from './contract';
 import { palleggioJump, type PalleggioDefinition, type PalleggioPhase, type PalleggioTiming } from './palleggio';
 
@@ -53,4 +54,13 @@ export function palleggioContactHeight(def: PalleggioDefinition, g: number): num
 /** Parametri del fondamentale usati dall'inseguimento generico (`planIntercept`). */
 export function palleggioInterceptParams(def: PalleggioDefinition, g = 9.81): { catchHeight: number } {
   return { catchHeight: palleggioContactHeight(def, g) };
+}
+
+/** Parametri dei guard del bagher (parte di `SimMachineInput`), al passo fisso `dt`. */
+export function bagherMachineParams(def: BagherDefinition, contactHeight: number, dt: number) {
+  return {
+    lowMissHeight: contactHeight - def.params.missMargin,
+    bagherLeads: bagherLeads(def),
+    durationTicks: Object.fromEntries(Object.entries(def.params.timing).map(([k, v]) => [`bagher.${k}`, Math.round(v / dt)])) as Record<string, number>,
+  };
 }

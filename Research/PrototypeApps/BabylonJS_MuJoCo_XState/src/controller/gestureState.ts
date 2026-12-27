@@ -1,4 +1,5 @@
 import type { PalleggioPhase } from '../fundamentals/palleggio';
+import type { BagherPhase } from '../fundamentals/bagher';
 import type { PlanarVector } from '../locomotion/planarMotion';
 import type { Vec3 } from '../physics/engine';
 
@@ -69,7 +70,7 @@ export interface GestureState {
   palmVxy: PlanarVector;
   /** `palmVxy` all'inizio del tick corrente (il calcolo preliminare del tick lo sovrascrive). */
   palmVxyPrev: PlanarVector;
-  prevPhase: PalleggioPhase | null;
+  prevPhase: PalleggioPhase | BagherPhase | null;
   lastPose: [ArmPose, ArmPose] | null;
   fromPose: [ArmPose, ArmPose] | null;
   /** Peso dell'inclinazione all'ingresso nella fase corrente (partenza del blend del tronco, ogni fase). */
@@ -80,13 +81,19 @@ export interface GestureState {
   /** Inclinazione all'indietro del tronco comandata all'ingresso della fase e all'ultimo tick [rad]. */
   fromTrunk: number;
   lastTrunk: number;
+  /** Inclinazione laterale del tronco (bagher) all'ingresso della fase e all'ultimo tick [rad]. */
+  fromTilt: number;
+  lastTilt: number;
+  /** Adduzione orizzontale delle spalle (bagher; sinistra, destra) all'ingresso della fase e all'ultimo tick [rad]. */
+  fromAdd: [number, number];
+  lastAdd: [number, number];
   /**
    * Salto in corso: tempo simulato d'avvio del caricamento [s] (null = nessun salto avviato o salto
    * concluso con ritorno alla corsa). Il volo non si interrompe: si conclude sempre con l'atterraggio.
    */
   jumpStart: number | null;
-  /** Chi guida le gambe: corsa (`gait`) o salto/appoggio bipodale (`jump`). */
-  legsMode: 'gait' | 'jump';
+  /** Chi guida le gambe: corsa (`gait`), salto/appoggio bipodale (`jump`) o piegata del bagher (`stance`). */
+  legsMode: 'gait' | 'jump' | 'stance';
   /** Riferimenti delle gambe (e del bacino, chiave `lift`) all'ultimo tick, senza feedforward. */
   lastLegs: Record<string, number> | null;
   /** Transizione delle gambe in corso: riferimenti di partenza, inizio [s] e durata [s]. */
@@ -128,6 +135,10 @@ export function createGestureState(): GestureState {
     lastLean: 0,
     fromTrunk: 0,
     lastTrunk: 0,
+    fromTilt: 0,
+    lastTilt: 0,
+    fromAdd: [0, 0],
+    lastAdd: [0, 0],
     jumpStart: null,
     legsMode: 'gait',
     lastLegs: null,
