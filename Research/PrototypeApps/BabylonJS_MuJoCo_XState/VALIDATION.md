@@ -276,10 +276,10 @@ reale di MuJoCo):
   la capsula ha `v` fuori da [0, 1], che la vista normalizza;
 - frame del geom → frame del corpo: tronco ruotato di 180° attorno a x (longitudine specchiata,
   `s = 0` al bacino), braccia e gambe con `s = 0` al giunto;
-- numero di maglia davanti al petto e sulla schiena, manica blu vicino alla spalla, pelle verso il
-  gomito;
+- maglia del colore dell'uomo e numero bianco tutto contornato di nero, davanti e dietro, diverso per
+  ogni uomo; manica vicino alla spalla, pelle verso il gomito;
 - pallone: esattamente **18 pannelli** di pelle separati da cuciture (componenti connesse su una
-  griglia 512 × 256 della sfera), cuciture incassate di oltre 1 mm rispetto al centro del pannello.
+  griglia 512 × 256 della sfera), cuciture più scure del centro del pannello.
 
 Unità:
 - cinematica: IK/FK (anche con gomiti aperti, polso a mano verticale e riferimento del tronco
@@ -448,7 +448,7 @@ questa versione.
 Screenshot:
 - [`validation/screenshot-texture-atleta.png`](validation/screenshot-texture-atleta.png),
   [`validation/screenshot-texture-schiena.png`](validation/screenshot-texture-schiena.png):
-  primi piani dell'atleta davanti e dietro (divisa con numero 7, pelle, capelli, occhiali,
+  primi piani dell'atleta davanti e dietro (maglia e numero dell'uomo, pelle, capelli, occhiali,
   pantaloncini, polsini);
 - [`validation/screenshot-texture-pallone.png`](validation/screenshot-texture-pallone.png):
   primo piano del pallone (pannelli di pelle, cuciture, marchio);

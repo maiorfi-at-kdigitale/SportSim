@@ -1,7 +1,8 @@
 /**
  * Accumulatore a passo fisso. Il tempo reale del frame (limitato a `maxFrameDelta`) viene
  * scalato per la velocità di riproduzione e consumato in passi di durata `dt` invariata.
- * Oltre `maxSubsteps` passi per frame il tempo residuo viene scartato: niente recuperi illimitati.
+ * Oltre `maxSubsteps` passi per frame, o oltre il tempo di calcolo concesso, il tempo residuo viene
+ * scartato: niente recuperi illimitati (la simulazione rallenta, il frame rate no).
  */
 export class FixedStepAccumulator {
   private acc = 0;
@@ -18,9 +19,10 @@ export class FixedStepAccumulator {
 
   /**
    * Avanza di `realDelta` secondi reali invocando `step` a passo fisso.
-   * `step` restituisce false per interrompere (es. simulazione non più in esecuzione).
+   * `step` restituisce false per interrompere (es. simulazione non più in esecuzione); `withinBudget`,
+   * controllato dopo ogni passo, restituisce false quando il tempo di calcolo del frame è esaurito.
    */
-  advance(realDelta: number, step: () => boolean): number {
+  advance(realDelta: number, step: () => boolean, withinBudget: () => boolean = () => true): number {
     const d = Math.min(Math.max(Number.isFinite(realDelta) ? realDelta : 0, 0), this.maxFrameDelta);
     this.acc += d * this.speed;
     let steps = 0;
@@ -33,6 +35,7 @@ export class FixedStepAccumulator {
       }
       this.acc -= this.dt;
       steps++;
+      if (!withinBudget()) break;
     }
     if (this.acc >= this.dt - eps) {
       const keep = Math.max(this.acc - Math.floor((this.acc + eps) / this.dt) * this.dt, 0);

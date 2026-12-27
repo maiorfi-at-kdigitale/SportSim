@@ -7,7 +7,7 @@ import { createSimActor, Simulation, STABILIZATION_MODE, type LocomotionMode, ty
 import type { TechniqueMode } from '../sim/technique';
 import type { MotionIntent } from '../locomotion/planarMotion';
 import { percentiles } from '../telemetry/telemetry';
-import { FrameLimiter } from '../view/renderPolicy';
+import { FrameLimiter, QualityGovernor } from '../view/renderPolicy';
 import { SceneView, WebGLUnavailableError } from '../view/sceneView';
 
 export interface RuntimeStatus extends Partial<SimulationStatus> {
@@ -22,6 +22,8 @@ export interface RuntimeStatus extends Partial<SimulationStatus> {
   followCamera: boolean;
   stabilization: string;
   droppedTime: number;
+  /** Qualità grafica ridotta automaticamente (0 = piena). */
+  quality: number;
 }
 
 export interface FrameScheduler {
@@ -31,6 +33,10 @@ export interface FrameScheduler {
 
 /** Periodo minimo di ricalcolo dei percentili della durata del tick mostrati nell'HUD [ms]. */
 const TICK_STATS_PERIOD_MS = 500;
+/** Periodo di aggiornamento dell'HUD mentre la simulazione corre [ms]; comandi e cambi di stato sono immediati. */
+const HUD_PERIOD_MS = 100;
+/** Tempo di calcolo della fisica sempre concesso a un frame [ms]: a 60 Hz lascia spazio al disegno. */
+const PHYSICS_BUDGET_MS = 12;
 
 const browserScheduler: FrameScheduler = {
   request: (cb) => requestAnimationFrame(cb),
@@ -52,11 +58,19 @@ export class AppRuntime {
   private fpsT0 = 0;
   private fps = 0;
   private lastPublish = 0;
+  /** Tempo di calcolo della fisica nell'ultimo frame [ms]. */
+  private physicsMs = 0;
+  /** Riduce risoluzione e ombre se la GPU non regge; disattivabile (screenshot, misure). */
+  private readonly governor = new QualityGovernor();
+  adaptiveQuality = true;
+  /** Orologio del tempo di calcolo [ms] (sostituibile nei test). */
+  now = () => performance.now();
+  private lastState: string | null = null;
   /**
-   * Lo stato dell'HUD è cambiato e va pubblicato al prossimo frame. L'attore XState emette uno
-   * snapshot a ogni tick (1000 al secondo): pubblicare a ogni emissione costava più della fisica.
-   * L'HUD non può comunque mostrare più di un valore per frame; telemetria e transizioni restano
-   * registrate a ogni tick dalla simulazione.
+   * L'HUD va pubblicato al prossimo frame: comando o cambio di stato. L'attore XState emette uno
+   * snapshot a ogni tick (1000 al secondo) e ogni pubblicazione ridisegna l'intero pannello: i valori
+   * numerici si aggiornano solo ogni `HUD_PERIOD_MS`. Telemetria e transizioni restano registrate a
+   * ogni tick dalla simulazione.
    */
   private hudDirty = true;
   /** Percentili della durata del tick, ricalcolati al più ogni `TICK_STATS_PERIOD_MS`. */
@@ -77,15 +91,23 @@ export class AppRuntime {
   ) {
     this.actor = createSimActor(config);
     this.acc = new FixedStepAccumulator(config.dt, config.maxSubstepsPerFrame, config.maxFrameDelta);
-    this.actor.subscribe(() => this.requestPublish());
+    this.actor.subscribe((snap) => {
+      const state = typeof snap.value === 'string' ? snap.value : Object.keys(snap.value)[0];
+      if (state === this.lastState && this.frameHandle !== null) {
+        this.view?.invalidate(); // solo un tick: la scena si ridisegna, l'HUD segue la sua cadenza
+        return;
+      }
+      this.lastState = state;
+      this.requestPublish();
+    });
   }
 
   /**
-   * Con il ciclo di frame attivo segna solo l'HUD come da aggiornare (lo pubblica `onFrame`, una
-   * volta per frame); prima che il ciclo parta (caricamento, errori di avvio) pubblica subito.
+   * Comando o cambio di stato. Con il ciclo di frame attivo segna solo l'HUD come da aggiornare (lo pubblica
+   * `onFrame`, una volta per frame); prima che il ciclo parta (caricamento, errori di avvio) pubblica subito.
    */
   private requestPublish(): void {
-    this.view?.invalidate(); // tick, comando o cambio di stato: anche la scena va ridisegnata
+    this.view?.invalidate(); // anche la scena va ridisegnata
     if (this.frameHandle === null) this.publish(true);
     else this.hudDirty = true;
   }
@@ -140,7 +162,19 @@ export class AppRuntime {
     if (!sim) return;
     const delta = this.lastFrame === null ? 0 : (t - this.lastFrame) / 1000;
     this.lastFrame = t;
-    if (sim.state === 'running') this.acc.advance(delta, () => sim.tick());
+    const lastPhysics = this.physicsMs;
+    this.physicsMs = 0;
+    if (sim.state === 'running') {
+      // La fisica può usare quanto il resto del frame precedente, e mai meno di PHYSICS_BUDGET_MS. Senza
+      // tetto, quando un tick costa quasi il tempo che simula, ogni ritardo ne genera un altro e il frame
+      // rate crolla; così invece rallenta solo la simulazione. Se però il solo disegno dura già più di
+      // `maxFrameDelta` il frame rate non è recuperabile qui: nessun tetto, per non rallentare anche il moto.
+      const rest = delta * 1000 - lastPhysics;
+      const budget = rest >= this.config.maxFrameDelta * 1000 ? Infinity : Math.max(PHYSICS_BUDGET_MS, rest);
+      const t0 = this.now();
+      this.acc.advance(delta, () => sim.tick(), () => this.now() - t0 < budget);
+      this.physicsMs = this.now() - t0;
+    }
     // Cambio del numero di uomini: la scena ricostruisce le mesh dal nuovo modello compilato.
     if (this.view && this.view.drawnEngine !== sim.engine) this.view.setEngine(sim.engine);
     this.view?.setTarget(sim.targetZ);
@@ -158,14 +192,16 @@ export class AppRuntime {
       this.view.setTeam(sim.playerCount > 1 ? sim.teamOverlay() : []);
     }
     // Conta solo i fotogrammi disegnati: a scena ferma non se ne disegnano.
-    if (this.view?.renderIfNeeded()) this.fpsFrames++;
+    if (this.view?.renderIfNeeded()) {
+      this.fpsFrames++;
+      if (this.adaptiveQuality && sim.state === 'running') this.view.setQuality(this.governor.sample(delta * 1000, lastPhysics));
+    }
     if (t - this.fpsT0 >= 1000) {
       this.fps = (this.fpsFrames * 1000) / (t - this.fpsT0);
       this.fpsFrames = 0;
       this.fpsT0 = t;
     }
-    // Una sola pubblicazione per frame, se qualcosa è cambiato; comunque ogni 100 ms per l'fps.
-    if (this.hudDirty || t - this.lastPublish > 100) {
+    if (this.hudDirty || t - this.lastPublish >= HUD_PERIOD_MS) {
       this.lastPublish = t;
       this.hudDirty = false;
       this.publish(false);
@@ -298,6 +334,7 @@ export class AppRuntime {
       followCamera: this.view?.followAthlete ?? false,
       stabilization: STABILIZATION_MODE,
       droppedTime: this.acc.droppedTime,
+      quality: this.view?.quality ?? 0,
     });
   }
 

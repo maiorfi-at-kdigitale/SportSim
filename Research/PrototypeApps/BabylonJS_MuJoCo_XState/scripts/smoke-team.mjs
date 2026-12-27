@@ -36,6 +36,8 @@ try {
   const hud = (id) => page.getByTestId(id).innerText();
   const rows = () => page.locator('[data-testid^="team-row-"]').count();
   await page.getByTestId('hud-state').filter({ hasText: 'Pronto' }).waitFor({ timeout: 30000 });
+  // Immagini confrontabili: niente riduzione automatica della grafica (qui il rendering è software).
+  await page.evaluate(() => (window.__runtime.adaptiveQuality = false));
 
   // Il primo Tab raggiunge ancora «Avvia» (i nuovi controlli non cambiano l'ordine di tabulazione iniziale).
   await page.keyboard.press('Tab');
@@ -156,7 +158,7 @@ try {
     players: window.__runtime.sim.players.map((p) => `${p.id}:${p.state}`),
     selected: window.__runtime.sim.selectedPlayer,
     loops: window.__runtime.activeLoops,
-    meshes: window.__runtime.view.scene.meshes.filter((m) => /^u\d+_g_/.test(m.name)).map((m) => m.name.split('_')[0]),
+    meshes: window.__runtime.view.scene.meshes.filter((m) => /^u\d+_atleta$/.test(m.name)).map((m) => m.name.split('_')[0]),
   }));
   result.checks.reducedWhileRunning =
     result.afterReduce.players.join(',') === '1:running,2:running' && result.afterReduce.selected === 1;

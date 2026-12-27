@@ -35,6 +35,8 @@ try {
   await page.goto(URL_APP);
   const hud = (id) => page.getByTestId(id).innerText();
   await page.getByTestId('hud-state').filter({ hasText: 'Pronto' }).waitFor({ timeout: 30000 });
+  // Immagini confrontabili: niente riduzione automatica della grafica (qui il rendering è software).
+  await page.evaluate(() => (window.__runtime.adaptiveQuality = false));
   // Pallone parcheggiato 30 m sopra e davanti all'atleta prima di ogni passo fisico.
   await page.evaluate(() => {
     const sim = window.__runtime.sim;

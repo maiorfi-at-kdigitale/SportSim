@@ -510,9 +510,18 @@ export interface PalleggioJump {
   lead: number;
 }
 
+/** Lo storyboard contiene un salto? La definizione è immutabile: si visita una volta sola. */
+const jumpEnabled = new WeakMap<PalleggioDefinition, boolean>();
+
+function hasJump(def: PalleggioDefinition): boolean {
+  let on = jumpEnabled.get(def);
+  if (on === undefined) jumpEnabled.set(def, (on = reachablePhases(def).some((p) => def.phases[p].body.legs === 'load')));
+  return on;
+}
+
 export function palleggioJump(def: PalleggioDefinition, g: number): PalleggioJump {
   const { timing, jump } = def.params;
-  const enabled = reachablePhases(def).some((p) => def.phases[p].body.legs === 'load');
+  const enabled = hasJump(def);
   const takeoffSpeed = (g * timing.airTime) / 2;
   const rise = (g * timing.airTime * timing.airTime) / 8;
   const c = jump.contactBeforeApex;

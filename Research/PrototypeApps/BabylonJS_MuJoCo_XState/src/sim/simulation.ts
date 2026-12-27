@@ -1077,9 +1077,8 @@ export class Simulation {
       const vRef = pl.motion.velocity;
       const shaped = pl.locomotion.plan(intent, policy, ref, Math.hypot(vRef.vx, vRef.vy));
       const motion: MotionOutput = pl.motion.update(e.tick, poses[i], shaped.intent, shaped.limits, cfg.dt);
-      const targets = pl.prefixed(outs[i].command.jointTargets);
-      Object.assign(targets, pl.root.commands(motion, frames[i].sway));
-      e.applyActuation({ tick: outs[i].command.tick, jointTargets: targets });
+      pl.actuate(outs[i].command.jointTargets);
+      e.applyActuation({ tick: outs[i].command.tick, jointTargets: pl.root.commands(motion, frames[i].sway) });
     });
 
     // Il piano del bagher collide con il pallone solo mentre il ricevitore ha le mani giunte sotto la palla.

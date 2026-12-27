@@ -105,7 +105,7 @@ export const it = {
   passesStats: 'Rilanci / verso altri / ricevuti dal destinatario',
   formationRadius: 'Raggio del cerchio',
   teamLegend:
-    'Scena: anello a terra viola = palla in mano, verde = ricevitore (il più vicino alla ricaduta), arancio = destinatario estratto, grigio = in formazione; anello blu = uomo selezionato; croce grigia = posto in formazione. Colore della maglia = numero dell\'uomo.',
+    'Scena: anello a terra viola = palla in mano, verde = ricevitore (il più vicino alla ricaduta), arancio = destinatario estratto, grigio = in formazione; anello blu = uomo selezionato; croce grigia = posto in formazione. Colore e numero della maglia identificano l\'uomo.',
   // --- Locomozione e recupero del pallone ---
   loco: 'Locomozione',
   locoMode: 'Modalità',
@@ -154,6 +154,7 @@ export const it = {
   sceneLegend: 'Scena: anello a terra = punto previsto di ricezione, croce = bersaglio del bacino (verde raggiungibile, arancio no), freccia = orientamento.',
   perf: 'Prestazioni',
   fps: 'Frame al secondo',
+  reducedQuality: 'grafica ridotta',
   tick: 'Durata tick p50 / p95',
   fault: 'Anomalia',
   loading: 'Caricamento',

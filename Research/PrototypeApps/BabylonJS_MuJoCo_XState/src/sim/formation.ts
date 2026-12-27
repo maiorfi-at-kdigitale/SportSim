@@ -17,7 +17,7 @@ export const SLOT_ARC = 5;
 export const MIN_PLAYERS = 1;
 /**
  * Massimo numero di uomini. Due limiti misurati (vedi README): ogni uomo aggiunge al modello ~30 gradi
- * di libertà attuati e un controllore completo (tick ≈ 0,63 ms in Node con 6 uomini, oltre non sta più
+ * di libertà attuati e un controllore completo (tick ≈ 0,57 ms in Node con 6 uomini, oltre non sta più
  * nel tempo reale nel browser); e il passaggio più lungo cresce con il diametro del cerchio (9,5 m con
  * 6 uomini), già al limite di ciò che mani e presa riescono a lanciare anche alzando il rilancio.
  */
