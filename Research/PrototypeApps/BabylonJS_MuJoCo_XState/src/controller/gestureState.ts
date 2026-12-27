@@ -87,6 +87,8 @@ export interface GestureState {
   /** Adduzione orizzontale delle spalle (bagher; sinistra, destra) all'ingresso della fase e all'ultimo tick [rad]. */
   fromAdd: [number, number];
   lastAdd: [number, number];
+  /** Limite della testa verso il basso (bagher), valido fino al ritorno delle braccia a riposo; null = nessuno. */
+  headLimit: { drop: number; blend: number } | null;
   /**
    * Salto in corso: tempo simulato d'avvio del caricamento [s] (null = nessun salto avviato o salto
    * concluso con ritorno alla corsa). Il volo non si interrompe: si conclude sempre con l'atterraggio.
@@ -139,6 +141,7 @@ export function createGestureState(): GestureState {
     lastTilt: 0,
     fromAdd: [0, 0],
     lastAdd: [0, 0],
+    headLimit: null,
     jumpStart: null,
     legsMode: 'gait',
     lastLegs: null,

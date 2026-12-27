@@ -1,0 +1,82 @@
+[
+  {
+    "densita": 1,
+    "uomini": 1,
+    "simulazione": "ferma",
+    "canvas": "1200×839",
+    "megapixel": 1.01,
+    "fotogrammiAlSecondo": 2.7,
+    "drawCallAlSecondo": 135,
+    "processoGpuSecondiAlSecondo": 1.93
+  },
+  {
+    "densita": 1,
+    "uomini": 1,
+    "simulazione": "in esecuzione",
+    "canvas": "1200×839",
+    "megapixel": 1.01,
+    "fotogrammiAlSecondo": 2.6,
+    "drawCallAlSecondo": 135,
+    "processoGpuSecondiAlSecondo": 1.81
+  },
+  {
+    "densita": 1,
+    "uomini": 4,
+    "simulazione": "ferma",
+    "canvas": "1200×839",
+    "megapixel": 1.01,
+    "fotogrammiAlSecondo": 1,
+    "drawCallAlSecondo": 181,
+    "processoGpuSecondiAlSecondo": 1.93
+  },
+  {
+    "densita": 1,
+    "uomini": 4,
+    "simulazione": "in esecuzione",
+    "canvas": "1200×839",
+    "megapixel": 1.01,
+    "fotogrammiAlSecondo": 1.4,
+    "drawCallAlSecondo": 249,
+    "processoGpuSecondiAlSecondo": 1.79
+  },
+  {
+    "densita": 2,
+    "uomini": 1,
+    "simulazione": "ferma",
+    "canvas": "2400×1678",
+    "megapixel": 4.03,
+    "fotogrammiAlSecondo": 1.4,
+    "drawCallAlSecondo": 67,
+    "processoGpuSecondiAlSecondo": 1.95
+  },
+  {
+    "densita": 2,
+    "uomini": 1,
+    "simulazione": "in esecuzione",
+    "canvas": "2400×1678",
+    "megapixel": 4.03,
+    "fotogrammiAlSecondo": 1.6,
+    "drawCallAlSecondo": 82,
+    "processoGpuSecondiAlSecondo": 1.91
+  },
+  {
+    "densita": 2,
+    "uomini": 4,
+    "simulazione": "ferma",
+    "canvas": "2400×1678",
+    "megapixel": 4.03,
+    "fotogrammiAlSecondo": 1,
+    "drawCallAlSecondo": 179,
+    "processoGpuSecondiAlSecondo": 1.97
+  },
+  {
+    "densita": 2,
+    "uomini": 4,
+    "simulazione": "in esecuzione",
+    "canvas": "2400×1678",
+    "megapixel": 4.03,
+    "fotogrammiAlSecondo": 0.7,
+    "drawCallAlSecondo": 126,
+    "processoGpuSecondiAlSecondo": 1.86
+  }
+]

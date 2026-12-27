@@ -7,6 +7,7 @@ import { createSimActor, Simulation, STABILIZATION_MODE, type LocomotionMode, ty
 import type { TechniqueMode } from '../sim/technique';
 import type { MotionIntent } from '../locomotion/planarMotion';
 import { percentiles } from '../telemetry/telemetry';
+import { FrameLimiter } from '../view/renderPolicy';
 import { SceneView, WebGLUnavailableError } from '../view/sceneView';
 
 export interface RuntimeStatus extends Partial<SimulationStatus> {
@@ -84,6 +85,7 @@ export class AppRuntime {
    * volta per frame); prima che il ciclo parta (caricamento, errori di avvio) pubblica subito.
    */
   private requestPublish(): void {
+    this.view?.invalidate(); // tick, comando o cambio di stato: anche la scena va ridisegnata
     if (this.frameHandle === null) this.publish(true);
     else this.hudDirty = true;
   }
@@ -123,9 +125,11 @@ export class AppRuntime {
   private startFrameLoop(): void {
     if (this.frameHandle !== null) return;
     this.activeLoops++;
+    // Sugli schermi oltre 60 Hz si salta l'intero frame: la fisica recupera al successivo (passo fisso).
+    const limiter = new FrameLimiter();
     const frame = (t: number) => {
       this.frameHandle = this.scheduler.request(frame);
-      this.onFrame(t);
+      if (limiter.accept(t)) this.onFrame(t);
     };
     this.frameHandle = this.scheduler.request(frame);
   }
@@ -153,8 +157,8 @@ export class AppRuntime {
       });
       this.view.setTeam(sim.playerCount > 1 ? sim.teamOverlay() : []);
     }
-    this.view?.render();
-    this.fpsFrames++;
+    // Conta solo i fotogrammi disegnati: a scena ferma non se ne disegnano.
+    if (this.view?.renderIfNeeded()) this.fpsFrames++;
     if (t - this.fpsT0 >= 1000) {
       this.fps = (this.fpsFrames * 1000) / (t - this.fpsT0);
       this.fpsFrames = 0;
@@ -196,7 +200,6 @@ export class AppRuntime {
     if (n !== before && this.view) {
       this.view.setEngine(sim.engine);
       this.view.frameFormation(sim.status().formationRadius);
-      this.view.render();
     }
     this.requestPublish();
     return n;

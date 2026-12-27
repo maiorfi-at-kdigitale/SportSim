@@ -40,6 +40,11 @@ const smoothstep = (x: number) => {
   const u = Math.min(1, Math.max(0, x));
   return u * u * (3 - 2 * u);
 };
+/** Minimo smussato tra `q` e `cap` (raccordo di ampiezza `w`), con la sua derivata rispetto a `q`. */
+const softCap = (q: number, cap: number, w: number): { q: number; slope: number } => {
+  const e = Math.exp((q - cap) / w);
+  return { q: q - w * Math.log1p(e), slope: 1 / (1 + e) };
+};
 const smoothstepRate = (x: number) => (x <= 0 || x >= 1 ? 0 : 6 * x * (1 - x));
 
 export interface ControllerInput {
@@ -721,8 +726,12 @@ export class JuggleController {
       // a riposo il collo resta alla postura eretta, in ricezione segue il pallone.
       const g = this.gazeSolver.gaze(inp.tick, inp.headCenter, inp.ballPosition, inp.ballVelocity);
       this.gazeFeasible = g.feasible;
-      neckQ = -neckRest * (1 - lean) + g.q * lean + neckComp;
-      neckQd = (g.q + neckRest) * leanRate + g.qd * lean;
+      // Bagher: il pallone arriva sotto il mento, ma la testa si ferma circa all'orizzonte (minimo smussato
+      // tra sguardo e limite; il busto in avanti, trunk < 0, è già parte dell'inclinazione della testa).
+      const limit = this.s.headLimit;
+      const gaze = limit ? softCap(g.q, limit.drop + trunk, limit.blend) : { q: g.q, slope: 1 };
+      neckQ = -neckRest * (1 - lean) + gaze.q * lean + neckComp;
+      neckQd = (gaze.q + neckRest) * leanRate + g.qd * gaze.slope * lean;
     }
     this.ref(targets, 'a_collo_flex', neckQ, neckQd);
   }
@@ -811,6 +820,7 @@ export class JuggleController {
     s.lastTilt = tilt;
     this.ref(targets, 'a_lombare_flex', -trunk, -trunkRate);
     this.ref(targets, 'a_lombare_lat', tilt, tiltRate);
+    s.headLimit = { drop: posture.maxHeadDrop, blend: posture.headDropBlend };
     this.neck(targets, inp, lean, leanRate, trunk);
 
     // Braccia: piano d'impatto ruotato dal profilo del colpo attorno alle spalle misurate.
@@ -872,6 +882,8 @@ export class JuggleController {
     const step = this.gesture.phases[phase];
     const prevStep = this.s.prevPhase === null ? null : this.stepOf(this.s.prevPhase);
     if (step.hands === 'carry') this.bagherThrow = null;
+    // Il limite della testa del bagher resta finché le braccia scendono (lo sguardo sfuma con esse).
+    if (step.hands !== 'toRest') this.s.headLimit = null;
     // Verso il riposo (dopo un rilascio o a palla persa: stesso profilo continuo) o verso la ricezione.
     const lowering = step.hands === 'toRest';
     const raising = step.hands === 'toReady';

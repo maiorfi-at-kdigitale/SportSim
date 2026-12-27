@@ -387,6 +387,45 @@ try {
   await sleep(700);
   const tPause2 = await page.evaluate(() => window.__runtime.sim.engine.time);
   result.checks.pauseFreezesTime = tPause === tPause2;
+
+  // A scena ferma non si disegna (GPU a riposo); camera, scheletro e ridimensionamento ridisegnano.
+  const frames = () => page.evaluate(() => window.__runtime.view.scene.getFrameId());
+  /** Attende che non arrivino più fotogrammi (la camera che segue l'atleta si assesta). */
+  const settle = async () => {
+    for (let i = 0; i < 60; i++) {
+      const f = await frames();
+      await sleep(1200);
+      if ((await frames()) === f) return true;
+    }
+    return false;
+  };
+  result.checks.idleStopsDrawing = await settle();
+  const viewKey = () => page.evaluate(() => JSON.stringify(window.__runtime.view.cameraView()));
+  const box = await page.getByTestId('scene').boundingBox();
+  const redraws = async (act) => {
+    const [f, v] = [await frames(), await viewKey()];
+    await act();
+    await page.waitForFunction((n) => window.__runtime.view.scene.getFrameId() > n, f, { timeout: 20000 });
+    const settled = await settle();
+    return { settled, moved: (await viewKey()) !== v };
+  };
+  const ok = async (act) => {
+    const r = await redraws(act).catch(() => null);
+    return !!r?.settled && r.moved;
+  };
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  result.checks.idleDragRedraws = await ok(async () => {
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 60, box.y + box.height / 2, { steps: 4 });
+    await page.mouse.up();
+  });
+  result.checks.idleWheelRedraws = await ok(() => page.mouse.wheel(0, 200));
+  result.checks.idleSkeletonRedraws = !!(await redraws(() => page.getByTestId('chk-skeleton').check()).catch(() => null))?.settled;
+  await page.getByTestId('chk-skeleton').uncheck();
+  const size = page.viewportSize();
+  result.checks.idleResizeRedraws = !!(await redraws(() => page.setViewportSize({ width: size.width - 80, height: size.height })).catch(() => null))?.settled;
+  await page.setViewportSize(size);
+  await settle();
   await page.getByTestId('btn-run').click();
   await page.getByTestId('hud-state').filter({ hasText: 'In esecuzione' }).waitFor();
   await sleep(500);

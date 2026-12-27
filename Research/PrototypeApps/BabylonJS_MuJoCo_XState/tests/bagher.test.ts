@@ -261,6 +261,29 @@ describe('bagher nel solver reale', () => {
     expect(geo.offset.x).toBeGreaterThan(0.4);
   });
 
+  it('all\'impatto la testa resta vicina all\'orizzonte e non si china sugli avambracci', () => {
+    const sim = make(withTechnique('bagher'));
+    sim.start();
+    const { model, mj, dv } = sim.engine;
+    const head = mj.mj_name2id(model, mj.mjtObj.mjOBJ_GEOM.value, 'g_testa');
+    /** Inclinazione della testa sotto l'orizzonte [gradi]. */
+    const drop = () => (Math.asin(-dv.f64('geom_xmat')[head * 9 + 6]) * 180) / Math.PI;
+    let impacts = 0;
+    let max = -Infinity;
+    let ready = -Infinity;
+    for (let t = 0; t < 20000; t++) {
+      const before = sim.phase;
+      sim.tick();
+      if (sim.phase === 'impact' && before !== 'impact') impacts++;
+      if (sim.phase === 'strike' || sim.phase === 'impact' || sim.phase === 'follow') max = Math.max(max, drop());
+      if (sim.phase === 'crouch') ready = Math.max(ready, drop());
+    }
+    expect(impacts).toBeGreaterThan(4);
+    expect(max).toBeLessThan(15); // senza limite: circa 39°
+    expect(ready).toBeLessThan(-15); // in attesa lo sguardo segue ancora il pallone in alto
+    expect(() => deriveBagher({ params: { posture: { headDropBlend: 0 } } })).toThrow(/raccordo della testa/);
+  });
+
   it('il piano governa l\'uscita: a parità di pallone in arrivo, il bersaglio inclina il piano e il rimbalzo lo segue', () => {
     const exit = (lateral: number) => {
       const sim = make(withTechnique('bagher'));

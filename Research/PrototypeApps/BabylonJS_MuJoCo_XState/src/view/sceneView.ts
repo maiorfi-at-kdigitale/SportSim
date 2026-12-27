@@ -23,6 +23,7 @@ import { CreateSphere } from '@babylonjs/core/Meshes/Builders/sphereBuilder';
 import { CreateTorus } from '@babylonjs/core/Meshes/Builders/torusBuilder';
 import type { PhysicsEngine } from '../physics/engine';
 import { playerColor } from './playerColors';
+import { pixelRatio } from './renderPolicy';
 import {
   PLANAR_MAP,
   bake,
@@ -229,8 +230,8 @@ export class SceneView {
       this.canvas.remove();
       throw new WebGLUnavailableError(e instanceof Error ? e.message : String(e));
     }
-    // La risoluzione segue il devicePixelRatio, limitata a 2 come nella versione Three.js.
-    this.gl.setHardwareScalingLevel(1 / Math.min(window.devicePixelRatio || 1, 2));
+    // Dopo la perdita del contesto WebGL la scena va ridisegnata anche se è ferma.
+    this.gl.onContextRestoredObservable.add(() => this.invalidate());
     // Babylon di default dà al canvas tabindex=1, che lo porterebbe prima dei controlli nell'ordine
     // di tabulazione (il primo Tab deve raggiungere «Avvia»). La camera resta comandabile col puntatore.
     this.gl.canvasTabIndex = -1;
@@ -262,6 +263,8 @@ export class SceneView {
     sun.intensity = 1.1;
     const shadows = new ShadowGenerator(1024, sun);
     shadows.usePercentageCloserFiltering = true;
+    // Il pavimento riempie quasi tutta la vista e legge la mappa d'ombra in ogni pixel: filtro 3×3, non 5×5.
+    shadows.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
     shadows.bias = 0.0008;
     this.shadows = shadows;
     this.jointMat = this.flatMaterial('giunto', new Color3(0.85, 0.28, 0.06));
@@ -308,6 +311,7 @@ export class SceneView {
    */
   setEngine(engine: PhysicsEngine): void {
     if (engine === this.engine) return;
+    this.invalidate();
     for (const { mesh } of this.geomMeshes) {
       if (mesh === this.floorMesh) continue;
       this.shadows.removeShadowCaster(mesh);
@@ -757,6 +761,7 @@ export class SceneView {
   }
 
   setSkeletonVisible(on: boolean): void {
+    this.invalidate();
     this.skeletonVisible = on;
     this.boneLines.setEnabled(on);
     for (const j of this.jointMarkers) j.mesh.setEnabled(on);
@@ -777,6 +782,41 @@ export class SceneView {
   cameraView(): { position: MjPoint; target: MjPoint } {
     const w = (v: Vector3): MjPoint => ({ x: v.x, y: -v.z, z: v.y });
     return { position: w(this.camera.position), target: w(this.camera.target) };
+  }
+
+  /** La scena è cambiata: il prossimo `renderIfNeeded` disegna. */
+  invalidate(): void {
+    this.dirty = true;
+  }
+
+  private dirty = true;
+  /** Camera dell'ultimo fotogramma disegnato: angoli, distanza e punto osservato. */
+  private readonly drawnCamera = [NaN, NaN, NaN, NaN, NaN, NaN];
+
+  /** La camera si è spostata in modo visibile (oltre 0,1 mm o 0,1 mrad) dall'ultimo fotogramma. */
+  private cameraMoved(): boolean {
+    const c = this.camera;
+    const now = [c.alpha, c.beta, c.radius, c.target.x, c.target.y, c.target.z];
+    return now.some((v, i) => !(Math.abs(v - this.drawnCamera[i]) < 1e-4));
+  }
+
+  /**
+   * Disegna solo se serve: con la simulazione ferma e la camera immobile l'immagine sul canvas resta valida
+   * e la GPU non lavora. Restituisce true se ha disegnato.
+   */
+  renderIfNeeded(): boolean {
+    if (!this.dirty) {
+      // La camera legge puntatore, rotella e tastiera (e la loro inerzia) solo quando viene aggiornata.
+      this.camera.update();
+      if (!this.cameraMoved()) return false;
+    }
+    this.dirty = false;
+    this.render();
+    // Si continua finché la camera si muove o shader e texture non sono pronti (compilazione asincrona).
+    if (this.cameraMoved() || !this.scene.isReady()) this.dirty = true;
+    const c = this.camera;
+    [c.alpha, c.beta, c.radius, c.target.x, c.target.y, c.target.z].forEach((v, i) => (this.drawnCamera[i] = v));
+    return true;
   }
 
   /** Copia le pose dal solver (unica fonte autorevole) e disegna un frame. */
@@ -804,7 +844,9 @@ export class SceneView {
   }
 
   private resize(): void {
-    this.gl.resize();
+    const ratio = pixelRatio(window.devicePixelRatio, this.canvas.clientWidth, this.canvas.clientHeight);
+    this.gl.setHardwareScalingLevel(1 / ratio); // ridimensiona anche il canvas, che si svuota
+    this.invalidate();
   }
 
   dispose(): void {
