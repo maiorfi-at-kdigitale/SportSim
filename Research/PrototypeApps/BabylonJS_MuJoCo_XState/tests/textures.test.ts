@@ -3,7 +3,10 @@ import { CreateCapsuleVertexData } from '@babylonjs/core/Meshes/Builders/capsule
 import { CreateSphereVertexData } from '@babylonjs/core/Meshes/Builders/sphereBuilder';
 import type { MainModule } from '@mujoco/mujoco';
 import { PhysicsEngine } from '../src/physics/engine';
+import { packTiles } from '../src/view/athleteMesh';
+import { playerColor } from '../src/view/playerColors';
 import {
+  PLANAR_MAP,
   bake,
   detectSurfaceMap,
   inBodyFrame,
@@ -22,7 +25,7 @@ function yToZ(positions: ArrayLike<number>): number[] {
   return out;
 }
 
-const texel = (): TexelOut => ({ r: 0, g: 0, b: 0, h: 0 });
+const texel = (): TexelOut => ({ r: 0, g: 0, b: 0 });
 
 describe('mappa UV → coordinate di superficie', () => {
   it('ricava fase, verso e intervallo di v dalle primitive Babylon', () => {
@@ -102,21 +105,79 @@ describe('frame del geom → frame del corpo (geom_quat reale di MuJoCo)', () =>
     }
   });
 
-  it('il numero di maglia cade davanti al petto, la manica vicino alla spalla', () => {
+  it('la manica sta vicino alla spalla, poi la pelle', () => {
     const out = texel();
-    // Asta verticale del 7 sul petto: lon = 0,55 × 0,5 rad, s = 0,6 + 0,5 × 0,11.
-    torsoShader(0.275, 0.655, out);
-    expect(out.r).toBeGreaterThan(0.8);
-    // Fianco: maglia blu.
-    torsoShader(1.1, 0.655, out);
-    expect(out.r).toBeLessThan(0.3);
-    // Asta verticale del 7 grande sulla schiena (verso di lettura verificato negli screenshot).
-    torsoShader(Math.PI + 0.55 * 0.8, 0.52 + 0.5 * 0.18, out);
-    expect(out.r).toBeGreaterThan(0.8);
-    upperArmShader(0, 0.2, out);
-    expect(out.b).toBeGreaterThan(out.r); // maglia blu vicino alla spalla
-    upperArmShader(0, 0.8, out);
+    const sleeve = upperArmShader({ color: '#7fb2ff', number: 3 });
+    sleeve(0, 0.2, out);
+    expect([out.r, out.g, out.b].map((c) => Math.round(c * 255))).toEqual([0x7f, 0xb2, 0xff]);
+    sleeve(0, 0.8, out);
     expect(out.r).toBeGreaterThan(out.b); // pelle verso il gomito
+  });
+});
+
+describe('maglia: colore di riferimento e numero dell\'uomo', () => {
+  const W = 81;
+  const H = 101;
+  /** Riquadro del numero (davanti o dietro) classificato: # bianco, o nero, . maglia. */
+  const grid = (id: number, back: boolean): string[] => {
+    const shade = torsoShader({ color: playerColor(id), number: id });
+    const jersey = [1, 3, 5].map((i) => parseInt(playerColor(id).slice(i, i + 2), 16) / 255);
+    const out = texel();
+    const rows: string[] = [];
+    for (let j = 0; j < H; j++) {
+      const y = 1.4 - (2.8 * j) / (H - 1);
+      let row = '';
+      for (let i = 0; i < W; i++) {
+        const x = -1 + (2 * i) / (W - 1);
+        if (back) shade(Math.atan2(Math.sin(Math.PI + x * 0.8), Math.cos(Math.PI + x * 0.8)), 0.52 + y * 0.18, out);
+        else shade(x * 0.5, 0.6 + y * 0.11, out);
+        const is = (c: number[]) => Math.abs(out.r - c[0]) + Math.abs(out.g - c[1]) + Math.abs(out.b - c[2]) < 1e-9;
+        // La maglia dell'uomo 1 è bianca come il numero: il numero si riconosce perché è dentro il contorno.
+        row += is([0, 0, 0]) ? 'o' : is([1, 1, 1]) ? '#' : is(jersey) ? '.' : '?';
+      }
+      rows.push(row);
+    }
+    return rows;
+  };
+
+  it.each([2, 3, 4, 5, 6])('uomo %i: maglia del suo colore, numero bianco tutto circondato di nero', (id) => {
+    for (const back of [false, true]) {
+      const g = grid(id, back);
+      const all = g.join('');
+      expect(all).not.toContain('?');
+      expect(g[0]).toMatch(/^\.+$/);
+      expect(all.split('#').length).toBeGreaterThan(300);
+      // Il bianco non tocca mai direttamente la maglia.
+      for (let j = 1; j < H - 1; j++)
+        for (let i = 1; i < W - 1; i++) {
+          if (g[j][i] !== '#') continue;
+          for (const near of [g[j][i - 1], g[j][i + 1], g[j - 1][i], g[j + 1][i]]) expect(near).not.toBe('.');
+        }
+    }
+  });
+
+  it('l\'uomo 1, con la maglia bianca, ha comunque il numero contornato di nero', () => {
+    expect(grid(1, false).join('').split('o').length).toBeGreaterThan(300);
+  });
+
+  it('ogni uomo ha un numero diverso, uguale davanti e dietro', () => {
+    const shape = (id: number, back: boolean) => grid(id, back).join('').replace(/#/g, '.');
+    const shapes = [1, 2, 3, 4, 5, 6].map((id) => shape(id, false));
+    expect(new Set(shapes).size).toBe(6);
+    [1, 2, 3, 4, 5, 6].forEach((id, k) => {
+      const back = shape(id, true);
+      const diff = [...back].filter((c, i) => c !== shapes[k][i]).length;
+      expect(diff / back.length).toBeLessThan(0.01);
+    });
+  });
+});
+
+describe('atlante delle superfici', () => {
+  it('i riquadri non si sovrappongono e stanno nell\'immagine', () => {
+    const tiles = [...packTiles(new Map([['a', [64, 64]], ['b', [512, 256]], ['c', [256, 256]], ['d', [128, 128]], ['e', [512, 128]]]), 1024, 512).values()];
+    const cover = new Uint8Array(1024 * 512);
+    for (const t of tiles) for (let y = t.y; y < t.y + t.height; y++) for (let x = t.x; x < t.x + t.width; x++) expect(cover[y * 1024 + x]++).toBe(0);
+    expect(() => packTiles(new Map([['x', [1024, 512]], ['y', [64, 64]]]), 1024, 512)).toThrow(/pieno/);
   });
 });
 
@@ -168,15 +229,13 @@ describe('pallone da pallavolo', () => {
     expect(panels).toBe(18);
   });
 
-  it('le cuciture sono incassate rispetto ai pannelli bombati', () => {
-    const map = { u0: 0.5, uSign: 1 as const, vFlip: false, vMin: 0, vMax: 1 };
-    const baked = bake(256, 128, map, volleyballShader, { u: 2.6, v: 2.6 });
-    expect(baked.albedo.length).toBe(256 * 128 * 4);
+  it('le cuciture sono più scure dei pannelli', () => {
     const o = texel();
-    volleyballShader(0, 0.5, o); // centro di una faccia (+x), striscia centrale
-    const panelH = o.h;
+    volleyballShader(0.25, 0.5, o); // faccia +x, striscia centrale, di lato al marchio
+    const panel = o.r;
     // Bordo tra due strisce della faccia +x: piano y = x/3.
     volleyballShader(Math.atan(1 / 3), 0.5, o);
-    expect(o.h).toBeLessThan(panelH - 1);
+    expect(o.r).toBeLessThan(panel - 0.2);
+    expect(bake(64, 32, PLANAR_MAP, volleyballShader).length).toBe(64 * 32 * 4);
   });
 });

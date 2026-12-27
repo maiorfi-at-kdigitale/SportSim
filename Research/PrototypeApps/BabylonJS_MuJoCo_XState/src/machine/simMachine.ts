@@ -576,14 +576,26 @@ export function topState(value: unknown): TopState {
   return Object.keys(value as object)[0] as TopState;
 }
 
-/** Percorsi delle foglie attive, es. `running.juggle.free.arms.rest`. */
-export function activePaths(value: unknown, prefix = ''): string[] {
-  if (typeof value === 'string') return [prefix ? `${prefix}.${value}` : value];
-  const out: string[] = [];
-  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    out.push(...activePaths(v, prefix ? `${prefix}.${k}` : k));
+/** Regioni tracciate nel registro delle transizioni. */
+export type Region = 'app' | 'locomotion' | 'ball' | 'arms';
+
+/** Tutto ciò che si ricava dalla configurazione attiva della macchina. Oggetto condiviso: sola lettura. */
+interface StateInfo {
+  paths: string[];
+  phase: JugglePhase | null;
+  recovery: RecoveryPhase | null;
+  ball: BallPhase | null;
+  locomotion: LocomotionPhase | null;
+  regions: Readonly<Record<Region, string | null>>;
+}
+
+function collectPaths(value: unknown, prefix: string, out: string[]): void {
+  if (typeof value === 'string') {
+    out.push(prefix ? `${prefix}.${value}` : value);
+    return;
   }
-  return out;
+  const states = value as Record<string, unknown>;
+  for (const k in states) collectPaths(states[k], prefix ? `${prefix}.${k}` : k, out);
 }
 
 const leafAfter = (paths: string[], prefix: string): string | null => {
@@ -591,44 +603,74 @@ const leafAfter = (paths: string[], prefix: string): string | null => {
   return p ? p.slice(prefix.length + 1) : null;
 };
 
+function describeState(value: unknown, paths: string[]): StateInfo {
+  const handling = leafAfter(paths, 'running.juggle.handling');
+  const recovery = leafAfter(paths, 'running.juggle.recovery');
+  const arms = leafAfter(paths, 'running.juggle.free.arms');
+  const ball = leafAfter(paths, 'running.juggle.free.ball');
+  const locomotion = leafAfter(paths, 'running.locomotion');
+  return {
+    paths,
+    phase: (recovery ? 'recover' : (arms ?? handling)) as JugglePhase | null,
+    recovery: recovery as RecoveryPhase | null,
+    ball: ball as BallPhase | null,
+    locomotion: locomotion as LocomotionPhase | null,
+    regions: {
+      app: topState(value),
+      locomotion,
+      // Con il pallone nelle mani la regione balistica non esiste: lo stato è «in mano»;
+      // con il pallone perso è la fase del recupero (`lost.dropping`, `lost.grounded`, `lost.respawn`).
+      ball: ball ?? (handling ? 'held' : recovery ? `lost.${recovery}` : null),
+      arms: arms ?? (handling ? `handling.${handling}` : recovery ? 'recover' : null),
+    },
+  };
+}
+
+/**
+ * Le configurazioni possibili sono poche e quasi sempre uguali da un tick al successivo, mentre fase e
+ * regioni si leggono decine di volte per tick e per uomo: ognuna si descrive una volta sola.
+ */
+const infoByValue = new WeakMap<object, StateInfo>();
+const infoByPaths = new Map<string, StateInfo>();
+
+function stateInfo(value: unknown): StateInfo {
+  const known = typeof value === 'object' && value !== null ? infoByValue.get(value) : undefined;
+  if (known) return known;
+  const paths: string[] = [];
+  collectPaths(value, '', paths);
+  const key = paths.join('|');
+  let info = infoByPaths.get(key);
+  if (!info) infoByPaths.set(key, (info = describeState(value, paths)));
+  if (typeof value === 'object' && value !== null) infoByValue.set(value, info);
+  return info;
+}
+
+/** Percorsi delle foglie attive, es. `running.juggle.free.arms.rest` (elenco condiviso: non modificarlo). */
+export function activePaths(value: unknown): string[] {
+  return stateInfo(value).paths;
+}
+
 /** Fase che guida le braccia: fase di `arms` con pallone libero, di `handling`, o `recover`. */
 export function jugglePhase(value: unknown): JugglePhase | null {
-  const paths = activePaths(value);
-  if (leafAfter(paths, 'running.juggle.recovery')) return 'recover';
-  return (leafAfter(paths, 'running.juggle.free.arms') ?? leafAfter(paths, 'running.juggle.handling')) as JugglePhase | null;
+  return stateInfo(value).phase;
 }
 
 /** Fase del recupero della palla persa (null se il pallone è in gioco). */
 export function recoveryPhase(value: unknown): RecoveryPhase | null {
-  return leafAfter(activePaths(value), 'running.juggle.recovery') as RecoveryPhase | null;
+  return stateInfo(value).recovery;
 }
 
 export function ballPhase(value: unknown): BallPhase | null {
-  return leafAfter(activePaths(value), 'running.juggle.free.ball') as BallPhase | null;
+  return stateInfo(value).ball;
 }
 
 export function locomotionPhase(value: unknown): LocomotionPhase | null {
-  return leafAfter(activePaths(value), 'running.locomotion') as LocomotionPhase | null;
+  return stateInfo(value).locomotion;
 }
 
-/** Regioni tracciate nel registro delle transizioni. */
-export type Region = 'app' | 'locomotion' | 'ball' | 'arms';
-
-/** Stato attivo per regione (null se la regione non è attiva). */
-export function regionStates(value: unknown): Record<Region, string | null> {
-  const paths = activePaths(value);
-  const handling = leafAfter(paths, 'running.juggle.handling');
-  const recovery = leafAfter(paths, 'running.juggle.recovery');
-  return {
-    app: topState(value),
-    locomotion: leafAfter(paths, 'running.locomotion'),
-    // Con il pallone nelle mani la regione balistica non esiste: lo stato è «in mano»;
-    // con il pallone perso è la fase del recupero (`lost.dropping`, `lost.grounded`, `lost.respawn`).
-    ball:
-      leafAfter(paths, 'running.juggle.free.ball') ??
-      (handling ? 'held' : recovery ? `lost.${recovery}` : null),
-    arms: leafAfter(paths, 'running.juggle.free.arms') ?? (handling ? `handling.${handling}` : recovery ? 'recover' : null),
-  };
+/** Stato attivo per regione (null se la regione non è attiva). Oggetto condiviso: sola lettura. */
+export function regionStates(value: unknown): Readonly<Record<Region, string | null>> {
+  return stateInfo(value).regions;
 }
 
 /** Albero statico degli stati (per la visualizzazione), ricavato dalla definizione della macchina. */

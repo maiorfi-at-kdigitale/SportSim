@@ -35,6 +35,8 @@ try {
   page.on('pageerror', (e) => result.errors.push(String(e)));
   await page.goto(URL_APP);
   await page.getByTestId('hud-state').filter({ hasText: 'Pronto' }).waitFor({ timeout: 30000 });
+  // Immagini confrontabili: niente riduzione automatica della grafica (qui il rendering è software).
+  await page.evaluate(() => (window.__runtime.adaptiveQuality = false));
   await page.evaluate(() => {
     const sim = window.__runtime.sim;
     sim.setLocomotionMode('manual');

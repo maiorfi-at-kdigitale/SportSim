@@ -6,7 +6,44 @@ Prima misura: 14 dicembre 2026, su `ThreeJS_MuJoCo_XState` e `BabylonJS_MuJoCo_X
 sezione [Dopo le correzioni](#dopo-le-correzioni-15-dicembre-2026). Il resto del documento descrive
 la misura iniziale.
 
-## Occupazione della GPU, versione Babylon (27 dicembre 2026)
+## Calo a 13 fps, versione Babylon (27 dicembre 2026)
+
+**Causa: fisica e disegno insieme superavano il tempo di un fotogramma, e da lì il ritardo si autoalimentava.**
+Un tick simula 1 ms. Se ne costa `c`, un fotogramma dura `disegno / (1 − c)`, finché non raggiunge il limite di
+100 tick. Con 6 uomini `c` valeva 0,72 in Chromium su questa macchina: a 60 Hz sono 11,9 ms di fisica, più circa
+4,8 ms di JavaScript per disegno e HUD, cioè tutti i 16,7 ms disponibili. Appena oltre, il frame rate crolla.
+
+| Intervento | Prima | Ora |
+|---|---|---|
+| Un uomo = una mesh con ossa rigide e un atlante; marcatori a terra come istanze | 269 draw call con 6 uomini, 51 con uno | **26** e **13** |
+| Tick con 1 / 4 / 6 uomini in Chromium (senza disegno) | 0,22 / 0,49 / 0,72 ms | **0,19 / 0,38 / 0,53 ms** |
+| JavaScript per disegnare, 6 uomini | 3,1 ms | **1,3 ms** |
+| `scene.isReady()` a ogni fotogramma (introdotto con la modifica precedente) | 0,8 ms | solo quando la scena si ferma |
+| HUD | a ogni fotogramma | 10 volte al secondo |
+| Normal map, riflessi speculari, filtro ombre 3×3 | attivi | tolti; ombra con una lettura per pixel |
+| Mappa delle ombre | 17 × 43 m, per i palloni nel deposito a 50 m di quota | solo uomini e palloni in campo |
+| Tempo di fisica per fotogramma | fino a 100 tick | tetto: 12 ms, o quanto il resto del fotogramma |
+| Se il disegno supera 22 ms per fotogramma | niente | via le ombre calcolate, poi risoluzione al 70 % |
+
+Le ottimizzazioni del tick non cambiano la simulazione: traiettorie e telemetria di 25 s con 1, 3 e 6 uomini
+sono identiche bit per bit. Il tetto rallenta la simulazione, non i fotogrammi, quando la CPU non basta.
+
+**Misure con rendering software** (`npm run gpu-load`, 2 core, nessuna GPU; `validation/gpu-load-*.json`), a
+qualità piena. Valgono solo come confronto:
+
+| In corsa | fps prima | fps ora | Tempo simulato / reale prima | ora |
+|---|---:|---:|---:|---:|
+| Densità 1, 1 uomo | 3,8 | 4,5 | 0,38 | 0,30 |
+| Densità 1, 4 uomini | 2,0 | 2,7 | 0,20 | 0,18 |
+| Densità 1, 6 uomini | 1,4 | 2,3 | 0,14 | 0,13 |
+| Densità 2, 1 uomo | 3,8 | 5,8 | 0,38 | 0,32 |
+| Densità 2, 4 uomini | 2,1 | 4,8 | 0,21 | 0,20 |
+| Densità 2, 6 uomini | 1,4 | 4,9 | 0,14 | 0,14 |
+
+Qui i pixel li calcola la CPU, che li contende alla fisica: per questo il guadagno è limitato e il tempo
+simulato non migliora. **Su una GPU reale non è stato misurato.**
+
+## Occupazione della GPU, prima serie di misure, versione Babylon (27 dicembre 2026)
 
 **Cause trovate e misure applicate** (`src/view/renderPolicy.ts`, `src/view/sceneView.ts`, `src/app/runtime.ts`).
 Simulazione e fisica non cambiano.
@@ -18,7 +55,7 @@ Simulazione e fisica non cambiano.
 | Schermi ad alta densità | fino a 2 pixel per pixel CSS, con antialiasing 4× | massimo 1,5 e 3,2 milioni di pixel in totale |
 | Ombre sul pavimento | filtro 5×5 | filtro 3×3, bordo appena più netto |
 
-**Misure** (`npm run gpu-load`, Chromium con SwiftShader, finestra 1600×900; file `validation/gpu-load-*.json`).
+**Misure** (`npm run gpu-load`, Chromium con SwiftShader, finestra 1600×900; i file `validation/gpu-load-*.json` contengono ora la serie qui sopra).
 Il tempo del processo GPU qui è CPU: vale come confronto, **non è una misura su GPU reale**.
 
 | Scena | Processo GPU, s/s prima | dopo | Fotogrammi/s prima | dopo |

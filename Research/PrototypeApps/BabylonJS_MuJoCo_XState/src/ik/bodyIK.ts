@@ -387,10 +387,21 @@ export class BodyIK {
     const limited = new Set<number>();
     let iterations = 0;
     let anyContactRow = false;
-    for (; iterations < maxIter; iterations++) {
+    // Cinematica e distanze dipendono solo da `q`: si ricalcolano solo quando `q` è cambiato davvero
+    // (nel caso tipico, a caldo, la prima soluzione è già valida e i controlli finali la riusano).
+    let posed: Float64Array | null = null;
+    let contacts: Row[] | null = null;
+    const pose = () => {
+      if (posed && posed.every((x, k) => x === q[k])) return;
+      posed = Float64Array.from(q);
+      contacts = null;
       this.setFree(free, q);
       mj.mj_kinematics(m, s);
       mj.mj_comPos(m, s);
+    };
+    const contactsAtPose = () => (contacts ??= this.collisionRows(free, clearance));
+    for (; iterations < maxIter; iterations++) {
+      pose();
       const rows: Row[] = [];
       let maxErr = 0;
       req.intents.forEach((it, i) => {
@@ -411,7 +422,7 @@ export class BodyIK {
           this.pushRotRows(rows, free, node, e, (it.axis.weight ?? 0.3) * (it.weight ?? 1));
         }
       });
-      const contactRows = this.collisionRows(free, clearance);
+      const contactRows = contactsAtPose();
       anyContactRow ||= contactRows.length > 0;
       rows.push(...contactRows);
       if (maxErr < 1e-4 && contactRows.every((r) => r.e < 1e-4)) break;
@@ -428,16 +439,12 @@ export class BodyIK {
     }
     // Proiezione finale sulle sole distanze minime: la posa restituita non compenetra mai.
     for (let k = 0; k < 6; k++) {
-      this.setFree(free, q);
-      mj.mj_kinematics(m, s);
-      mj.mj_comPos(m, s);
-      const rows = this.collisionRows(free, clearance);
+      pose();
+      const rows = contactsAtPose();
       if (rows.every((r) => r.e < 1e-4)) break;
       this.applyStep(q, this.activeSetStep(rows, zero, q, free), free, limited);
     }
-    this.setFree(free, q);
-    mj.mj_kinematics(m, s);
-    mj.mj_comPos(m, s);
+    pose();
 
     // --- Velocità: q̇* = J⁺·v* (stesso compromesso pesato), fermata ai limiti ---------------------
     const vrows: Row[] = [];
@@ -474,7 +481,7 @@ export class BodyIK {
       }
     });
     // Nessuna velocità relativa verso un altro segmento già alla distanza minima.
-    for (const row of this.collisionRows(free, clearance)) vrows.push({ j: row.j, e: 0, w: row.w });
+    for (const row of contactsAtPose()) vrows.push({ j: row.j, e: 0, w: row.w });
     const qd = vrows.length ? this.activeSetStep(vrows, zero, q, free) : new Float64Array(n);
     for (let k = 0; k < n; k++) {
       const d = free[k];

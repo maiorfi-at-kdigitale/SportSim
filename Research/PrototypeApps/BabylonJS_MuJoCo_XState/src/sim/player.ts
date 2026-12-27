@@ -89,6 +89,8 @@ export class Player {
   private shoulderL = 0;
   private shoulderR = 0;
   palmSites: number[] = [];
+  /** Attuatori di questo atleta per nome senza prefisso (indici del modello corrente). */
+  private actuators: ReadonlyMap<string, number> = new Map();
   private armJoints: { q: number[]; v: number[] }[] = [];
   footBodies: Record<'sx' | 'dx', string> = { sx: 'piede_sx', dx: 'piede_dx' };
   private footIds: Record<FootSide, number> = { sx: -1, dx: -1 };
@@ -108,7 +110,7 @@ export class Player {
   intentKind: 'intercept' | 'formation' | 'manual' | 'stop' = 'stop';
 
   // Registro delle transizioni (per uomo).
-  private regions: Record<Region, string | null> = { app: 'loading', locomotion: null, ball: null, arms: null };
+  private regions: Readonly<Record<Region, string | null>> = { app: 'loading', locomotion: null, ball: null, arms: null };
   paths: string[] = [];
   pausedPaths: string[] = [];
   lastEvent = 'init';
@@ -162,6 +164,7 @@ export class Player {
     if (this.ik) this.ik.dispose();
     this.engine = engine;
     this.index = index;
+    this.actuators = engine.actuatorsOf(p);
     this.root = new MujocoPlanarRoot(engine, rootNames(p));
     this.ik = new BodyIK(engine, p);
     const c = this.config;
@@ -222,18 +225,19 @@ export class Player {
     return topState(this.actor.getSnapshot().value);
   }
 
-  get regionState(): Record<Region, string | null> {
+  get regionState(): Readonly<Record<Region, string | null>> {
     return this.regions;
   }
 
   private logTransitions(value: unknown, event: string): void {
-    const next = regionStates(value);
+    const shared = regionStates(value);
+    // Quasi tutti i tick non cambiano stato: niente da registrare.
+    if (shared === this.regions) return;
+    let next = shared;
     // In pausa le sottomacchine restano nella history profonda: si registra solo la regione `app`
     // e si conservano (per HUD e registro) gli ultimi stati di corsa, pallone e braccia.
     if (next.app === 'paused' || (this.regions.app === 'paused' && next.app === 'running')) {
-      next.locomotion = this.regions.locomotion;
-      next.ball = this.regions.ball;
-      next.arms = this.regions.arms;
+      next = { ...shared, locomotion: this.regions.locomotion, ball: this.regions.ball, arms: this.regions.arms };
       if (next.app === 'paused') this.pausedPaths = this.paths;
     }
     this.paths = next.app === 'paused' ? this.pausedPaths : activePaths(value);
@@ -331,12 +335,9 @@ export class Player {
     this.feet = fl && fr ? 'both' : fl ? 'sx' : fr ? 'dx' : 'none';
   }
 
-  /** Comandi del controllore (nomi senza prefisso) tradotti nei nomi degli attuatori di questo atleta. */
-  prefixed(targets: Record<string, number>): Record<string, number> {
-    if (!this.prefix) return targets;
-    const out: Record<string, number> = {};
-    for (const [k, v] of Object.entries(targets)) out[this.prefix + k] = v;
-    return out;
+  /** Comandi del controllore (nomi senza prefisso) scritti sugli attuatori di questo atleta. */
+  actuate(targets: Record<string, number>): void {
+    this.engine.writeActuators(targets, this.actuators);
   }
 
   dispose(): void {

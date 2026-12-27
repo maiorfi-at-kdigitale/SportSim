@@ -493,11 +493,23 @@ export class PhysicsEngine {
   }
 
   applyActuation(cmd: ActuationCommand): void {
+    this.writeActuators(cmd.jointTargets, this.actuatorIds);
+  }
+
+  /** Attuatori il cui nome comincia con `prefix`, indicizzati per nome senza prefisso. */
+  actuatorsOf(prefix: string): ReadonlyMap<string, number> {
+    const out = new Map<string, number>();
+    for (const [name, id] of this.actuatorIds) if (name.startsWith(prefix)) out.set(name.slice(prefix.length), id);
+    return out;
+  }
+
+  /** Scrive i riferimenti `targets` sugli attuatori risolti con `ids` (nome → indice). */
+  writeActuators(targets: Record<string, number>, ids: ReadonlyMap<string, number>): void {
     const ctrl = this.dv.f64('ctrl');
-    for (const [name, value] of Object.entries(cmd.jointTargets)) {
-      const id = this.actuatorIds.get(name);
+    for (const name in targets) {
+      const id = ids.get(name);
       if (id === undefined) throw new Error(`Attuatore sconosciuto: ${name}`);
-      ctrl[id] = value;
+      ctrl[id] = targets[name];
     }
   }
 
@@ -699,10 +711,12 @@ export class PhysicsEngine {
         if (!c) continue;
         const g1 = c.geom1;
         const g2 = c.geom2;
-        const frame = Float64Array.from(c.frame as Float64Array);
         const dist = c.dist;
-        c.delete();
         const ballIdx = g1 === this.ballGeomId ? 1 : g2 === this.ballGeomId ? 2 : 0;
+        // Il riferimento del contatto serve solo per la forza delle mani sul pallone.
+        const onHand = ballIdx !== 0 && this.handGeomIds.has(ballIdx === 1 ? g2 : g1);
+        const frame = onHand ? Float64Array.from(c.frame as Float64Array) : null;
+        c.delete();
         if (collectSamples) {
           obs.samples.push({ tick: this.tick, bodyA: this.bodyNames[geomBody[g1]], bodyB: this.bodyNames[geomBody[g2]], distance: dist });
         }
@@ -712,7 +726,7 @@ export class PhysicsEngine {
           obs.ballFloor = true;
         } else if (this.platformAthlete.has(other)) {
           obs.platformBallBy![this.platformAthlete.get(other)!]++;
-        } else if (this.handGeomIds.has(other)) {
+        } else if (frame) {
           obs.handBall = true;
           obs.handBallCount++;
           obs.handBallBy![this.handAthlete.get(other)!]++;
@@ -767,6 +781,10 @@ export class PhysicsEngine {
   /** Verifica numerica dello stato: restituisce la prima grandezza non finita, se presente. */
   findNonFinite(): string | null {
     const check = (arr: Float64Array, label: string): string | null => {
+      // x·0 vale 0 per ogni x finito, NaN altrimenti: una somma basta a escludere valori non finiti.
+      let sum = 0;
+      for (let i = 0; i < arr.length; i++) sum += arr[i] * 0;
+      if (sum === 0) return null;
       for (let i = 0; i < arr.length; i++) if (!Number.isFinite(arr[i])) return `${label}[${i}]=${arr[i]}`;
       return null;
     };

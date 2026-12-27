@@ -442,7 +442,7 @@ function exportJson() {
         <h2 id="perf-title">{{ t.perf }}</h2>
         <dl>
           <dt>{{ t.fps }}</dt>
-          <dd data-testid="hud-fps">{{ s?.fps ? s.fps.toFixed(0) : t.none }}</dd>
+          <dd data-testid="hud-fps">{{ s?.fps ? s.fps.toFixed(0) : t.none }}{{ s?.quality ? ` (${t.reducedQuality})` : '' }}</dd>
           <dt>{{ t.tick }}</dt>
           <dd>{{ s && Number.isFinite(s.tickP50Ms) ? `${s.tickP50Ms.toFixed(3)} / ${s.tickP95Ms.toFixed(3)} ms` : t.none }}</dd>
         </dl>

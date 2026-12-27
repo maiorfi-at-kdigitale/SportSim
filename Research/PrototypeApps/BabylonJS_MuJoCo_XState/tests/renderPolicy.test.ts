@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FrameLimiter, MAX_CANVAS_PIXELS, MAX_PIXEL_RATIO, pixelRatio } from '../src/view/renderPolicy';
+import { FrameLimiter, MAX_CANVAS_PIXELS, MAX_PIXEL_RATIO, QUALITY_LEVELS, QualityGovernor, pixelRatio } from '../src/view/renderPolicy';
 
 /** Frequenza di disegno risultante su uno schermo a `hz`, con un po' di irregolarità dei frame. */
 function drawnRate(hz: number): { fps: number; maxGapMs: number } {
@@ -46,5 +46,34 @@ describe('risoluzione del canvas', () => {
   it('resta valida con densità o dimensioni non ancora note', () => {
     expect(pixelRatio(0, 0, 0)).toBe(1);
     expect(pixelRatio(NaN, 800, 600)).toBe(1);
+  });
+});
+
+describe('qualità adattiva', () => {
+  /** Simula `frames` fotogrammi: durata del disegno per livello, più la fisica. */
+  const run = (render: readonly number[], physics = 5, frames = 2000) => {
+    const g = new QualityGovernor();
+    for (let i = 0; i < frames; i++) g.sample(render[g.level] + physics, physics);
+    return g.level;
+  };
+
+  it('resta piena se il disegno è veloce, anche quando è la fisica a pesare', () => {
+    expect(run([12, 8, 6])).toBe(0);
+    expect(run([12, 8, 6], 60)).toBe(0);
+  });
+
+  it('scende solo quanto basta', () => {
+    expect(run([40, 15, 10])).toBe(1);
+    expect(run([80, 50, 30])).toBe(QUALITY_LEVELS.length - 1);
+  });
+
+  it('torna piena se ridurre non serve (schermo a 30 Hz)', () => {
+    expect(run([33, 33, 33])).toBe(0);
+  });
+
+  it('ignora le pause lunghe (scheda nascosta)', () => {
+    const g = new QualityGovernor();
+    for (let i = 0; i < 200; i++) g.sample(5000, 0);
+    expect(g.level).toBe(0);
   });
 });

@@ -172,8 +172,10 @@ src/
   sim/passing.ts          estrazione del destinatario (RNG riproducibile) e scelta del ricevitore più vicino
   sim/fixedStep.ts        accumulatore a passo fisso con limite di sottopassi
   app/runtime.ts          unico ciclo requestAnimationFrame, pausa su tab nascosta, export
-  view/sceneView.ts       Babylon.js: mesh dai geom del modello, luci e ombre, parquet, riferimenti, scheletro
-  view/textures.ts        texture procedurali (pallone, atleta, parquet): colore + normal map
+  view/sceneView.ts       Babylon.js: palloni, luci e ombre, parquet, riferimenti, scheletro
+  view/athleteMesh.ts     un uomo = una mesh con ossa rigide e un atlante di texture
+  view/textures.ts        colori procedurali di pallone, atleta (maglia e numero) e parquet
+  view/renderPolicy.ts    limiti di risoluzione e fotogrammi, qualità adattiva
   ui/App.vue              HUD e controlli (Vue 3)
   ui/StateTreeNode.vue    albero degli stati con stati attivi e conservati in pausa
 ```
@@ -294,20 +296,21 @@ L'accumulatore consuma al massimo `maxFrameDelta = 0,1 s` reali per frame e al m
 La vista è **non autorevole**: a ogni frame copia posizione e orientamento di ogni geom
 (`geom_xpos`, `geom_xmat` → quaternione) dal solver e disegna. Nessuna animazione propria.
 
-- **Mesh**: una per geom, costruite da tipo e dimensioni del modello (capsule, sfere, box,
-  piano). Ombre da una luce direzionale (`ShadowGenerator` 1024 px, PCF), più una luce emisferica.
+- **Mesh**: una per uomo (`athleteMesh.ts`), costruita da tipo e dimensioni dei geom del modello; ogni
+  geom è un osso rigido. Più una per pallone. Ombre da una luce direzionale (`ShadowGenerator` 1024 px,
+  una sola lettura filtrata), più una luce emisferica; nessun riflesso speculare.
 - **Texture procedurali**, generate all'avvio in JavaScript: nessun file immagine, nessun asset
-  scaricato, nessuna licenza di terze parti. Stile «videogioco anni '90»: colori pieni, trame
-  leggibili, nessuna pretesa fotorealistica. Ogni texture è una funzione che per ogni texel
-  restituisce colore e rilievo; dal rilievo si ricava una **normal map**, che dà profondità a
-  cuciture, coste del tessuto e venature.
+  scaricato, nessuna licenza di terze parti. Stile «videogioco anni '90»: colori pieni, nessuna
+  pretesa fotorealistica e nessuna normal map (scelta di prestazioni). Ogni texture è una funzione
+  che per ogni texel restituisce un colore.
   - **Pallone**: pelle bianco avorio a **18 pannelli** nella disposizione classica (6 gruppi di 3
-    strisce parallele, orientati a coppie perpendicolari), pannelli leggermente bombati, grana
-    della pelle, usura, cuciture incassate con punti trasversali e un piccolo marchio stampato. La
+    strisce parallele, orientati a coppie perpendicolari), grana della pelle,
+    usura, cuciture scure con punti trasversali e un piccolo marchio stampato. La
     texture ruota con il pallone: si vede la rotazione reale calcolata dal solver.
-  - **Atleta**: divisa azzurra con numero 7 davanti e dietro, fasce laterali e colletto bianchi;
-    maniche corte, pantaloncini blu notte con riga laterale, calzettoni bianchi a righe, polsini in
-    spugna, scarpe bianche con banda blu e suola in para; pelle con capelli, sopracciglia, naso,
+  - **Atleta**: maglia del colore di riferimento dell'uomo (`playerColors.ts`), con fasce e bordi più
+    scuri; davanti e dietro il **numero dell'uomo (1–6), sempre bianco con contorno nero**;
+    maniche corte, pantaloncini blu notte con riga laterale, calzettoni bianchi a righe, polsini,
+    scarpe bianche con banda blu e suola in para; pelle con capelli, sopracciglia, naso,
     bocca e orecchie; occhiali sportivi scuri (il geom `g_visiera`).
   - **Parquet** di acero a doghe (tile 2 × 2 m ripetuto) con le righe del campo: linea di fondo
     dietro l'atleta, linee laterali e linea d'attacco. Le righe sono solo decorative.

@@ -36,6 +36,8 @@ try {
 
   const hud = (id) => page.getByTestId(id).innerText();
   await page.getByTestId('hud-state').filter({ hasText: 'Pronto' }).waitFor({ timeout: 30000 });
+  // Immagini confrontabili: niente riduzione automatica della grafica (qui il rendering è software).
+  await page.evaluate(() => (window.__runtime.adaptiveQuality = false));
   result.checks.wasmInitializedAndModelLoaded = true;
   result.gpu = await page.evaluate(() => {
     const gl = document.querySelector('canvas')?.getContext('webgl2');

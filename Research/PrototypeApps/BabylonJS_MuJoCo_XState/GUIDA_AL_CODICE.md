@@ -234,8 +234,7 @@ Babylon.js è un motore di grafica 3D su WebGL. Concetti usati:
   corrente ai vertici e azzera la trasformazione. Serve a riorientare una primitiva (es. capsula
   da asse Y ad asse Z) senza toccare le pose copiate a ogni frame.
 - **`StandardMaterial`**: modello di illuminazione classico (Blinn-Phong): `diffuseTexture`
-  (colore), `bumpTexture` (normal map in spazio tangente), `specularColor`/`specularPower`
-  (riflesso), `emissiveColor`, `alpha`. Adatto allo stile «videogioco» e non richiede mappe
+  (colore), `emissiveColor`, `alpha`. Adatto allo stile «videogioco» e non richiede mappe
   d'ambiente come il materiale PBR.
 - **`RawTexture`**: texture creata da un array di byte RGBA già in memoria, senza file immagine.
   Con `invertY = false` la riga 0 dell'array corrisponde a `v = 0`.
@@ -284,7 +283,8 @@ src/
   app/runtime.ts            AppRuntime: requestAnimationFrame, collega sim, vista e UI
   view/sceneView.ts         SceneView: Babylon.js, sola lettura dal solver
   view/renderPolicy.ts      limiti di risoluzione e di fotogrammi al secondo (carico GPU)
-  view/textures.ts          texture procedurali (colore + normal map) del pallone, dell'atleta e del parquet
+  view/athleteMesh.ts       un uomo = una mesh con ossa rigide e un atlante di texture
+  view/textures.ts          colori procedurali del pallone, dell'atleta (maglia, numero) e del parquet
   ui/App.vue, StateTreeNode.vue, i18n/it.ts, style.css
 ```
 
@@ -599,8 +599,8 @@ calcola la distanza minima superficie-superficie fra pallone e mani dalle posizi
   solver ha appena calcolato. È il modo più semplice per misurare la forza del vincolo di presa,
   che non compare tra i contatti.
 - `observeContacts(collectSamples)`: scorre `data.contact`. Per ogni contatto:
-  - copia `frame` (la matrice 3×3 del riferimento del contatto: la prima riga è la normale) e
-    chiama `c.delete()` subito: ogni `get(i)` crea un oggetto WASM da liberare;
+  - se è tra pallone e mano copia `frame` (la matrice 3×3 del riferimento del contatto: la prima
+    riga è la normale); in ogni caso chiama `c.delete()` subito: ogni `get(i)` crea un oggetto WASM da liberare;
   - se coinvolge il pallone e il pavimento → `ballFloor = true`;
   - se coinvolge il pallone e una mano → `handBall = true` e somma la forza: `mj_contactForce`
     restituisce la forza nel riferimento del contatto, il codice la ruota nel mondo con
@@ -1399,7 +1399,8 @@ e stabilità. Il browser invece chiama `requestAnimationFrame` a intervalli irre
 1. taglia `realDelta` a `[0, maxFrameDelta]` (0,1 s) e ignora valori non finiti;
 2. lo moltiplica per `speed` (0,25 o 1) e lo somma all'accumulatore. **La velocità di
    riproduzione cambia il numero di passi per frame, non la loro durata**;
-3. esegue passi finché c'è almeno un `dt` accumulato, al massimo `maxSubsteps` (100);
+3. esegue passi finché c'è almeno un `dt` accumulato, al massimo `maxSubsteps` (100) e finché
+   `withinBudget()` lo consente (tetto al tempo di calcolo, vedi `app/runtime.ts`);
 4. se `step()` restituisce false (simulazione fermata), azzera l'accumulatore;
 5. se dopo 100 passi resta ancora tempo, lo **scarta** (`droppedTime`): niente recuperi
    illimitati dopo un blocco del browser ("spirale della morte");
@@ -1427,14 +1428,21 @@ e stabilità. Il browser invece chiama `requestAnimationFrame` a intervalli irre
   cicli attivi; lo smoke test verifica che resti 1 dopo avvii e reset ripetuti. Avvia, Pausa e
   Reset cambiano solo lo stato della macchina, non creano né distruggono loop.
 - **`onFrame(t)`**: calcola il delta, avanza la fisica solo se `running`, aggiorna gli anelli del
-  target, disegna e calcola gli fps ogni secondo. Pubblica lo stato alla UI **una volta per
-  frame** se qualcosa è cambiato, e comunque ogni 100 ms.
-- **HUD una volta per frame.** L'attore XState emette uno snapshot a ogni evento, quindi a ogni
+  target, disegna e calcola gli fps ogni secondo. Pubblica lo stato alla UI ogni 100 ms, o al frame
+  successivo dopo un comando o un cambio di stato.
+- **Tetto alla fisica.** In ogni frame la fisica può durare quanto il resto del frame precedente, e
+  mai meno di 12 ms (`PHYSICS_BUDGET_MS`); il resto è scartato. Senza tetto, con un tick che costa
+  quasi il tempo che simula, il frame dura `disegno / (1 − costo)`: con 0,89 ms per tick bastavano
+  pochi millisecondi di disegno per scendere a 13 fps. Con il tetto rallenta la simulazione, non i frame.
+  Se il solo disegno supera 100 ms il tetto non si applica.
+- **Qualità adattiva** (`QualityGovernor`): se è il disegno a superare 22 ms per frame, toglie le
+  ombre calcolate e poi riduce la risoluzione; l'HUD mostra «grafica ridotta». `adaptiveQuality = false` la spegne.
+- **HUD a 10 Hz.** L'attore XState emette uno snapshot a ogni evento, quindi a ogni
   tick (1000 al secondo). Prima ogni snapshot chiamava `publish`, che costava ≈ 0,7 ms e da solo
-  occupava più tempo della fisica. Ora la sottoscrizione chiama `requestPublish`: con il ciclo di
-  frame attivo segna solo `hudDirty`, prima dell'avvio del ciclo (caricamento, errori) pubblica
-  subito. Anche `setSpeed` e `setSkeleton` passano da qui. L'HUD non può comunque mostrare più di
-  un valore per frame; telemetria, transizioni e conteggi per stato restano registrati a ogni tick
+  occupava più tempo della fisica. Ora un semplice tick invalida solo la scena; comandi e cambi di
+  stato chiamano `requestPublish`, che con il ciclo di frame attivo segna `hudDirty` e prima
+  dell'avvio del ciclo (caricamento, errori) pubblica subito. Ogni pubblicazione ridisegna l'intero
+  pannello Vue, quindi i numeri si aggiornano 10 volte al secondo; telemetria, transizioni e conteggi per stato restano registrati a ogni tick
   dalla simulazione.
 - **`start`/`reset`** azzerano l'accumulatore. Senza, alla ripresa da una pausa lunga il primo
   frame proverebbe a recuperare tutto il tempo trascorso.
@@ -1458,8 +1466,8 @@ e stabilità. Il browser invece chiama `requestAnimationFrame` a intervalli irre
 - Il canvas è creato dalla vista dentro il contenitore, con `role="img"` e `aria-label`.
   `new Engine(...)` è in un try/catch: se il contesto WebGL non si crea, rimuove il canvas e lancia
   `WebGLUnavailableError`, che l'interfaccia mostra come errore leggibile.
-- Risoluzione: `setHardwareScalingLevel(1 / min(devicePixelRatio, 2))`, come il limite a 2 della
-  versione Three.js.
+- Risoluzione: `setHardwareScalingLevel(1 / pixelRatio(...))`, con densità massima 1,5 e 2,5 milioni
+  di pixel (`renderPolicy.ts`). Antialiasing 4× solo sotto densità 1,5.
 - **`canvasTabIndex = -1`**: Babylon per default dà al canvas `tabindex=1`, un valore positivo che
   lo porterebbe *prima* di tutti i controlli nell'ordine di tabulazione (lo smoke test lo ha
   rilevato: il primo Tab finiva sul canvas invece che su «Avvia»). Con −1 il canvas non entra
@@ -1475,14 +1483,17 @@ e stabilità. Il browser invece chiama `requestAnimationFrame` a intervalli irre
   limitato a 1–40 m. `setCameraView(pos, target)` e `cameraView()` lavorano in coordinate MuJoCo
   (usate dallo smoke test per i primi piani).
 - **Luci**: emisferica (cielo bianco, terra calda) + direzionale da (4; −3; 9) con ombre
-  `ShadowGenerator` 1024², filtro PCF.
+  `ShadowGenerator` 1024², una lettura filtrata per pixel. Nessun riflesso speculare. I palloni nel
+  deposito (a 50 m di quota) non proiettano ombra: allargherebbero la mappa a tutta quella distanza.
 
 ### 16.2 Mesh generate dal modello
 
-`buildGeoms()` scorre **tutte le geom del modello compilato** e crea una mesh per ciascuna in base
-a `geom_type` e `geom_size`. La vista non conosce la forma del corpo umano: se si aggiunge un
-segmento nell'XML, compare da solo (con un materiale grigio, finché non gli si associa una texture
-in `skinFor`).
+`AthleteMesh` (`view/athleteMesh.ts`) scorre i geom di un atleta nel modello compilato, ne costruisce i
+vertici da `geom_type` e `geom_size` e li unisce in **una sola mesh**. Ogni geom è un osso rigido: ogni
+vertice segue un solo osso, senza pesi. Tutte le superfici stanno in un **atlante** 1024 × 512
+(`packTiles`, con un bordo di 4 texel per riquadro). Un uomo costa così una draw call più una per le
+ombre, invece di una per segmento e per passata. Un segmento nuovo nell'XML compare da solo, color
+pelle finché non gli si associa una superficie in `surfaceOf`. I palloni sono mesh a parte.
 
 Differenze di convenzione gestite:
 
@@ -1493,7 +1504,8 @@ Differenze di convenzione gestite:
 - **Box**: MuJoCo usa semi-lati, Babylon lati interi (`2·s`); gli assi coincidono, nessuna rotazione.
 - **Piano**: `CreateGround` 12×12 m (il piano MuJoCo è infinito), ruotato in XY.
 
-Ogni mesh ha `rotationQuaternion` già allocato: in `render()` viene solo riscritto.
+Con lo scheletro attivo il corpo è semitrasparente con una passata di profondità preliminare, così non si
+vedono le parti interne.
 
 ### 16.3 `render()`: copia delle pose
 
@@ -1502,7 +1514,7 @@ mesh.position.set(xpos[3g], xpos[3g+1], xpos[3g+2]);
 quatFromMat(xmat.subarray(9g, 9g+9), mesh.rotationQuaternion);
 ```
 
-`geom_xmat` è la matrice di rotazione 3×3 per righe (convenzione `v' = R·v`). `quatFromMat` la
+(per i palloni). `geom_xmat` è la matrice di rotazione 3×3 per righe (convenzione `v' = R·v`). `quatFromMat` la
 converte in quaternione con l'algoritmo standard (ramo sulla traccia o sull'elemento diagonale
 maggiore, per stabilità numerica). I quaternioni di Babylon hanno la semantica matematica usuale,
 quindi non serve alcuna trasposizione: la verifica è visiva (arti, testa e pallone orientati come
@@ -1526,6 +1538,9 @@ estremi ±1 m della gaussiana, target del rilancio corrente (rosso) con tolleran
 sommità della testa eretta (viola). `addCourtLines` aggiunge le righe del campo sul parquet:
 linea di fondo, laterali e d'attacco, solo decorative.
 
+I marcatori a terra della squadra (ruolo, selezione, freccia, posto) sono quattro mesh con un'istanza
+per uomo e colore per istanza: 4 draw call per qualunque numero di uomini.
+
 Per ridurre le draw call gli oggetti statici sono uniti con `Mesh.MergeMeshes` dopo aver «cotto»
 le trasformazioni nei vertici (`bakeCurrentTransformIntoVertices`):
 
@@ -1541,16 +1556,13 @@ le trasformazioni nei vertici (`bakeCurrentTransformIntoVertices`):
 ### 16.5 Texture procedurali: `view/textures.ts`
 
 Nessun file immagine: ogni texture è calcolata all'avvio da una **funzione di superficie**
-`(lon, s, out) => void`, che per un punto della superficie scrive colore RGB e **rilievo** in
-millimetri.
+`(lon, s, out) => void`, che per un punto della superficie scrive il colore RGB.
 
 - `lon` ∈ (−π, π] è la longitudine attorno all'asse del geom, `s` ∈ [0, 1] la posizione lungo
   l'asse. Per le sfere `s` è la latitudine normalizzata.
-- `bake(w, h, map, shader, texelSize)` valuta la funzione su ogni texel e produce due array RGBA:
-  albedo e **normal map**. La normal map viene dal gradiente del rilievo (differenze centrali,
-  scalate con la dimensione fisica del texel), codificato in spazio tangente: `n = normalize(−∂h/∂u,
-  −∂h/∂v, 1)`. Lo `StandardMaterial` la usa come `bumpTexture`: cuciture incassate, coste della
-  maglia e fughe del parquet prendono luce come se avessero profondità, senza vertici in più.
+- `bakeInto(image, width, tile, map, shader)` valuta la funzione su ogni texel di un riquadro dell'atlante;
+  `bake(w, h, map, shader)` fa lo stesso per un'immagine intera. Niente normal map: costavano una
+  lettura di texture e più calcoli per ogni pixel, pavimento compreso, per un effetto quasi invisibile.
 - Il rumore (`noise3`, `fbm3`) è un *value noise* 3D con hash intero, **deterministico**: le
   texture sono identiche a ogni avvio.
 
@@ -1582,7 +1594,7 @@ geom_quat, geom_pos, alongFromJoint)` avvolge la funzione:
 
 Così maniche, pantaloncini, calzettoni, polsini e numero di maglia finiscono al loro posto senza
 eccezioni per nome. Le texture di sinistra e destra sono condivise (stessa forma, stesso frame):
-la cache usa come chiave il nome senza suffisso e il quaternione.
+il riquadro dell'atlante ha come chiave il nome senza suffisso e il quaternione.
 
 **Il pallone.** `volleyballShader` riproduce il pallone classico a 18 pannelli. Si immagina un cubo
 inscritto nella sfera: la faccia è l'asse con la componente maggiore in valore assoluto. Ogni
@@ -1590,25 +1602,24 @@ faccia è divisa in tre strisce parallele lungo un asse che ruota ciclicamente (
 lungo Y, ±Y lungo Z, ±Z lungo X), così strisce di facce adiacenti sono perpendicolari, come nel
 pallone reale. Le cuciture sono i piani di separazione: bordi di faccia `|d_faccia| = |d_k|` e
 bordi di striscia `d_split = ±d_faccia/3`. La distanza del punto dal piano dà la larghezza della
-cucitura, il solco del rilievo e la bombatura del pannello. I punti trasversali sono periodici
+cucitura e il bordo appena più scuro del pannello. I punti trasversali sono periodici
 lungo la cucitura. La pelle ha tre toni avorio alternati, grana fine e usura a bassa frequenza;
 un pannello porta un marchio stampato. Siccome la texture segue la mesh, si vede la rotazione del
 pallone calcolata dal solver.
 
-**L'atleta.** Pelle (tono caldo con variazione e pori), testa con capelli, attaccatura ondulata,
-basette, sopracciglia, naso in rilievo, bocca e orecchie (le funzioni sono simmetriche in `lon`,
+**L'atleta.** Pelle, testa con capelli, attaccatura ondulata,
+basette, sopracciglia, naso, bocca e orecchie (le funzioni sono simmetriche in `lon`,
 quindi il verso della longitudine non conta), occhiali sportivi scuri per il geom `g_visiera`.
-Divisa azzurra a maglia con fasce laterali, colletto e numero 7 a sette segmenti con bordo blu,
-davanti e dietro. Maniche corte, pantaloncini blu notte con riga laterale, calzettoni a coste con
-due righe, polsini in spugna e scarpe (texture piana su ogni faccia del box) con banda blu,
-impunture e suola in para.
+La maglia ha il colore di riferimento dell'uomo (`Kit.color`), con fasce, colletto e bordi dello stesso
+colore scurito. Il numero (`Kit.number`) è bianco con contorno nero, davanti e dietro: ogni cifra è una
+spezzata (`DIGITS`) e la distanza dal tratto decide bianco, contorno o maglia. Pantaloncini blu notte
+con riga laterale, calzettoni con due righe, polsini e scarpe con banda blu e suola in para.
 
 **Il parquet.** Doghe di acero larghe 10 cm e lunghe 0,5–1,5 m con giunti sfalsati per riga,
-tono variabile per doga, venatura allungata, fughe scure e vernice lucida (`specularColor` più
-alto). Tile di 2 × 2 m ripetuto 6 volte su ogni lato.
+tono variabile per doga, venatura allungata e fughe scure. Tile di 2 × 2 m ripetuto su un quadrato di 80 m.
 
-Costo: tutte le texture insieme sono circa 2,5 milioni di texel, calcolati una volta all'avvio
-in JavaScript.
+Costo: parquet 1024², pallone 512 × 256 e un atlante 1024 × 512 per uomo, calcolati una volta in
+JavaScript.
 
 ### 16.6 Pulizia
 
@@ -1975,7 +1986,7 @@ per bisezione del tempo di volo) fino a `team.maxPassApex`, poi la velocità è 
 transizioni, `JuggleController` (costruito una volta, con risolutori di braccia e sguardo indiretti così
 che IK e modello possano essere ricostruiti sotto di lui), `BodyIK`, `MujocoPlanarRoot` con i nomi
 prefissati, `BodyMotionController`, intenzione manuale, piano d'inseguimento, postura, piedi. `bind`
-lo collega a un modello compilato; `prefixed` traduce i nomi degli attuatori.
+lo collega a un modello compilato; `actuate` scrive i comandi sugli attuatori di quell'uomo.
 
 **`sim/simulation.ts` — `Simulation`.** Coordinatore: possiede il solver, il pallone, la telemetria,
 l'RNG dei destinatari e i ruoli. In `tick`:
@@ -2000,7 +2011,7 @@ ricollega gli altri; prima dell'avvio colloca tutti in formazione. Le proprietà
 (`controller`, `root`, `axis`, `status()`…) si riferiscono all'uomo selezionato.
 
 **`view/sceneView.ts`, `app/runtime.ts`, `ui/App.vue`.** La scena ricostruisce le mesh con
-`setEngine` quando cambia il modello (il runtime lo controlla a ogni frame), tinge la maglia per uomo e
+`setEngine` quando cambia il modello (il runtime lo controlla a ogni frame), costruisce per ogni uomo la divisa con il suo colore e numero, e
 disegna ruoli e posti con `setTeam`. Il runtime espone `setPlayerCount` e `selectPlayer`; l'interfaccia
 aggiunge il pannello Squadra e la tabella dei ruoli.
 

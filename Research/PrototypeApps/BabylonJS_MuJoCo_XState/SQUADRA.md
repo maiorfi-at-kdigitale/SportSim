@@ -102,7 +102,7 @@ del solver crescono con N. Per N = 1 il testo del modello è identico all'origin
 `BodyIK` con i risolutori di braccia e sguardo, adattatore del root, `BodyMotionController`,
 intenzione manuale, piano d'inseguimento, postura, piedi e disturbo di presa. Ogni uomo ha anche la
 propria sequenza di quote target e di derive (semi distinti; l'uomo 1 usa quelli originali). I nomi
-usati dal controllore restano quelli dell'atleta singolo: `Player.prefixed` aggiunge il prefisso agli
+usati dal controllore restano quelli dell'atleta singolo: `Player.actuate` li scrive sugli
 attuatori, `BodyIK(engine, prefix)` espone giunti, attuatori e nodi senza prefisso e considera solo le
 coppie di segmenti del proprio corpo. Il coordinatore possiede soltanto ciò che è unico: solver,
 pallone, telemetria, ciclo di vita della palla, RNG, ruoli (lanciatore, destinatario, ricevitore) e i
@@ -158,7 +158,7 @@ della palla in volo, rilanci / verso altri / ricevuti dal destinatario e una tab
 di riga e colonna) con, per ogni uomo, colore della maglia, ruolo in testo, fase delle braccia e
 distanza dal posto. L'HUD «Locomozione e pallone» diventa «… — uomo k».
 
-Nella scena ogni uomo ha la maglia del suo colore (uomo 1 i colori originali), un anello a terra per
+Nella scena ogni uomo ha la maglia del suo colore (uomo 1 bianca) con il suo numero in bianco contornato di nero, un anello a terra per
 il ruolo (viola = palla in mano, verde = ricevitore, arancio = destinatario estratto, grigio = in
 formazione), un anello blu esterno se selezionato, la freccia dell'orientamento e una croce grigia sul
 proprio posto in formazione. Asse tratteggiato, anelli di quota e marcatori dell'inseguimento seguono

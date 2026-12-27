@@ -33,6 +33,8 @@ try {
   page.on('pageerror', (e) => result.errors.push(String(e)));
   await page.goto(URL_APP);
   await page.getByTestId('hud-state').filter({ hasText: 'Pronto' }).waitFor({ timeout: 30000 });
+  // Immagini confrontabili: niente riduzione automatica della grafica (qui il rendering è software).
+  await page.evaluate(() => (window.__runtime.adaptiveQuality = false));
   // Selettore del fondamentale, da tastiera e per etichetta accessibile.
   const select = page.getByLabel('Fondamentale di ricezione');
   result.checks.defaultAuto = (await select.inputValue()) === 'auto';

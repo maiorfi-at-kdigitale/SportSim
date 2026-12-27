@@ -12,38 +12,27 @@ import { Color3, Color4 } from '@babylonjs/core/Maths/math.color';
 import { Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
+import type { InstancedMesh } from '@babylonjs/core/Meshes/instancedMesh';
+import '@babylonjs/core/Meshes/instancedMesh';
 import { VertexBuffer } from '@babylonjs/core/Buffers/buffer';
 import type { LinesMesh } from '@babylonjs/core/Meshes/linesMesh';
 import { CreateBox } from '@babylonjs/core/Meshes/Builders/boxBuilder';
-import { CreateCapsule } from '@babylonjs/core/Meshes/Builders/capsuleBuilder';
 import { CreateCylinder } from '@babylonjs/core/Meshes/Builders/cylinderBuilder';
 import { CreateGround } from '@babylonjs/core/Meshes/Builders/groundBuilder';
+import { CreateDisc } from '@babylonjs/core/Meshes/Builders/discBuilder';
 import { CreateDashedLines, CreateLineSystem } from '@babylonjs/core/Meshes/Builders/linesBuilder';
 import { CreateSphere } from '@babylonjs/core/Meshes/Builders/sphereBuilder';
 import { CreateTorus } from '@babylonjs/core/Meshes/Builders/torusBuilder';
 import type { PhysicsEngine } from '../physics/engine';
+import { AthleteMesh } from './athleteMesh';
 import { playerColor } from './playerColors';
-import { pixelRatio } from './renderPolicy';
+import { QUALITY_LEVELS, needsAntialias, pixelRatio } from './renderPolicy';
 import {
   PLANAR_MAP,
   bake,
   detectSurfaceMap,
-  inBodyFrame,
   floorShader,
-  forearmShader,
-  handShader,
-  headShader,
-  pelvisShader,
-  shinShader,
-  shoeShader,
-  shoulderShader,
-  thighShader,
-  torsoShader,
-  upperArmShader,
-  visorShader,
   volleyballShader,
-  type SurfaceMap,
-  type SurfaceShader,
 } from './textures';
 
 // Convenzione assi: la scena Babylon è destrorsa (useRightHandedSystem) e Y-up; tutte le mesh
@@ -52,12 +41,6 @@ import {
 // la destrorsità resta la stessa. Dentro la radice posizioni e rotazioni sono copiate dal solver
 // senza conversioni.
 
-const GEOM_PLANE = 0;
-const GEOM_SPHERE = 2;
-const GEOM_CAPSULE = 3;
-const GEOM_ELLIPSOID = 4;
-const GEOM_CYLINDER = 5;
-const GEOM_BOX = 6;
 
 export interface SceneReferences {
   /** Quota target nominale e scostamento massimo della quota estratta per ogni rilancio [m]. */
@@ -102,45 +85,22 @@ export interface MjPoint {
   z: number;
 }
 
+/** Colori dei marcatori a terra della squadra. */
+const ROLE_COLORS = {
+  holder: new Color4(0.55, 0.2, 0.75, 1),
+  interceptor: new Color4(0.18, 0.55, 0.25, 1),
+  destination: new Color4(0.9, 0.55, 0.05, 1),
+  idle: new Color4(0.45, 0.48, 0.52, 1),
+  select: new Color4(0.08, 0.2, 0.55, 1),
+  slot: new Color4(0.36, 0.38, 0.42, 1),
+  arrow: new Color4(0.11, 0.24, 0.35, 1),
+};
+
 /** Errore lanciato quando WebGL non è disponibile: l'interfaccia lo mostra come stato leggibile. */
 /** Lato del pavimento disegnato [m] (parquet: una ripetizione della texture ogni 2 m). */
 const FLOOR_SIZE = 80;
 
 export class WebGLUnavailableError extends Error {}
-
-/** Texture per parte del corpo: funzione di superficie, risoluzione e lato del texel [mm]. */
-interface SkinSpec {
-  shader: SurfaceShader;
-  size: [number, number];
-  /** Circonferenza e lunghezza della superficie [mm] (per scalare il rilievo). */
-  extent: [number, number];
-  specular?: number;
-  bump?: number;
-}
-
-/** Associa ogni geom (per nome, senza prefisso dell'uomo) alla sua texture. I nomi vengono dal modello MJCF. */
-function skinFor(name: string, size: number[]): SkinSpec | null {
-  const r = size[0] * 1000;
-  const len = (2 * size[1] + 2 * size[0]) * 1000;
-  const circ = 2 * Math.PI * r;
-  const tube = (shader: SurfaceShader, w = 256, h = 256): SkinSpec => ({ shader, size: [w, h], extent: [circ, len] });
-  const ball = (shader: SurfaceShader, w: number, h: number): SkinSpec => ({ shader, size: [w, h], extent: [circ, Math.PI * r] });
-  if (name === 'g_pallone' || name.startsWith('g_pallone_a_terra_')) return { ...ball(volleyballShader, 1024, 512), specular: 0.25, bump: 1.2 };
-  if (name === 'g_testa') return ball(headShader, 512, 256);
-  if (name === 'g_visiera') return { shader: visorShader, size: [64, 64], extent: [100, 100], specular: 0.9 };
-  if (name === 'g_tronco') return tube(torsoShader, 512, 512);
-  if (name === 'g_cingolo') return tube(shoulderShader);
-  if (name === 'g_collo') return tube(handShader, 128, 128);
-  if (name === 'g_bacino') return tube(pelvisShader);
-  if (name.startsWith('g_omero')) return tube(upperArmShader);
-  if (name.startsWith('g_avambraccio')) return tube(forearmShader);
-  if (name.startsWith('g_dita')) return tube(handShader, 128, 128);
-  if (name.startsWith('g_mano')) return ball(handShader, 128, 64);
-  if (name.startsWith('g_coscia')) return tube(thighShader);
-  if (name.startsWith('g_tibia')) return tube(shinShader);
-  if (name.startsWith('g_piede')) return { shader: shoeShader, size: [256, 256], extent: [240, 240], specular: 0.3 };
-  return null;
-}
 
 /** Rotazione MuJoCo (matrice 3×3 row-major, convenzione v' = R v) → quaternione. */
 function quatFromMat(R: ArrayLike<number>, q: Quaternion): void {
@@ -182,11 +142,15 @@ export class SceneView {
   /** Solver disegnato: cambia quando cambia il numero di uomini (le mesh dei corpi si ricostruiscono). */
   private engine: PhysicsEngine;
   private readonly shadows: ShadowGenerator;
-  private floorMesh: Mesh | null = null;
-  private readonly geomMeshes: { id: number; mesh: Mesh }[] = [];
+  private readonly athletes: AthleteMesh[] = [];
+  /** Palloni (attivo e a terra): posa copiata dal geom corrispondente. */
+  private readonly ballMeshes: { id: number; mesh: Mesh }[] = [];
+  private ballMaterial!: StandardMaterial;
+  /** Macchie scure sotto gli uomini: sostituiscono le ombre quando la qualità è ridotta. */
+  private readonly blobs: Mesh[] = [];
+  private qualityLevel = 0;
   /** Mesh dei palloni a terra (deposito), mostrate solo se il corpo è attivo. */
   private readonly groundBallMeshes: { body: number; mesh: Mesh }[] = [];
-  private readonly bodyMaterials: StandardMaterial[] = [];
   private readonly jointMarkers: { joint: number; mesh: Mesh }[] = [];
   private boneLines!: LinesMesh;
   private readonly ballMarker: Mesh;
@@ -207,8 +171,6 @@ export class SceneView {
   /** La camera segue l'atleta nel piano (spostando il punto osservato, senza cambiare l'inquadratura). */
   followAthlete = true;
   private cameraAnchor: { x: number; y: number } = { x: 0, y: 0 };
-  /** Texture già cotte, condivise tra parti identiche (es. braccio sinistro e destro). */
-  private readonly textureCache = new Map<string, { albedo: RawTexture; normal: RawTexture }>();
 
   constructor(
     host: HTMLElement,
@@ -225,7 +187,7 @@ export class SceneView {
     this.canvas.style.touchAction = 'none';
     host.appendChild(this.canvas);
     try {
-      this.gl = new Engine(this.canvas, true, { powerPreference: 'high-performance', stencil: true }, true);
+      this.gl = new Engine(this.canvas, needsAntialias(window.devicePixelRatio), { powerPreference: 'high-performance' }, true);
     } catch (e) {
       this.canvas.remove();
       throw new WebGLUnavailableError(e instanceof Error ? e.message : String(e));
@@ -240,6 +202,8 @@ export class SceneView {
     this.scene.useRightHandedSystem = true;
     this.scene.clearColor = new Color4(0.86, 0.89, 0.92, 1);
     this.scene.ambientColor = new Color3(0.25, 0.25, 0.27);
+    // Nella scena non si seleziona nulla: niente ricerca della mesh sotto il puntatore.
+    this.scene.skipPointerMovePicking = this.scene.skipPointerDownPicking = this.scene.skipPointerUpPicking = true;
     this.root = new TransformNode('mujoco', this.scene);
     this.root.rotation.x = -Math.PI / 2;
 
@@ -261,15 +225,18 @@ export class SceneView {
     const sun = new DirectionalLight('sole', this.toWorld({ x: -4, y: 3, z: -9 }), this.scene);
     sun.position = this.toWorld({ x: 4, y: -3, z: 9 });
     sun.intensity = 1.1;
+    // Nessun riflesso speculare: una parte in meno del calcolo di luce in ogni pixel.
+    hemi.specular = sun.specular = Color3.Black();
     const shadows = new ShadowGenerator(1024, sun);
     shadows.usePercentageCloserFiltering = true;
-    // Il pavimento riempie quasi tutta la vista e legge la mappa d'ombra in ogni pixel: filtro 3×3, non 5×5.
-    shadows.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
+    // Il pavimento riempie quasi tutta la vista e legge la mappa d'ombra in ogni pixel: una sola lettura filtrata, non 9 o 25.
+    shadows.filteringQuality = ShadowGenerator.QUALITY_LOW;
     shadows.bias = 0.0008;
     this.shadows = shadows;
     this.jointMat = this.flatMaterial('giunto', new Color3(0.85, 0.28, 0.06));
 
-    this.buildGeoms(shadows);
+    this.buildFloor();
+    this.buildBodies();
     this.addReferences(refs);
     this.buildSkeleton();
 
@@ -307,25 +274,22 @@ export class SceneView {
 
   /**
    * Nuovo solver (cambio del numero di uomini): le mesh dei corpi, dei palloni e dello scheletro sono
-   * ricostruite dal nuovo modello compilato; pavimento, guide, texture già cotte e camera restano.
+   * ricostruite dal nuovo modello compilato; pavimento, guide, texture del pallone e camera restano.
    */
   setEngine(engine: PhysicsEngine): void {
     if (engine === this.engine) return;
     this.invalidate();
-    for (const { mesh } of this.geomMeshes) {
-      if (mesh === this.floorMesh) continue;
-      this.shadows.removeShadowCaster(mesh);
-      mesh.material?.dispose(false, false); // le texture sono nella cache condivisa
-      mesh.dispose();
-    }
+    for (const { mesh } of [...this.athletes, ...this.ballMeshes]) this.shadows.removeShadowCaster(mesh);
+    for (const a of this.athletes) a.dispose();
+    for (const { mesh } of this.ballMeshes) mesh.dispose(); // materiale e texture del pallone restano
     for (const { mesh } of this.jointMarkers) mesh.dispose();
     this.boneLines.dispose();
-    this.geomMeshes.length = 0;
+    this.athletes.length = 0;
+    this.ballMeshes.length = 0;
     this.groundBallMeshes.length = 0;
-    this.bodyMaterials.length = 0;
     this.jointMarkers.length = 0;
     this.engine = engine;
-    this.buildGeoms(this.shadows);
+    this.buildBodies();
     this.buildSkeleton();
     this.setSkeletonVisible(this.skeletonVisible);
   }
@@ -350,142 +314,61 @@ export class SceneView {
     return mat;
   }
 
-  /** Cuoce (o riusa) albedo e normal map di una parte, con la mappa UV ricavata dalla mesh. */
-  private texturesFor(key: string, spec: SkinSpec, map: SurfaceMap, wrap: boolean) {
-    const cacheKey = `${key}|${map.u0.toFixed(3)}|${map.uSign}|${map.vFlip}`;
-    let tex = this.textureCache.get(cacheKey);
-    if (!tex) {
-      const [w, h] = spec.size;
-      const baked = bake(w, h, map, spec.shader, { u: spec.extent[0] / w, v: spec.extent[1] / h }, spec.bump ?? 1);
-      const make = (data: Uint8Array, name: string) => {
-        const t = RawTexture.CreateRGBATexture(data, w, h, this.scene, true, false, Texture.TRILINEAR_SAMPLINGMODE);
-        t.name = name;
-        t.anisotropicFilteringLevel = 4;
-        if (wrap) t.wrapU = t.wrapV = Texture.WRAP_ADDRESSMODE;
-        else t.wrapV = Texture.CLAMP_ADDRESSMODE;
-        return t;
-      };
-      tex = { albedo: make(baked.albedo, `${key}_albedo`), normal: make(baked.normal, `${key}_normal`) };
-      this.textureCache.set(cacheKey, tex);
-    }
-    return tex;
+  /** Texture opaca cotta da una funzione di superficie. */
+  private surfaceTexture(name: string, image: Uint8Array, w: number, h: number, anisotropy: number): RawTexture {
+    const t = RawTexture.CreateRGBATexture(image, w, h, this.scene, true, false, Texture.TRILINEAR_SAMPLINGMODE);
+    t.name = name;
+    t.anisotropicFilteringLevel = anisotropy;
+    return t;
   }
 
-  private buildGeoms(shadows: ShadowGenerator): void {
+  /** Parquet: il piano MuJoCo è infinito, si disegna un quadrato di 80 m (i palloni persi rotolano lontano). */
+  private buildFloor(): void {
+    const floor = axisYtoZ(CreateGround('pavimento', { width: FLOOR_SIZE, height: FLOOR_SIZE, subdivisions: 1 }, this.scene));
+    const tex = this.surfaceTexture('parquet', bake(1024, 1024, PLANAR_MAP, floorShader), 1024, 1024, 4);
+    tex.wrapU = tex.wrapV = Texture.WRAP_ADDRESSMODE;
+    tex.uScale = tex.vScale = FLOOR_SIZE / 2;
+    const mat = new StandardMaterial('parquet', this.scene);
+    mat.diffuseTexture = tex;
+    floor.material = mat;
+    floor.parent = this.root;
+    floor.isPickable = false;
+    floor.receiveShadows = true;
+    floor.freezeWorldMatrix();
+    this.addCourtLines();
+  }
+
+  /** Uomini (una mesh ciascuno) e palloni del modello compilato corrente. */
+  private buildBodies(): void {
+    this.engine.athletes.forEach((a, i) => {
+      const id = Number(/^u(\d+)_/.exec(a.prefix)?.[1] ?? 1);
+      const athlete = new AthleteMesh(this.scene, this.root, this.engine, i, { color: playerColor(id), number: id });
+      this.shadows.addShadowCaster(athlete.mesh);
+      this.athletes.push(athlete);
+    });
     const m = this.engine.model;
     const mj = this.engine.mj;
-    const type = m.geom_type as Int32Array;
-    const size = m.geom_size as Float64Array;
-    const geomBody = m.geom_bodyid as Int32Array;
+    const body = m.geom_bodyid as Int32Array;
     for (let g = 0; g < m.ngeom; g++) {
-      const s = [size[g * 3], size[g * 3 + 1], size[g * 3 + 2]];
-      const fullName = mj.mj_id2name(m, mj.mjtObj.mjOBJ_GEOM.value, g) ?? `geom${g}`;
-      // Nel modello di squadra i geom degli uomini 2…N hanno il prefisso `u{k}_`: stessa pelle dell'uomo 1.
-      const name = fullName.replace(/^u\d+_/, '');
-      // Superficie di contatto del bagher: coincide con gli avambracci già disegnati.
-      if (name.startsWith('g_piano')) continue;
-      const athlete = this.engine.bodyAthlete?.[geomBody[g]] ?? -1;
-      let mesh: Mesh;
-      if (type[g] === GEOM_PLANE && this.floorMesh) {
-        // Il pavimento resta quello già costruito (stessa posa, stessa texture).
-        this.geomMeshes.push({ id: g, mesh: this.floorMesh });
-        continue;
-      }
-      switch (type[g]) {
-        case GEOM_PLANE:
-          // Il piano MuJoCo è infinito: si disegna un quadrato di 80 m (i palloni persi rotolano lontano).
-          mesh = axisYtoZ(CreateGround(name, { width: FLOOR_SIZE, height: FLOOR_SIZE, subdivisions: 1 }, this.scene));
-          break;
-        case GEOM_SPHERE:
-          mesh = axisYtoZ(CreateSphere(name, { diameter: 2 * s[0], segments: 32 }, this.scene));
-          break;
-        case GEOM_ELLIPSOID:
-          mesh = CreateSphere(name, { diameterX: 2 * s[0], diameterY: 2 * s[2], diameterZ: 2 * s[1], segments: 24 }, this.scene);
-          axisYtoZ(mesh);
-          break;
-        case GEOM_CAPSULE:
-          // Capsula MuJoCo: raggio s0, semi-lunghezza del cilindro s1, asse z locale.
-          mesh = axisYtoZ(
-            CreateCapsule(name, { radius: s[0], height: 2 * s[1] + 2 * s[0], tessellation: 24, subdivisions: 2, capSubdivisions: 8 }, this.scene),
-          );
-          break;
-        case GEOM_CYLINDER:
-          mesh = axisYtoZ(CreateCylinder(name, { diameter: 2 * s[0], height: 2 * s[1], tessellation: 24 }, this.scene));
-          break;
-        case GEOM_BOX:
-          mesh = CreateBox(name, { width: 2 * s[0], height: 2 * s[1], depth: 2 * s[2], wrap: true }, this.scene);
-          break;
-        default:
-          continue;
-      }
+      const ground = this.engine.isGroundBallBody(body[g]);
+      if (g !== this.engine.ballGeomId && !ground) continue;
+      const name = mj.mj_id2name(m, mj.mjtObj.mjOBJ_GEOM.value, g) ?? `geom${g}`;
+      const mesh = axisYtoZ(CreateSphere(name, { diameter: 2 * (m.geom_size as Float64Array)[g * 3], segments: 12 }, this.scene));
       mesh.parent = this.root;
       mesh.rotationQuaternion = new Quaternion();
       mesh.isPickable = false;
-      const isFloor = type[g] === GEOM_PLANE;
-      const groundBall = this.engine.isGroundBallBody((m.geom_bodyid as Int32Array)[g]);
-      const isBall = this.engine.ballGeomId === g || groundBall;
-      mesh.name = fullName;
-      const mat = new StandardMaterial(`mat_${fullName}`, this.scene);
-      mat.specularColor = new Color3(0.08, 0.08, 0.08);
-      mat.specularPower = 24;
-      if (isFloor) {
-        const tex = this.texturesFor('parquet', { shader: floorShader, size: [1024, 1024], extent: [2000, 2000] }, PLANAR_MAP, true);
-        tex.albedo.uScale = tex.albedo.vScale = tex.normal.uScale = tex.normal.vScale = FLOOR_SIZE / 2;
-        mat.diffuseTexture = tex.albedo;
-        mat.bumpTexture = tex.normal;
-        mat.specularColor = new Color3(0.35, 0.3, 0.25); // vernice lucida del parquet
-        mat.specularPower = 48;
-        mesh.receiveShadows = true;
-        this.floorMesh = mesh;
-        this.addCourtLines();
-      } else {
-        const spec = skinFor(name, s);
-        if (spec) {
-          const positions = mesh.getVerticesData(VertexBuffer.PositionKind) ?? [];
-          const uvs = mesh.getVerticesData(VertexBuffer.UVKind) ?? [];
-          const isBox = type[g] === GEOM_BOX;
-          let map = isBox ? PLANAR_MAP : detectSurfaceMap(positions, uvs);
-          if (map.vMin < 0 || map.vMax > 1) {
-            // Nella capsula Babylon v è una lunghezza d'arco e può uscire da [0, 1] (es. -0,52…0,94):
-            // si riporta v in [0, 1] sulla mesh, così la texture copre tutta la superficie.
-            const span = map.vMax - map.vMin;
-            for (let i = 1; i < uvs.length; i += 2) uvs[i] = (uvs[i] - map.vMin) / span;
-            mesh.setVerticesData(VertexBuffer.UVKind, uvs);
-            map = { ...map, vMin: 0, vMax: 1 };
-          }
-          const quat = (m.geom_quat as Float64Array).subarray(g * 4, g * 4 + 4);
-          if (!isBox) {
-            const pos = (m.geom_pos as Float64Array).subarray(g * 3, g * 3 + 3);
-            spec.shader = inBodyFrame(spec.shader, quat, pos, type[g] === GEOM_CAPSULE);
-          }
-          // Sinistra e destra hanno stessa forma e stesso frame: texture condivisa.
-          // I palloni a terra condividono la texture del pallone attivo.
-          const key = `${name.replace(/_(sx|dx)$/, '').replace(/_a_terra_\d+$/, '')}|${Array.from(quat, (q) => q.toFixed(3)).join(',')}`;
-          const tex = this.texturesFor(key, spec, map, false);
-          mat.diffuseTexture = tex.albedo;
-          mat.bumpTexture = tex.normal;
-          if (spec.specular !== undefined) mat.specularColor = new Color3(spec.specular, spec.specular, spec.specular);
-          // Maglia (tronco e spalle) tinta con il colore dell'uomo: gli uomini si distinguono a colpo d'occhio.
-          if (athlete > 0 && (name === 'g_tronco' || name === 'g_cingolo')) {
-            const id = Number(/^u(\d+)_/.exec(fullName)?.[1] ?? 1);
-            const c = Color3.FromHexString(playerColor(id));
-            mat.diffuseColor = c;
-            // La texture della maglia è scura: una componente emissiva rende il colore leggibile anche in ombra.
-            mat.emissiveColor = c.scale(0.45);
-          }
-        } else {
-          mat.diffuseColor = new Color3(0.6, 0.6, 0.65);
-        }
-        shadows.addShadowCaster(mesh);
-        if (!isBall) this.bodyMaterials.push(mat);
+      if (!this.ballMaterial) {
+        const map = detectSurfaceMap(mesh.getVerticesData(VertexBuffer.PositionKind)!, mesh.getVerticesData(VertexBuffer.UVKind)!);
+        this.ballMaterial = new StandardMaterial('pallone', this.scene);
+        this.ballMaterial.diffuseTexture = this.surfaceTexture('pallone', bake(512, 256, map, volleyballShader), 512, 256, 2);
       }
-      mesh.material = mat;
-      this.geomMeshes.push({ id: g, mesh });
-      if (groundBall) {
+      mesh.material = this.ballMaterial;
+      this.ballMeshes.push({ id: g, mesh });
+      if (ground) {
         // Visibile solo quando il corpo del deposito è attivo (palla persa ancora nel mondo).
-        this.groundBallMeshes.push({ body: (m.geom_bodyid as Int32Array)[g], mesh });
+        this.groundBallMeshes.push({ body: body[g], mesh });
         mesh.setEnabled(false);
-      }
+      } else this.shadows.addShadowCaster(mesh);
     }
   }
 
@@ -644,41 +527,59 @@ export class SceneView {
     }
   }
 
-  /** Marcatori per uomo (creati alla prima richiesta, riusati; nascosti se l'uomo non c'è più). */
-  private readonly playerMarks: { ring: Mesh; select: Mesh; arrow: Mesh; slot: Mesh }[] = [];
-  private roleMats: Record<'holder' | 'interceptor' | 'destination' | 'idle' | 'select' | 'slot', StandardMaterial> | null = null;
+  /**
+   * Marcatori a terra per uomo. Ogni tipo è UNA mesh con un'istanza per uomo (colore per istanza): quattro
+   * draw call in tutto, qualunque sia il numero di uomini.
+   */
+  private markSources: Record<'ring' | 'select' | 'arrow' | 'slot', Mesh> | null = null;
+  private readonly playerMarks: Record<'ring' | 'select' | 'arrow' | 'slot', InstancedMesh>[] = [];
 
   private playerMark(i: number) {
-    if (!this.roleMats) {
-      this.roleMats = {
-        holder: this.flatMaterial('ruolo_palla', new Color3(0.55, 0.2, 0.75)),
-        interceptor: this.flatMaterial('ruolo_ricevitore', new Color3(0.18, 0.55, 0.25)),
-        destination: this.flatMaterial('ruolo_destinatario', new Color3(0.9, 0.55, 0.05)),
-        idle: this.flatMaterial('ruolo_altro', new Color3(0.45, 0.48, 0.52)),
-        select: this.flatMaterial('selezionato', new Color3(0.08, 0.2, 0.55)),
-        slot: this.flatMaterial('posto_formazione', new Color3(0.36, 0.38, 0.42), 0.8),
+    if (!this.markSources) {
+      const white = this.flatMaterial('marcatori_uomini', Color3.White());
+      const source = (mesh: Mesh) => {
+        mesh.parent = this.root;
+        mesh.isPickable = false;
+        mesh.isVisible = false; // si disegnano solo le istanze
+        mesh.setEnabled(true);
+        mesh.material = white;
+        mesh.registerInstancedBuffer('color', 4);
+        mesh.instancedBuffers.color = new Color4(1, 1, 1, 1);
+        return mesh;
+      };
+      const torus = (name: string, d: number, th: number) =>
+        axisYtoZ(CreateTorus(name, { diameter: d, thickness: th, tessellation: 40 }, this.scene));
+      const copy = (mesh: Mesh, name: string) => {
+        const c = mesh.clone(name, this.root)!;
+        c.makeGeometryUnique();
+        return c;
+      };
+      this.markSources = {
+        ring: source(torus('ruolo', 0.78, 0.05)),
+        select: source(torus('selezione', 0.98, 0.035)),
+        arrow: source(copy(this.headingArrow, 'orientamento')),
+        slot: source(copy(this.targetMarker, 'posto')),
       };
     }
+    const src = this.markSources;
     while (this.playerMarks.length <= i) {
-      const k = this.playerMarks.length;
-      const torus = (name: string, d: number, th: number, mat: StandardMaterial) => {
-        const t = axisYtoZ(CreateTorus(name, { diameter: d, thickness: th, tessellation: 40 }, this.scene));
-        t.scaling.z = 0.05;
-        t.parent = this.root;
-        t.isPickable = false;
-        t.material = mat;
-        return t;
+      const k = this.playerMarks.length + 1;
+      const instance = (mesh: Mesh, color: Color4) => {
+        const it = mesh.createInstance(`${mesh.name}_${k}`);
+        it.parent = this.root;
+        it.isPickable = false;
+        it.instancedBuffers.color = color;
+        return it;
       };
-      const arrow = this.headingArrow.clone(`orientamento_${k + 1}`, this.root)!;
-      const slot = this.targetMarker.clone(`posto_${k + 1}`, this.root)!;
-      slot.material = this.roleMats.slot;
-      slot.scaling.set(0.8, 0.8, 1);
-      this.playerMarks.push({
-        ring: torus(`ruolo_${k + 1}`, 0.78, 0.05, this.roleMats.idle),
-        select: torus(`selezione_${k + 1}`, 0.98, 0.035, this.roleMats.select),
-        arrow,
-        slot,
-      });
+      const mark = {
+        ring: instance(src.ring, ROLE_COLORS.idle),
+        select: instance(src.select, ROLE_COLORS.select),
+        arrow: instance(src.arrow, ROLE_COLORS.arrow),
+        slot: instance(src.slot, ROLE_COLORS.slot),
+      };
+      mark.ring.scaling.z = mark.select.scaling.z = 0.05;
+      mark.slot.scaling.set(0.8, 0.8, 1);
+      this.playerMarks.push(mark);
     }
     return this.playerMarks[i];
   }
@@ -694,25 +595,20 @@ export class SceneView {
     this.headingArrow.setEnabled(!team);
     const n = team ? players.length : 0;
     for (let i = 0; i < Math.max(n, this.playerMarks.length); i++) {
-      if (i >= n) {
-        const mk = this.playerMarks[i];
-        for (const mesh of [mk.ring, mk.select, mk.arrow, mk.slot]) mesh.setEnabled(false);
-        continue;
-      }
-      const p = players[i];
       const mk = this.playerMark(i);
-      const mats = this.roleMats!;
-      mk.ring.material = p.holder ? mats.holder : p.interceptor ? mats.interceptor : p.destination ? mats.destination : mats.idle;
+      const p = i < n ? players[i] : null;
+      mk.ring.setEnabled(!!p);
+      mk.arrow.setEnabled(!!p);
+      mk.slot.setEnabled(!!p);
+      mk.select.setEnabled(!!p?.selected);
+      if (!p) continue;
+      const role = p.holder ? 'holder' : p.interceptor ? 'interceptor' : p.destination ? 'destination' : 'idle';
+      mk.ring.instancedBuffers.color = ROLE_COLORS[role];
       mk.ring.position.set(p.body.x, p.body.y, 0.004);
-      mk.ring.setEnabled(true);
       mk.select.position.set(p.body.x, p.body.y, 0.005);
-      mk.select.setEnabled(p.selected);
       mk.arrow.position.set(p.body.x, p.body.y, 0.006);
-      mk.arrow.rotationQuaternion = null;
       mk.arrow.rotation.set(0, 0, p.body.yaw);
-      mk.arrow.setEnabled(true);
       mk.slot.position.set(p.slot.x, p.slot.y, 0.003);
-      mk.slot.setEnabled(true);
     }
   }
 
@@ -765,7 +661,7 @@ export class SceneView {
     this.skeletonVisible = on;
     this.boneLines.setEnabled(on);
     for (const j of this.jointMarkers) j.mesh.setEnabled(on);
-    for (const mat of this.bodyMaterials) mat.alpha = on ? 0.35 : 1;
+    for (const a of this.athletes) a.setTranslucent(on);
   }
 
   get isSkeletonVisible(): boolean {
@@ -790,6 +686,8 @@ export class SceneView {
   }
 
   private dirty = true;
+  /** Scena ferma e completamente caricata nell'ultimo fotogramma: non serve ridisegnarla. */
+  private settled = false;
   /** Camera dell'ultimo fotogramma disegnato: angoli, distanza e punto osservato. */
   private readonly drawnCamera = [NaN, NaN, NaN, NaN, NaN, NaN];
 
@@ -808,12 +706,13 @@ export class SceneView {
     if (!this.dirty) {
       // La camera legge puntatore, rotella e tastiera (e la loro inerzia) solo quando viene aggiornata.
       this.camera.update();
-      if (!this.cameraMoved()) return false;
-    }
+      if (this.settled && !this.cameraMoved()) return false;
+      // La scena si è appena fermata: si ridisegna finché shader e texture (compilazione asincrona) sono
+      // pronti. Il controllo ispeziona ogni mesh, quindi non si fa a ogni fotogramma della corsa.
+      this.settled = this.scene.isReady();
+    } else this.settled = false;
     this.dirty = false;
     this.render();
-    // Si continua finché la camera si muove o shader e texture non sono pronti (compilazione asincrona).
-    if (this.cameraMoved() || !this.scene.isReady()) this.dirty = true;
     const c = this.camera;
     [c.alpha, c.beta, c.radius, c.target.x, c.target.y, c.target.z].forEach((v, i) => (this.drawnCamera[i] = v));
     return true;
@@ -825,13 +724,20 @@ export class SceneView {
     const dv = this.engine.dv;
     const xpos = dv.f64('geom_xpos');
     const xmat = dv.f64('geom_xmat');
-    for (const { id, mesh } of this.geomMeshes) {
+    for (const a of this.athletes) a.update(xpos, xmat);
+    this.updateBlobs();
+    for (const { id, mesh } of this.ballMeshes) {
       mesh.position.set(xpos[id * 3], xpos[id * 3 + 1], xpos[id * 3 + 2]);
       quatFromMat(xmat.subarray(id * 9, id * 9 + 9), mesh.rotationQuaternion!);
     }
     for (const { body, mesh } of this.groundBallMeshes) {
       const on = this.engine.isGroundBallActive(body);
-      if (mesh.isEnabled() !== on) mesh.setEnabled(on);
+      if (mesh.isEnabled() === on) continue;
+      mesh.setEnabled(on);
+      // I palloni nel deposito stanno a 50 m di quota: tra gli oggetti che fanno ombra allargherebbero la
+      // mappa a tutta quella distanza, lasciando agli uomini pochi texel.
+      if (on) this.shadows.addShadowCaster(mesh);
+      else this.shadows.removeShadowCaster(mesh);
     }
     const ball = this.engine.ballPosition();
     this.ballMarker.position.set(ball.x, ball.y, 0.003);
@@ -843,8 +749,39 @@ export class SceneView {
     this.scene.render();
   }
 
+  /** Livello di qualità grafica (indice in `QUALITY_LEVELS`): risoluzione e tipo di ombre. */
+  get quality(): number {
+    return this.qualityLevel;
+  }
+
+  setQuality(level: number): void {
+    if (level === this.qualityLevel) return;
+    this.qualityLevel = level;
+    this.scene.shadowsEnabled = QUALITY_LEVELS[level].shadows;
+    this.resize();
+  }
+
+  /** Senza ombre calcolate una macchia sotto il bacino mantiene l'appoggio visivo a terra. */
+  private updateBlobs(): void {
+    const n = QUALITY_LEVELS[this.qualityLevel].shadows ? 0 : this.athletes.length;
+    while (this.blobs.length < n) {
+      const blob = CreateDisc('ombra_uomo', { radius: 0.3, tessellation: 24, sideOrientation: Mesh.DOUBLESIDE }, this.scene);
+      blob.material = this.blobs[0]?.material ?? this.flatMaterial('ombra_uomo', new Color3(0.2, 0.15, 0.1), 0.35);
+      blob.parent = this.root;
+      blob.isPickable = false;
+      this.blobs.push(blob);
+    }
+    this.blobs.forEach((blob, i) => {
+      blob.setEnabled(i < n);
+      if (i >= n) return;
+      const c = this.engine.bodyPosition(this.engine.athletes[i].rootBodyId);
+      blob.position.set(c.x, c.y, 0.002);
+    });
+  }
+
   private resize(): void {
-    const ratio = pixelRatio(window.devicePixelRatio, this.canvas.clientWidth, this.canvas.clientHeight);
+    const { maxPixelRatio, scale } = QUALITY_LEVELS[this.qualityLevel];
+    const ratio = pixelRatio(window.devicePixelRatio, this.canvas.clientWidth, this.canvas.clientHeight, maxPixelRatio) * scale;
     this.gl.setHardwareScalingLevel(1 / ratio); // ridimensiona anche il canvas, che si svuota
     this.invalidate();
   }
