@@ -1,5 +1,5 @@
 // Sequenza di fotogrammi laterali della schiacciata nell'app reale (Chromium via Playwright, build di
-// produzione), da confrontare con i video di riferimento (KDP-78), più uno smoke del selettore.
+// produzione), da confrontare con i video di riferimento (KDP-79), più uno smoke del selettore.
 // Uso: npm run build && npm run filmstrip:spike   (avvia `vite preview` su 127.0.0.1:4177)
 // Output: validation/filmstrip-spike.png e validation/filmstrip-spike.json.
 import { spawn } from 'node:child_process';
@@ -38,22 +38,38 @@ try {
   await page.getByTestId('btn-run').click();
   await page.getByTestId('hud-state').filter({ hasText: 'In esecuzione' }).waitFor();
 
-  /** Avanza fino alla fase `stop` dello schiacciatore (o di `ticks` passi) e lo inquadra di lato. */
+  /**
+   * Avanza fino a `tau` secondi dall'impatto previsto della schiacciata (il primo fotogramma ne attende
+   * una nuova) e inquadra lo schiacciatore: di lato o da dietro, con la camera ferma sul punto d'impatto.
+   */
   const advance = (arg) =>
-    page.evaluate(({ stop, ticks }) => {
+    page.evaluate(({ tau, fresh, view, hand }) => {
       const rt = window.__runtime;
       const sim = rt.sim;
+      const pl = sim.players[0];
+      pl.hand = hand;
+      pl.controller.hand = hand;
       sim.start();
-      for (let i = 0; i < (stop ? 40000 : ticks); i++) {
-        sim.tick();
-        if (stop && sim.players[0].phase === stop) break;
+      if (fresh) {
+        for (let i = 0; i < 60000 && sim.attack; i++) sim.tick();
+        for (let i = 0; i < 60000 && !(sim.attack && !sim.attack.plan.standing && pl.phase === 'approach'); i++) sim.tick();
+        window.__spike = { ...sim.attack.plan.contact, yaw: sim.attack.plan.yaw, time: sim.attack.plan.time };
       }
-      const phase = sim.players[0].phase;
+      for (let i = 0; i < 60000; i++) {
+        if (sim.attack) window.__spike.time = sim.attack.plan.time;
+        if (sim.engine.time - window.__spike.time >= tau) break;
+        sim.tick();
+      }
+      const phase = pl.phase;
       sim.pause();
-      const b = sim.players[0].root.measuredPose();
-      rt.view.setCameraView({ x: b.x + 0.4, y: b.y - 7, z: 2.2 }, { x: b.x + 0.4, y: b.y, z: 2 });
+      const c = window.__spike;
+      // Di lato: dalla parte del braccio che colpisce; da dietro: alle spalle.
+      const a = view === 'side' ? c.yaw + (hand === 'right' ? -Math.PI / 2 : Math.PI / 2) : c.yaw + Math.PI;
+      const at = { x: c.x - 0.8 * Math.cos(c.yaw), y: c.y - 0.8 * Math.sin(c.yaw) };
+      rt.view.setCameraView({ x: at.x + 6.5 * Math.cos(a), y: at.y + 6.5 * Math.sin(a), z: 2.1 }, { ...at, z: 1.9 });
+      const b = pl.root.measuredPose();
       const p = sim.engine.ballPosition();
-      return { t: Number(sim.engine.time.toFixed(2)), phase, ballZ: Number(p.z.toFixed(2)) };
+      return { tau, view, hand, phase, ballZ: Number(p.z.toFixed(2)), x: Number(b.x.toFixed(2)), y: Number(b.y.toFixed(2)) };
     }, arg);
   const shots = [];
   const capture = async (arg) => {
@@ -61,17 +77,10 @@ try {
     await sleep(500);
     shots.push((await page.getByTestId('scene').screenshot()).toString('base64'));
   };
-  await capture({ stop: 'approach' });
-  for (const ticks of [350, 350]) await capture({ ticks });
-  await capture({ stop: 'takeoff' });
-  await capture({ ticks: 500 });
-  await capture({ stop: 'cock' });
-  await capture({ ticks: 200 });
-  await capture({ stop: 'swing' });
-  await capture({ ticks: 90 });
-  await capture({ stop: 'finish' });
-  await capture({ ticks: 200 });
-  await capture({ ticks: 400 });
+  const TAUS = [-1.5, -1.02, -0.7, -0.42, -0.24, -0.1, 0.0, 0.1, 0.22, 0.34, 0.55, 0.85];
+  for (const [view, hand] of [['side', 'right'], ['back', 'right'], ['back', 'left']]) {
+    for (const [i, tau] of TAUS.entries()) await capture({ tau, fresh: i === 0, view, hand });
+  }
 
   const phases = result.frames.map((f) => f.phase);
   result.checks.wholeGesture = ['approach', 'takeoff', 'cock', 'swing', 'finish'].every((p) => phases.includes(p));
@@ -79,9 +88,9 @@ try {
   result.checks.hudShowsSpike = /km\/h/.test(result.lastSpike);
   result.hudCounts = await page.getByTestId('hud-technique-counts').innerText();
   result.checks.counted = Number(result.hudCounts.split('/')[2]) >= 1;
-  const cols = 4;
+  const cols = 6;
   const html = `<html><body style="margin:0;background:#fff"><div style="display:grid;grid-template-columns:repeat(${cols},400px)">${shots
-    .map((s, i) => `<div style="position:relative"><img src="data:image/png;base64,${s}" style="width:400px;height:400px;object-fit:cover"><span style="position:absolute;left:4px;top:2px;font:14px sans-serif;background:#fff">${i} ${result.frames[i].phase} palla ${result.frames[i].ballZ} m</span></div>`)
+    .map((s, i) => `<div style="position:relative"><img src="data:image/png;base64,${s}" style="width:400px;height:400px;object-fit:cover"><span style="position:absolute;left:4px;top:2px;font:14px sans-serif;background:#fff">${result.frames[i].hand} ${result.frames[i].tau} s ${result.frames[i].phase} palla ${result.frames[i].ballZ} m</span></div>`)
     .join('')}</div></body></html>`;
   const sheet = await browser.newPage({ viewport: { width: cols * 400, height: Math.ceil(shots.length / cols) * 400 } });
   await sheet.setContent(html);

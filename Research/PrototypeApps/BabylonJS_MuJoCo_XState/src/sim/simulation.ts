@@ -5,11 +5,11 @@ import { descendingRootTime, planIntercept, type InterceptPlan, type InterceptSt
 import {
   bodyId,
   bodyPointToWorld,
-  cruiseSpeedFor,
   minTravelTime,
   wrapAngle,
   worldToLocal,
   type MotionIntent,
+  type MotionLimits,
   type MotionOutput,
   type MotionPolicy,
   type PlanarPose,
@@ -24,7 +24,9 @@ import { balancedBagherProbability, chooseTechnique, isFeasible, setUpProbabilit
 import { isSpikePhase, SPIKE } from '../fundamentals/spike';
 import {
   drawShot,
+  drawHandedness,
   isStandingSpike,
+  type Handedness,
   offCentre,
   pickSpikeTarget,
   spikeBodyTarget,
@@ -79,6 +81,8 @@ export const ATHLETE_ID = bodyId('atleta');
 export const PASS_SEED = 20261219;
 /** Seme delle estrazioni della schiacciata (alzata, bersaglio, colpo). */
 export const SPIKE_SEED = 20261228;
+/** Seme delle mani (destrorso o mancino), separato per non alterare le altre estrazioni. */
+export const HAND_SEED = 75;
 /** Dopo un impatto assistito il contatto con gli atleti resta sospeso per questi passi: la palla si stacca. */
 const STRIKE_HOLD_TICKS = 60;
 /** Sotto questo spostamento la rincorsa è un aggiustamento [m]; oltre questo scarto dallo sguardo non si corre [rad]. */
@@ -88,6 +92,7 @@ const RUN_ANGLE = 0.6;
 const SINGLE_ATTACK_HOME: PlanarPose = { x: -0.5, y: 0, yaw: 0 };
 /** Un colpo di schiacciata effettivamente eseguito (contatto reale mano-pallone). */
 export interface SpikeRecord {
+  hitter: Handedness;
   tick: number;
   player: number;
   target: number | null;
@@ -149,6 +154,7 @@ export interface BodyStatus {
 /** Ruolo di un uomo nel tick corrente (per HUD, vista e diagnostica). */
 export interface PlayerStatus {
   id: number;
+  hand: Handedness;
   x: number;
   y: number;
   yaw: number;
@@ -243,6 +249,8 @@ export interface SimulationStatus {
   technique: (TechniqueChoice & { player: number }) | null;
   techniqueCounts: Record<Technique, number>;
   lastSpike: SpikeRecord | null;
+  /** Mano dell'uomo selezionato. */
+  hand: Handedness;
   players: PlayerStatus[];
 }
 
@@ -262,6 +270,10 @@ const HANDLING: readonly (JugglePhase | null)[] = ['contact', 'push', 'release',
 export interface SimulationOptions {
   /** Numero iniziale di uomini (normalizzato, default 1 = modalità singola). */
   players?: number;
+  /** Seme con cui si estrae la mano di ogni uomo creato. */
+  handSeed?: number;
+  /** Mani imposte per identità (test e dimostrazioni). */
+  hands?: readonly Handedness[];
   /** Generatore dei destinatari (test). Se assente: mulberry32(`passSeed`), ri-inizializzato al reset. */
   random?: Rng;
   passSeed?: number;
@@ -339,6 +351,8 @@ export class Simulation {
   private readonly lowRiseEnd: number;
   readonly techniqueCounts: Record<Technique, number> = { palleggio: 0, bagher: 0, schiacciata: 0 };
   private spikeRng: Rng = mulberry32(SPIKE_SEED);
+  private handRng: Rng = mulberry32(HAND_SEED);
+  private hands: readonly Handedness[] = [];
   /** Alzata in volo (o in esecuzione) destinata alla schiacciata di `spiker`. */
   private setUp: { spiker: number } | null = null;
   /** Alzata già decisa da chi sta per giocare in bagher: vale dal suo contatto. */
@@ -362,6 +376,8 @@ export class Simulation {
     options: SimulationOptions = {},
   ) {
     const n = normalizePlayerCount(options.players ?? 1);
+    this.handRng = mulberry32(options.handSeed ?? HAND_SEED);
+    this.hands = options.hands ?? [];
     this.passSeed = options.passSeed ?? PASS_SEED;
     this.fixedRng = options.random !== undefined;
     this.rng = options.random ?? mulberry32(this.passSeed);
@@ -407,6 +423,7 @@ export class Simulation {
       pose,
       this.telemetry,
       n > 1 || id > 1,
+      this.hands[id - 1] ?? drawHandedness(this.handRng),
     );
   }
 
@@ -882,13 +899,25 @@ export class Simulation {
     if (this.spikeRng() >= p) return destination;
     const standing = this.spikeRng() < cfg.technique.mix.standingShare;
     const spiker = standing ? setter : (this.byId(destination) ?? setter);
-    const contact = spikeContactPoint(SPIKE, cfg.athlete.touchdownKnee, cfg.gravity);
+    const contact = spikeContactPoint(SPIKE, cfg.athlete.touchdownKnee, cfg.gravity, spiker.hand);
     const home = this.attackHome(spiker);
-    const ahead = standing ? 0 : SPIKE.params.approach.distance;
+    const ahead = standing ? 0 : this.attackAhead();
     setter.controller.throwTarget = bodyPointToWorld(home, { x: contact.offset.x + ahead, y: contact.offset.y });
     setter.controller.throwSetUp = { apex: SPIKE.params.setUp.apex, height: contact.height };
     this.nextSetUp = { spiker: spiker.id };
     return spiker.id;
+  }
+
+  /** Distanza a cui l'alzata colloca la palla: con due uomini il cerchio non lascia tutta la rincorsa. */
+  private attackAhead(): number {
+    const full = SPIKE.params.approach.distance;
+    return this.team.length > 1 ? Math.min(full, 2 * formationRadius(this.team.length) - 1.5) : full;
+  }
+
+  /** Punto di stacco: arretrato rispetto all'impatto di quanto si avanza in volo. */
+  private takeoffPoint(body: PlanarPose, standing: boolean): PlanarVector {
+    const back = standing ? 0 : SPIKE.params.approach.leapSpeed * (SPIKE.params.timing.airTime / 2 - SPIKE.params.jump.contactBeforeApex);
+    return { x: body.x - back * Math.cos(body.yaw), y: body.y - back * Math.sin(body.yaw) };
   }
 
   /**
@@ -909,16 +938,17 @@ export class Simulation {
   private tryAttack(pl: Player, p: Vec3, v: Vec3): boolean {
     const cfg = this.config;
     const g = cfg.gravity;
-    const contact = spikeContactPoint(SPIKE, cfg.athlete.touchdownKnee, g);
+    const contact = spikeContactPoint(SPIKE, cfg.athlete.touchdownKnee, g, pl.hand);
     const t = descendingRootTime(p.z, v.z, contact.height, g);
     const home = this.attackHome(pl);
     const pose = pl.root.measuredPose();
     const at = { x: p.x + v.x * t, y: p.y + v.y * t };
     const body = spikeBodyTarget(at, home.yaw, contact.offset);
     const distance = Math.hypot(body.x - pose.x, body.y - pose.y);
-    const run = this.attackLimits(pose, body);
+    const takeoff = this.takeoffPoint(body, isStandingSpike(distance, Math.hypot(v.x, v.y), SPIKE));
+    const run = this.attackLimits(pose, { ...takeoff, yaw: home.yaw });
     // La rincorsa può sovrapporsi alla prima parte della piegata.
-    const need = spikeContactDelay(SPIKE) - 0.3 + minTravelTime(Math.max(0, distance - cfg.locomotion.arriveRadius), run);
+    const need = spikeContactDelay(SPIKE) - 0.3 + minTravelTime(Math.max(0, Math.hypot(takeoff.x - pose.x, takeoff.y - pose.y) - cfg.locomotion.arriveRadius), run);
     const inside = this.team.length > 1 || Math.max(Math.abs(body.x), Math.abs(body.y)) < SINGLE_FIELD;
     if (!Number.isFinite(t) || t < need || !inside) {
       this.setUp = null;
@@ -935,6 +965,7 @@ export class Simulation {
       contact: from,
       yaw: home.yaw,
       standing,
+      takeoff,
       shot,
       outgoing: spikeImpact({ planeYaw, elevation: shot.elevation, speed: shot.speed }, 0, SPIKE),
       target: target?.id ?? null,
@@ -977,6 +1008,10 @@ export class Simulation {
     if (phase !== 'swing' && phase !== 'finish' && Number.isFinite(t)) {
       a.plan.time = e.time + t;
       a.plan.contact = { x: p.x + v.x * t, y: p.y + v.y * t, z: a.plan.contact.z };
+      if (!pl.controller.airborne) {
+        const contact = spikeContactPoint(SPIKE, this.config.athlete.touchdownKnee, this.config.gravity, pl.hand);
+        a.plan.takeoff = this.takeoffPoint(spikeBodyTarget(a.plan.contact, a.plan.yaw, contact.offset), a.plan.standing);
+      }
     }
     const d = this.defence;
     const digger = d && !d.struck ? this.byId(d.player) : undefined;
@@ -999,7 +1034,7 @@ export class Simulation {
     if (!a) return;
     const e = this.engineRef;
     const { plan } = a;
-    const site = pl.palmSites[1];
+    const site = pl.palmSites[pl.hand === 'right' ? 1 : 0];
     const hand = e.sitePosition(site);
     const planeYaw = plan.yaw - plan.shot.azimuth;
     const raw = spikeImpact({ planeYaw, elevation: plan.shot.elevation, speed: plan.shot.speed }, offCentre(p, hand, planeYaw), SPIKE);
@@ -1020,6 +1055,7 @@ export class Simulation {
     this.spikes.push({
       tick: e.tick,
       player: pl.id,
+      hitter: pl.hand,
       target: plan.target,
       standing: plan.standing,
       ball: p,
@@ -1181,6 +1217,72 @@ export class Simulation {
       cur ? cur.id : null,
       INTERCEPTOR_MARGIN,
     );
+  }
+
+  /**
+   * Rincorsa: si attende (arretrando se serve) e poi si corre in modo da passare sul punto di stacco,
+   * ancora in velocità, quando il salto deve partire.
+   */
+  private runUp(pl: Player, plan: SpikePlan, phase: JugglePhase): MotionIntent {
+    const cfg = this.config;
+    const t = SPIKE.params.timing;
+    const at = plan.takeoff;
+    const ref = pl.motion.reference;
+    const heading = { mode: 'yaw', yaw: plan.yaw } as const;
+    const d = Math.hypot(at.x - ref.x, at.y - ref.y);
+    const left = plan.time - this.engineRef.time - spikeContactDelay(SPIKE);
+    const { leapSpeed, runUp, plantDistance } = SPIKE.params.approach;
+    if (phase === 'takeoff' && !plan.standing) {
+      // Ultimo passo: velocità che scende da quella di corsa a quella del volo, arrivando allo stacco in tempo.
+      const remaining = Math.max(0.06, left + t.loadDuration);
+      const speed = d < 0.03 ? 0 : Math.min(2.6, Math.max(0.6 * leapSpeed, (2 * d) / remaining - leapSpeed));
+      return { kind: 'move', direction: Math.atan2(at.y - ref.y, at.x - ref.x), frame: 'world', speed, heading };
+    }
+    // Punto in cui deve trovarsi quando comincia la piegata.
+    const back = (x: number): PlanarVector => ({ x: at.x - x * Math.cos(plan.yaw), y: at.y - x * Math.sin(plan.yaw) });
+    const plant = back(plan.standing ? 0 : plantDistance);
+    const along = (from: PlanarVector, to: PlanarVector) => (to.x - from.x) * Math.cos(plan.yaw) + (to.y - from.y) * Math.sin(plan.yaw);
+    const toPlant = Math.hypot(plant.x - ref.x, plant.y - ref.y);
+    const limits = this.attackLimits(ref, { ...plant, yaw: plan.yaw });
+    // Si parte quando il tempo rimasto basta appena: la rincorsa arriva allo stacco in velocità.
+    const need = minTravelTime(toPlant, limits);
+    if (!plan.standing && Math.hypot(pl.motion.velocity.vx, pl.motion.velocity.vy) < 0.5 && left > need + 0.15) {
+      const start = back(runUp);
+      const walk = cfg.locomotion.policies.receive.limits;
+      const retreat = Math.hypot(start.x - ref.x, start.y - ref.y);
+      if (along(start, ref) > 0.3 && left > minTravelTime(retreat, walk) + minTravelTime(runUp - plantDistance, limits) + 0.2) {
+        return { kind: 'goTo', target: start, arriveRadius: cfg.locomotion.arriveRadius, speed: walk.maxSpeed, heading };
+      }
+      return { kind: 'stop', heading };
+    }
+    // Passo regolato sul tempo: si arriva al punto di piegata quando serve, ancora in corsa verso lo stacco.
+    const speed = plan.standing ? limits.maxSpeed : Math.min(limits.maxSpeed, Math.max(0.8, toPlant / Math.max(0.12, left)));
+    return { kind: 'goTo', target: at, arriveRadius: cfg.locomotion.arriveRadius, speed, heading };
+  }
+
+  /**
+   * Parabola del salto: in volo il bacino avanza a velocità costante verso il punto d'impatto e oltre, e
+   * all'atterraggio frena. Resta valida anche se l'attacco viene annullato a mezz'aria.
+   */
+  private leapMotion(pl: Player, phase: JugglePhase): { intent: MotionIntent; limits: MotionLimits } | null {
+    const c = pl.controller;
+    const stage = c.jumpStage;
+    const attack = this.attack?.spiker === pl.id ? this.attack.plan : null;
+    if (stage === 'air' && !pl.leap && attack && isSpikePhase(phase)) {
+      const contact = spikeContactPoint(SPIKE, this.config.athlete.touchdownKnee, this.config.gravity, pl.hand);
+      const body = spikeBodyTarget(attack.contact, attack.yaw, contact.offset);
+      const ref = pl.motion.reference;
+      const left = Math.max(0.2, attack.time - this.engineRef.time);
+      const speed = attack.standing ? 0 : Math.min(SPIKE.params.approach.leapSpeedMax, Math.hypot(body.x - ref.x, body.y - ref.y) / left);
+      pl.leap = { direction: Math.atan2(body.y - ref.y, body.x - ref.x), speed };
+    }
+    if (!pl.leap) return null;
+    const limits = { ...this.config.locomotion.policies.run.limits, maxSpeed: SPIKE.params.approach.leapSpeedMax, maxAcceleration: 14, maxDeceleration: 8 };
+    const heading = { mode: 'hold' } as const;
+    if (stage === 'air') return { intent: { kind: 'move', direction: pl.leap.direction, frame: 'world', speed: pl.leap.speed, heading }, limits };
+    if (stage === 'land') return { intent: { kind: 'stop', heading }, limits };
+    pl.leap = null;
+    return null;
   }
 
   /** Esegue un passo fisso se lo stato è `running`. Restituisce false se non avanza. */
@@ -1359,7 +1461,7 @@ export class Simulation {
       }
     });
     const hitter = this.attack ? this.byId(this.attack.spiker) : undefined;
-    this.lastHand = hitter ? { player: hitter.id, time: e.time, p: e.sitePosition(hitter.palmSites[1]) } : null;
+    this.lastHand = hitter ? { player: hitter.id, time: e.time, p: e.sitePosition(hitter.palmSites[hitter.hand === 'right' ? 1 : 0]) } : null;
     const outs = team.map((pl, i) =>
       phases[i] === phaseBefore[i] ? pre[i] : pl.controller.compute(pl.input(phases[i], { p, v }, contacts, poses[i], frames[i]), true),
     );
@@ -1404,15 +1506,8 @@ export class Simulation {
       if (pl.mode === 'manual') {
         intent = pl.manualIntent;
         pl.intentKind = 'manual';
-      } else if (attack && isFreePhase(phase)) {
-        // Rincorsa: la corsa minima che porta sotto il punto d'impatto prima della piegata.
-        const contact = spikeContactPoint(SPIKE, cfg.athlete.touchdownKnee, cfg.gravity);
-        const target = spikeBodyTarget(attack.contact, attack.yaw, contact.offset);
-        const left = attack.time - e.time - spikeContactDelay(SPIKE);
-        const d = Math.hypot(target.x - pl.motion.reference.x, target.y - pl.motion.reference.y);
-        const limits = this.attackLimits(pl.motion.reference, target);
-        const speed = cruiseSpeedFor(d, Math.max(0.25, 0.85 * left), limits.maxSpeed < policy.limits.maxSpeed ? limits : policy.limits);
-        intent = { kind: 'goTo', target, arriveRadius: cfg.locomotion.arriveRadius, speed, heading: { mode: 'yaw', yaw: attack.yaw } };
+      } else if (attack && isFreePhase(phase) && phase !== 'finish') {
+        intent = this.runUp(pl, attack, phase);
         pl.intentKind = 'intercept';
       } else if (pl.interceptPlan) {
         intent = pl.interceptPlan.intent;
@@ -1430,7 +1525,10 @@ export class Simulation {
       // solo dopo il ri-orientamento), poi l'integratore generico con i limiti risultanti.
       const ref = pl.motion.reference;
       const vRef = pl.motion.velocity;
-      const shaped = pl.locomotion.plan(intent, policy, ref, Math.hypot(vRef.vx, vRef.vy));
+      const flight = this.leapMotion(pl, phase);
+      // Nella piegata della schiacciata il bacino arriva con la velocità della rincorsa: niente andatura.
+      const plant = !flight && phase === 'takeoff' && attack !== null;
+      const shaped = flight ?? (plant ? { intent, limits: cfg.locomotion.policies.run.limits } : pl.locomotion.plan(intent, policy, ref, Math.hypot(vRef.vx, vRef.vy)));
       const motion: MotionOutput = pl.motion.update(e.tick, poses[i], shaped.intent, shaped.limits, cfg.dt);
       pl.actuate(outs[i].command.jointTargets);
       e.applyActuation({ tick: outs[i].command.tick, jointTargets: pl.root.commands(motion, frames[i].sway) });
@@ -1770,10 +1868,12 @@ export class Simulation {
       technique: this.choice ? { ...this.choice } : null,
       techniqueCounts: { ...this.techniqueCounts },
       lastSpike: this.spikes.at(-1) ?? null,
+      hand: this.sel.hand,
       players: this.team.map((pl, i) => {
         const pose = pl.root.measuredPose();
         return {
           id: pl.id,
+          hand: pl.hand,
           ...pose,
           slot: slots[i],
           slotDistance: Math.hypot(pose.x - slots[i].x, pose.y - slots[i].y),

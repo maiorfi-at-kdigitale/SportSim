@@ -1,4 +1,4 @@
-# Fondamentale schiacciata (KDP-78)
+# Fondamentale schiacciata (KDP-78, gesto rivisto in KDP-79)
 
 Terzo storyboard dello stesso contratto del palleggio e del bagher (`src/fundamentals/contract.ts`): dati in
 `src/fundamentals/spike.ts`, geometria, impatto ed estrazioni in `src/controller/spike.ts`, coordinamento in
@@ -8,31 +8,42 @@ Terzo storyboard dello stesso contratto del palleggio e del bagher (`src/fundame
 
 | Video | Contenuto | Cosa se ne è preso |
 | --- | --- | --- |
-| `1AQtSPI4mWQM39UKHnddtwir5mmidjL9m` (20 s, 30 fps) | rallentatore di due schiacciate in allenamento, vista da dietro | braccio libero puntato alla palla, gomito alto dietro la testa, colpo a braccio disteso sopra e davanti, chiusura verso il fianco opposto |
-| `1Np5J_mPOps3yiwfPiTcUeNWhROgdzPRi` (50 s, 30 fps) | tutorial sulla rincorsa (4 passi) | braccia indietro fino al picco durante l'ultimo passo lungo, poi in basso e in alto allo stacco, busto che si raddrizza |
+| `15N1JG8vEbDNR-ylDtAuQJQ8GAm7I-6Wu` (17 s, 30 fps) | rallentatore laterale di un attacco completo | sequenza delle pose: braccia indietro, avanti-alto insieme, braccio libero teso, gomito alto, talloni raccolti, frustata, braccio libero all'addome, chiusura a busto piegato |
+| `1cMMmi0_Q6FnEhb0cocSTXK2M3-y4YcoF` (12 s, 60 fps) | stessa fase vista da dietro | gomito del braccio che colpisce in fuori all'altezza della spalla, braccio libero che punta la palla |
+| `17-Bmxs2TGCtlxtPKoS4n1YLw7RqNmvQS` (87 s) | allenamento di squadra | rincorsa di più passi e salto in avanti |
 
-Entrambi i link erano accessibili. Angoli, tempi e quote sono calibrazione dell'avatar (1,80 m), non misure.
-La scansione dei 4 passi (lunghezze e ritmo) non è riprodotta: la rincorsa usa l'andatura di corsa esistente.
+Angoli, tempi e quote sono calibrazione dell'avatar (1,80 m), non misure. La scansione dei passi della rincorsa non è
+riprodotta: la corsa usa l'andatura esistente, seguita dalla piantata dei piedi davanti al bacino.
 
 ## Storyboard
 
-| Fase | Parte quando | Corpo |
-| --- | --- | --- |
-| `approach` | palla alzata e impatto entro 2 s | corsa verso il punto di stacco, braccia indietro |
-| `takeoff` | impatto entro 1,25 s | piegata, spinta, braccia da dietro in alto |
-| `cock` | apice vicino | braccio sinistro alla palla, gomito destro alto dietro la testa, tronco inarcato |
-| `swing` | entro la durata del colpo (0,14–0,22 s) | braccio destro accelera fino al contatto; più potente il tiro, più veloce il braccio |
-| `hit` | contatto reale mano–pallone nel solver | impatto |
-| `finish` | pallone separato (o colpo a vuoto) | braccio verso il fianco opposto, atterraggio |
+Braccia, tronco e gambe seguono una traiettoria continua riferita all'istante d'impatto (`spikeFrame`), per nove
+pose chiave; le fasi della statechart ne sono le tappe.
 
-Senza rincorsa (palla entro 0,45 m dal corpo e velocità orizzontale ≤ 1,2 m/s) le fasi e le pose di braccia e
-testa sono le stesse: cambia solo il tratto percorso.
+| Fase | Pose | Corpo |
+| --- | --- | --- |
+| `approach` | pronto, braccia indietro | rincorsa verso il punto di stacco |
+| `takeoff` | braccia indietro → in basso → avanti-alto | piantata, piegata, spinta |
+| `cock` | arco | braccio libero teso in avanti-alto, gomito alto e arretrato, mano dietro la testa, talloni raccolti |
+| `swing` | frustata, contatto | il gomito avanza e il braccio si distende; il braccio libero scende all'addome |
+| `hit` | contatto reale mano–pallone | impatto |
+| `finish` | accompagnamento, chiusura | braccio verso il fianco opposto, busto piegato, gambe avanti, atterraggio |
+
+**Parabola del salto.** La rincorsa arriva allo stacco in velocità: in volo il bacino avanza a circa 1,3 m/s
+(≈ 1,2 m in tutto), col contatto poco prima dell'apice. Elevazione ≈ 1,10 m (30% in meno di prima). Se la palla è
+sulla verticale (entro 0,45 m e ≤ 1,2 m/s) non c'è rincorsa né avanzamento: braccia e testa sono identiche.
+
+**Destrorsi e mancini.** La mano è estratta alla creazione dell'uomo (destrorso nel 75% dei casi) e resta finché
+l'uomo è in squadra; il gesto del mancino è lo specchio esatto. La UI la mostra nel selettore, nella tabella della
+squadra e nel pannello dell'uomo selezionato. Nell'app il seme è casuale a ogni caricamento, nei test è fisso.
 
 ## Alzata e scelta del colpo
 
 - L'alzata è decisa **al colpo precedente** (palleggio o bagher): apice 8,6 m, palla a circa 1 m davanti al punto
   di stacco di chi schiaccerà. Nel 15% dei casi è di chi alza, sulla propria verticale.
-- L'impatto nominale è a ~3,6 m; un contatto sotto 3 m non conta come colpo.
+- L'impatto nominale è a ~3,15 m (con il salto ridotto del 30% i 3,50–3,80 m non sono più raggiungibili); un
+  contatto sotto 2,75 m non conta come colpo.
+- Con due uomini l'alzata è più corta: il cerchio non lascia tutta la rincorsa.
 - Se la palla non lascia il tempo di rincorsa e salto, la ricezione torna ordinaria.
 - **Bersaglio**: un uomo entro ±60° dallo sguardo. **Angolo orizzontale**: verso il bersaglio più gaussiana
   σ = 15°, entro ±45° (un bersaglio oltre 45° riceve quindi un tiro limitato a 45°). **Angolo verticale**:
@@ -52,16 +63,21 @@ con direzione controllata. Perciò:
 - la **difesa** della schiacciata usa la stessa assistenza: al contatto reale col piano degli avambracci la
   palla è smorzata e rialzata sopra il difensore.
 
-La mano arriva a 6–9 m/s: la velocità della palla non è la conseguenza dinamica della velocità del braccio.
+**Velocità del braccio.** Le velocità angolari all'impatto sono calcolate perché la mano arrivi a circa
+pallone/1,35 (urto parzialmente elastico con la massa di mano e avambraccio), fra 5 e 21 m/s: nelle prove la mano
+va a 6–19 m/s e il rapporto pallone/mano è circa 1,4 (0,9–2,1). La velocità d'uscita resta assegnata dalla legge,
+non calcolata dall'urto.
 
-Altre assistenze: `root_z` esteso a −0,60…1,70 m (elevazione ~1,55 m, non realistica per un atleta di 1,80 m,
-necessaria per impattare a 3,5 m); in volo il corpo non trasla né ruota.
+Altre assistenze: `root_z` esteso a −0,60…1,70 m; il volo orizzontale è un riferimento cinematico inseguito dagli
+attuatori del bacino, non l'effetto della spinta dei piedi; nella piantata i piedi possono strisciare. Il modello
+non ha la rotazione del busto. La rotazione della spalla è stata portata a ±1,8 rad.
 
 ## Verifiche
 
 - `npx vitest run tests/spike.test.ts`: distribuzioni, bersaglio, cinematica della mano, e nel solver 300 s con
   4 uomini e 150 s da soli (quote di impatto, contatto, velocità d'uscita, varianti, quote 2/3/5, violazioni).
-- `npm run build && npm run filmstrip:spike`: gesto e selettore nel browser → `validation/filmstrip-spike.*`.
+- `npm run build && npm run filmstrip:spike`: gesto di lato e da dietro, destro e mancino, e selettore nel browser →
+  `validation/filmstrip-spike.*`.
 
 ## Limiti
 
@@ -72,4 +88,4 @@ necessaria per impattare a 3,5 m); in volo il corpo non trasla né ruota.
 - Molte schiacciate non sono difese, e in automatico si perdono anche più palle «normali» che con il solo
   palleggio o il solo bagher (attacchi mancati, ricezioni dopo un attacco annullato o una difesa): in prove di
   200 s, dal 3% al 14% dei colpi secondo il numero di uomini.
-- Da soli la rincorsa parte da un punto fisso vicino al centro; per arretrare o spostarsi di lato si cammina.
+- La rincorsa è lunga 1–2 m: per prenderne di più si arretra camminando, se c'è tempo.

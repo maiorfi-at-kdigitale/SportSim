@@ -77,6 +77,8 @@ export interface GestureState {
   jumpShape: JumpShape | null;
   lastPose: [ArmPose, ArmPose] | null;
   fromPose: [ArmPose, ArmPose] | null;
+  /** Schiacciata in corso: ingresso nel gesto, impatto previsto, velocità del tiro e punto di stacco. */
+  spike: { start: number; contact: number; speed: number; plant: { x: number; y: number } | null } | null;
   /** Peso dell'inclinazione all'ingresso nella fase corrente (partenza del blend del tronco, ogni fase). */
   fromLean: number;
   retractPose: [ArmPose, ArmPose] | null;
@@ -136,6 +138,7 @@ export function createGestureState(): GestureState {
     prevPhase: null,
     lastPose: null,
     fromPose: null,
+    spike: null,
     fromLean: 0,
     retractPose: null,
     lastLean: 0,

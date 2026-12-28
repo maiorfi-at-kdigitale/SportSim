@@ -17,16 +17,37 @@ export interface SpikeArm {
   add: number;
 }
 
+/** Scostamento di anche e ginocchia in volo rispetto alla gamba dello stacco [rad]. */
+export interface SpikeLegs {
+  hip: number;
+  knee: number;
+}
+
+/** Braccio che colpisce (`hit`) e braccio di bilanciamento (`guide`): il lato dipende dalla mano del giocatore. */
+export interface SpikeArms {
+  hit: SpikeArm;
+  guide: SpikeArm;
+}
+
+export type SpikeKey = 'ready' | 'backswing' | 'drive' | 'reach' | 'cock' | 'whip' | 'contact' | 'through' | 'finish';
+
 export interface SpikeParams {
-  /** Pose chiave [rad]: `hit` è il braccio destro (che colpisce), `guide` il sinistro. */
-  poses: {
-    backswing: { hit: SpikeArm; guide: SpikeArm };
-    cock: { hit: SpikeArm; guide: SpikeArm };
-    contact: { hit: SpikeArm; guide: SpikeArm };
-    finish: { hit: SpikeArm; guide: SpikeArm };
+  /** Pose chiave [rad], nell'ordine in cui il gesto le attraversa. */
+  poses: Record<SpikeKey, SpikeArms>;
+  /** Inclinazione all'indietro del tronco [rad] (negativa = in avanti) nelle stesse pose. */
+  trunk: Record<SpikeKey, number>;
+  /** Gambe in volo: talloni raccolti dietro nel caricamento, gambe avanti nella chiusura. */
+  legs: Record<'cock' | 'contact' | 'through', SpikeLegs>;
+  swing: {
+    /** Velocità angolari del braccio che colpisce all'impatto, in proporzione (flessione, gomito, polso). */
+    direction: { flex: number; elbow: number; wristFlex: number };
+    /** Rapporto pallone/mano di un urto parzialmente elastico fra il braccio e il pallone. */
+    ballToHand: number;
+    handSpeedMin: number;
+    handSpeedMax: number;
+    /** Contributo di tronco e avanzamento in volo alla velocità della mano [m/s]. */
+    carriedSpeed: number;
   };
-  /** Inclinazione all'indietro del tronco [rad] (negativa = in avanti). */
-  trunk: { approach: number; cock: number; contact: number; finish: number };
   jump: {
     loadDepth: number;
     /** Frazione di `loadDuration` usata per la discesa. */
@@ -52,6 +73,14 @@ export interface SpikeParams {
     approachLead: number;
   };
   approach: {
+    /** Avanzamento orizzontale in volo: la rincorsa prosegue nella parabola del salto [m/s]. */
+    leapSpeed: number;
+    /** Limite dell'avanzamento in volo quando deve correggere un ritardo o uno scarto [m/s]. */
+    leapSpeedMax: number;
+    /** Lunghezza della rincorsa prima dello stacco: chi è più avanti arretra, se c'è tempo [m]. */
+    runUp: number;
+    /** Distanza percorsa nella piegata, dal piantarsi dei piedi allo stacco [m]. */
+    plantDistance: number;
     /** Distanza della palla davanti al giocatore fermo con cui l'alzata la colloca [m]. */
     distance: number;
     /** Sotto questo spostamento del corpo non c'è rincorsa (variante sulla verticale) [m]. */
@@ -108,10 +137,11 @@ const definition: SpikeFundamental & { source: string } = {
   id: 'schiacciata',
   name: 'Schiacciata',
   source:
-    'Video KDP-78: 1AQtSPI4mWQM39UKHnddtwir5mmidjL9m (rallentatore di due schiacciate: braccio libero puntato ' +
-    'alla palla, gomito alto dietro la testa, colpo a braccio disteso sopra e davanti, chiusura verso il fianco ' +
-    'opposto) e 1Np5J_mPOps3yiwfPiTcUeNWhROgdzPRi (rincorsa: passi crescenti, braccia indietro fino al picco, ' +
-    'poi in basso e in alto allo stacco). Angoli, tempi e quote sono calibrazione dell\'avatar, non misure.',
+    'Video KDP-79: 15N1JG8vEbDNR-ylDtAuQJQ8GAm7I-6Wu (vista laterale al rallentatore: braccia indietro, ' +
+    'entrambe avanti-alto allo stacco, braccio libero teso alla palla, gomito alto, talloni raccolti, frustata, ' +
+    'braccio libero all\'addome, chiusura a busto piegato), 1cMMmi0_Q6FnEhb0cocSTXK2M3-y4YcoF (stessa sequenza ' +
+    'vista da dietro) e 17-Bmxs2TGCtlxtPKoS4n1YLw7RqNmvQS (rincorsa e salto in avanti in allenamento). ' +
+    'Angoli, tempi e quote sono calibrazione dell\'avatar, non misure.',
   initial: 'approach',
   sequence: ['approach', 'takeoff', 'cock', 'swing', 'hit', 'finish'],
   exits: ['lowering'],
@@ -176,40 +206,63 @@ const definition: SpikeFundamental & { source: string } = {
   },
   params: {
     poses: {
+      ready: {
+        hit: { abd: 0.2, flex: 0.25, rot: 0, elbow: 1.3, wristFlex: 0, add: 0 },
+        guide: { abd: 0.2, flex: 0.25, rot: 0, elbow: 1.3, wristFlex: 0, add: 0 },
+      },
       backswing: {
-        hit: { abd: 0.25, flex: -0.75, rot: 0, elbow: 0.2, wristFlex: 0, add: 0 },
-        guide: { abd: 0.25, flex: -0.75, rot: 0, elbow: 0.2, wristFlex: 0, add: 0 },
+        hit: { abd: 0.3, flex: -0.8, rot: 0, elbow: 0.15, wristFlex: 0, add: 0 },
+        guide: { abd: 0.3, flex: -0.8, rot: 0, elbow: 0.15, wristFlex: 0, add: 0 },
+      },
+      drive: {
+        hit: { abd: 0.2, flex: 0.9, rot: 0, elbow: 0.35, wristFlex: 0, add: 0 },
+        guide: { abd: 0.2, flex: 0.9, rot: 0, elbow: 0.35, wristFlex: 0, add: 0 },
+      },
+      reach: {
+        hit: { abd: 0.3, flex: 2.2, rot: 0, elbow: 0.8, wristFlex: 0, add: 0 },
+        guide: { abd: 0.15, flex: 2.35, rot: 0, elbow: 0.35, wristFlex: 0, add: 0 },
       },
       cock: {
-        hit: { abd: 0.55, flex: 2.25, rot: -0.3, elbow: 2.2, wristFlex: -0.35, add: 0 },
-        guide: { abd: 0.05, flex: 2.35, rot: 0, elbow: 0.15, wristFlex: 0, add: 0 },
+        hit: { abd: 1.5, flex: -0.3, rot: 1.7, elbow: 2.1, wristFlex: -0.4, add: -0.1 },
+        guide: { abd: 0.05, flex: 2.15, rot: 0, elbow: 0.08, wristFlex: 0, add: 0 },
+      },
+      whip: {
+        hit: { abd: 0.5, flex: 3.0, rot: -0.2, elbow: 2.35, wristFlex: -0.6, add: 0 },
+        guide: { abd: 0.15, flex: 1.35, rot: 0, elbow: 0.9, wristFlex: 0, add: 0.15 },
       },
       contact: {
-        hit: { abd: 0, flex: 2.65, rot: 0, elbow: 0.15, wristFlex: 0, add: 0 },
-        guide: { abd: 0.2, flex: 0.9, rot: 0, elbow: 1.5, wristFlex: 0, add: 0 },
+        hit: { abd: 0.05, flex: 2.7, rot: 0, elbow: 0.3, wristFlex: 0.1, add: 0 },
+        guide: { abd: 0.25, flex: 0.6, rot: 0.2, elbow: 1.85, wristFlex: 0.2, add: 0.2 },
+      },
+      through: {
+        hit: { abd: -0.05, flex: 1.5, rot: 0.2, elbow: 0.15, wristFlex: 0.8, add: 0.35 },
+        guide: { abd: 0.2, flex: 0.45, rot: 0.3, elbow: 2.0, wristFlex: 0.2, add: 0.25 },
       },
       finish: {
-        hit: { abd: -0.1, flex: 0.55, rot: 0.3, elbow: 0.45, wristFlex: 0.7, add: 0.55 },
-        guide: { abd: 0.25, flex: 0.2, rot: 0, elbow: 1.3, wristFlex: 0, add: 0 },
+        hit: { abd: -0.1, flex: 0.4, rot: 0.3, elbow: 0.35, wristFlex: 0.5, add: 0.6 },
+        guide: { abd: 0.25, flex: 0.35, rot: 0.2, elbow: 1.7, wristFlex: 0, add: 0.15 },
       },
     },
-    trunk: { approach: -0.3, cock: 0.25, contact: 0.05, finish: -0.45 },
-    jump: { loadDepth: 0.48, descentFraction: 2 / 3, toePush: 0.4, contactBeforeApex: 0.05 },
+    trunk: { ready: -0.2, backswing: -0.45, drive: -0.25, reach: 0.08, cock: 0.3, whip: 0.22, contact: -0.05, through: -0.45, finish: -0.45 },
+    legs: { cock: { hip: -0.25, knee: 1.55 }, contact: { hip: 0.15, knee: 0.8 }, through: { hip: 0.75, knee: 0.55 } },
+    swing: { direction: { flex: -6, elbow: -22, wristFlex: 14 }, ballToHand: 1.35, handSpeedMin: 5, handSpeedMax: 21, carriedSpeed: 4 },
+    jump: { loadDepth: 0.3, descentFraction: 2 / 3, toePush: 0.4, contactBeforeApex: 0.05 },
     timing: {
-      backswingDuration: 0.5,
-      loadDuration: 0.76,
-      airTime: 1.13,
+      backswingDuration: 0.35,
+      loadDuration: 0.6,
+      // Elevazione g·airTime²/8 ≈ 1,10 m: il 30% in meno di KDP-79.
+      airTime: 0.945,
       landDuration: 0.3,
-      cockDuration: 0.3,
-      swingDurationFast: 0.14,
-      swingDurationSlow: 0.22,
+      cockDuration: 0.25,
+      swingDurationFast: 0.13,
+      swingDurationSlow: 0.19,
       finishDuration: 0.55,
       /** Senza contatto il colpo si chiude comunque dopo questo tempo. */
-      swingTimeout: 0.32,
-      approachLead: 2,
+      swingTimeout: 0.3,
+      approachLead: 2.2,
     },
-    approach: { distance: 1, standingDistance: 0.45, standingSpeed: 1.2 },
-    setUp: { apex: 8.6, minHeight: 3, maxHeight: 4 },
+    approach: { leapSpeed: 1.3, leapSpeedMax: 2.4, runUp: 2.2, plantDistance: 0.9, distance: 2.2, standingDistance: 0.45, standingSpeed: 1.2 },
+    setUp: { apex: 8.6, minHeight: 2.75, maxHeight: 4 },
     shot: {
       azimuthSigma: 15 * DEG,
       azimuthMax: 45 * DEG,

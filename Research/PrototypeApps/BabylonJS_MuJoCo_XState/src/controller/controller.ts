@@ -16,8 +16,8 @@ import {
   type StrikePose,
 } from './platform';
 import { jumpAt, jumpDuration, type JumpStage } from './jump';
-import { isSpikePhase, SPIKE, type SpikeArm, type SpikeDefinition, type SpikePhase } from '../fundamentals/spike';
-import { spikeContactDelay, spikeJumpShape, swingDuration, type SpikePlan } from './spike';
+import { isSpikePhase, SPIKE, type SpikeArm, type SpikeDefinition, type SpikeLegs as SpikeLegsPose, type SpikePhase } from '../fundamentals/spike';
+import { spikeContactDelay, spikeFrame, spikeJumpShape, swingDuration, type Handedness, type SpikePlan } from './spike';
 import { abandonCycle, createGestureState, type ArmPose, type ContactPlan, type GestureState } from './gestureState';
 import type { ActuationCommand, ContactObservation, Vec3 } from '../physics/engine';
 import { bodyPointToWorld, type PlanarPose, type PlanarVector } from '../locomotion/planarMotion';
@@ -36,8 +36,6 @@ const ARM_KEYS = ['abd', 'flex', 'rot', 'elbow', 'wristFlex', 'wristDev'] as con
 const mapPose = (f: (k: (typeof ARM_KEYS)[number]) => number): ArmPose =>
   Object.fromEntries(ARM_KEYS.map((k) => [k, f(k)])) as unknown as ArmPose;
 
-/** Il colpo prosegue oltre il contatto fino a questa frazione della sua durata. */
-const SWING_OVERSHOOT = 1.2;
 
 const IDENTITY = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 
@@ -246,6 +244,8 @@ export class JuggleController {
   throwSetUp: { apex: number; height: number } | null = null;
   /** Schiacciata in preparazione o in corso (dal coordinatore). */
   spikePlan: SpikePlan | null = null;
+  /** Mano con cui l'uomo schiaccia: fissata alla creazione (dal coordinatore). */
+  hand: Handedness = 'right';
   /** Bagher in preparazione o in corso: rilancio estratto e piano corrente (null = nessuna ricezione in bagher). */
   private bagherDraw: ThrowDraw | null = null;
   bagherPlan: BagherPlan | null = null;
@@ -902,13 +902,14 @@ export class JuggleController {
   }
 
   /**
-   * Schiacciata: pose chiave delle braccia nello spazio giunti, tronco inarcato e poi chiuso, salto e
-   * sguardo sul pallone. Nessuna presa: l'uscita è decisa dalla legge d'impatto al contatto reale.
+   * Schiacciata: braccia, tronco e gambe seguono una traiettoria continua riferita all'istante d'impatto
+   * (`spikeFrame`); le fasi della statechart ne sono le tappe. Nessuna presa: l'uscita è decisa dalla legge
+   * d'impatto al contatto reale.
    */
   private computeSpike(inp: ControllerInput, phase: SpikePhase, recompute: boolean): ControllerOutput {
     const s = this.s;
     const def = this.spike;
-    const { poses, trunk: trunkPose, timing } = def.params;
+    const { timing } = def.params;
     const plan = this.spikePlan;
     const targets: Record<string, number> = {};
     this.updateBodyFrame(inp.bodyPose);
@@ -926,42 +927,50 @@ export class JuggleController {
     s.follow = null;
     const phaseChanged = phase !== s.prevPhase;
     if (phaseChanged) {
-      const measured = (m: ArmMeasure): ArmPose => ({ abd: m.abd, flex: m.flex, rot: m.rot, elbow: m.elbow, wristFlex: 0, wristDev: 0 });
-      s.fromPose = s.lastPose ? [{ ...s.lastPose[0] }, { ...s.lastPose[1] }] : [measured(inp.armLeft), measured(inp.armRight)];
-      s.fromLean = s.lastLean;
-      s.fromTrunk = s.lastTrunk;
-      s.fromTilt = s.lastTilt;
-      s.fromAdd = [...s.lastAdd];
+      if (!isSpikePhase(s.prevPhase)) {
+        const measured = (m: ArmMeasure): ArmPose => ({ abd: m.abd, flex: m.flex, rot: m.rot, elbow: m.elbow, wristFlex: 0, wristDev: 0 });
+        s.fromPose = s.lastPose ? [{ ...s.lastPose[0] }, { ...s.lastPose[1] }] : [measured(inp.armLeft), measured(inp.armRight)];
+        s.fromLean = s.lastLean;
+        s.fromTrunk = s.lastTrunk;
+        s.fromTilt = s.lastTilt;
+        s.fromAdd = [...s.lastAdd];
+        s.spike = { start: inp.time, contact: plan?.time ?? inp.time + spikeContactDelay(def), speed: def.params.shot.speedFlat, plant: null };
+      }
       // Il salto parte in modo che il contatto cada nell'istante previsto.
       if (phase === 'takeoff') {
         s.jumpShape = spikeJumpShape(def);
         s.jumpStart = plan ? Math.min(inp.time, plan.time - spikeContactDelay(def)) : inp.time;
         // In ritardo si accorcia al più la discesa: spinta e volo restano interi.
-        s.jumpStart = Math.max(s.jumpStart, inp.time - def.params.timing.loadDuration * def.params.jump.descentFraction * 0.5);
+        s.jumpStart = Math.max(s.jumpStart, inp.time - timing.loadDuration * def.params.jump.descentFraction * 0.5);
       }
     }
     s.prevPhase = phase;
+    const track = s.spike!;
+    // Il piano può sparire al colpo: restano l'istante e la velocità con cui il braccio è partito.
+    if (plan && phase !== 'swing' && phase !== 'finish' && phase !== 'hit') {
+      track.contact = plan.time;
+      track.speed = plan.shot.speed;
+      track.plant = plan.standing ? null : { ...plan.takeoff };
+    }
     const step = def.phases[phase];
-    const elapsed = Math.max(0, inp.time - inp.armPhaseStart);
-    const swing = swingDuration(plan?.shot.speed ?? def.params.shot.speedFlat, def);
-    const dur = phase === 'swing' ? swing : step.blend ? timing[step.blend] : 0;
-    // Il colpo accelera fino al contatto e prosegue oltre alla stessa velocità (la mano non si ferma sul
-    // pallone); le altre transizioni partono e arrivano ferme.
-    const x = dur > 0 ? Math.min(phase === 'swing' ? SWING_OVERSHOOT : 1, elapsed / dur) : 1;
-    const w = phase === 'swing' ? (x <= 1 ? x * x : 2 * x - 1) : smoothstep(x);
-    const wRate =
-      dur <= 0 ? 0 : phase !== 'swing' ? (x >= 1 ? 0 : smoothstepRate(x) / dur) : x >= SWING_OVERSHOOT ? 0 : (2 * Math.min(1, x)) / dur;
-    const goal =
-      phase === 'approach' ? poses.backswing : phase === 'takeoff' || phase === 'cock' ? poses.cock : phase === 'finish' ? poses.finish : poses.contact;
-    const trunkGoal =
-      phase === 'approach' ? trunkPose.approach : phase === 'takeoff' || phase === 'cock' ? trunkPose.cock : phase === 'finish' ? trunkPose.finish : trunkPose.contact;
+    const swing = swingDuration(track.speed, def);
+    // Dopo lo stacco il gesto è agganciato al salto, partito in tempo per l'impatto.
+    const tau = s.jumpStart !== null && phase !== 'approach' ? inp.time - s.jumpStart - spikeContactDelay(def) : inp.time - track.contact;
+    const H = 0.002;
+    const now = spikeFrame(def, tau, swing, track.speed);
+    const next = spikeFrame(def, tau + H, swing, track.speed);
+    // Raccordo dalla posa lasciata dal gesto precedente.
+    const x = Math.min(1, Math.max(0, (inp.time - track.start) / timing.backswingDuration));
+    const w = smoothstep(x);
+    const wRate = x >= 1 ? 0 : smoothstepRate(x) / timing.backswingDuration;
+    const mix = (from: number, a: number, b: number): [number, number] => [from + (a - from) * w, ((b - a) / H) * w + (a - from) * wRate];
 
     const gait = inp.gait ?? this.standing;
     const body = this.legsAndBody(targets, inp, step.body.legs, phaseChanged, gait.now, gait.ahead, gait.h);
+    this.spikeLegs(targets, inp, track.plant, now.legs, next.legs, H);
 
-    const trunk = s.fromTrunk + (trunkGoal - s.fromTrunk) * w;
-    const trunkRate = (trunkGoal - s.fromTrunk) * wRate;
-    const leanW = smoothstep(Math.min(1, elapsed / 0.2));
+    const [trunk, trunkRate] = mix(s.fromTrunk, now.trunk, next.trunk);
+    const leanW = smoothstep(Math.min(1, (inp.time - track.start) / 0.2));
     const lean = s.fromLean + (1 - s.fromLean) * leanW;
     s.lastTrunk = trunk;
     s.lastLean = lean;
@@ -970,28 +979,27 @@ export class JuggleController {
     this.ref(targets, 'a_lombare_lat', s.lastTilt, 0);
     this.neck(targets, inp, lean, 0, trunk);
 
+    const right = this.hand === 'right';
     const out: ArmPose[] = [];
-    for (const [i, side, arm] of [
-      [0, 'sx', goal.guide],
-      [1, 'dx', goal.hit],
+    for (const [i, side, role] of [
+      [0, 'sx', right ? 'guide' : 'hit'],
+      [1, 'dx', right ? 'hit' : 'guide'],
     ] as const) {
       const from = s.fromPose![i];
-      const to: SpikeArm = arm;
       const q = {} as ArmPose;
-      const put = (name: string, a: number, b: number): number => {
-        // Il gomito non va oltre il braccio disteso.
-        const raw = a + (b - a) * w;
-        const v = name === 'gomito' ? Math.max(0, raw) : raw;
-        this.ref(targets, `a_${name}_${side}`, v, v === raw ? (b - a) * wRate : 0);
+      const put = (name: string, f: number, j: keyof SpikeArm): number => {
+        const [v, rate] = mix(f, now[role][j], next[role][j]);
+        this.ref(targets, `a_${name}_${side}`, v, rate);
         return v;
       };
-      q.abd = put('spalla_abd', from.abd, to.abd);
-      q.flex = put('spalla_flex', from.flex, to.flex);
-      q.rot = put('spalla_rot', from.rot, to.rot);
-      q.elbow = put('gomito', from.elbow, to.elbow);
-      q.wristFlex = put('polso_flex', from.wristFlex, to.wristFlex);
-      q.wristDev = put('polso_dev', from.wristDev, 0);
-      s.lastAdd[i] = put('spalla_add', s.fromAdd[i], to.add);
+      q.abd = put('spalla_abd', from.abd, 'abd');
+      q.flex = put('spalla_flex', from.flex, 'flex');
+      q.rot = put('spalla_rot', from.rot, 'rot');
+      q.elbow = put('gomito', from.elbow, 'elbow');
+      q.wristFlex = put('polso_flex', from.wristFlex, 'wristFlex');
+      q.wristDev = from.wristDev * (1 - w);
+      this.ref(targets, `a_polso_dev_${side}`, q.wristDev, -from.wristDev * wRate);
+      s.lastAdd[i] = put('spalla_add', s.fromAdd[i], 'add');
       out.push(q);
     }
     s.lastPose = [out[0], out[1]];
@@ -1005,6 +1013,46 @@ export class JuggleController {
       bodyLift: body.lift,
       jumpStage: this.jumpStage,
     };
+  }
+
+  /**
+   * Gambe della schiacciata sopra quelle del salto: in appoggio i piedi si piantano davanti al bacino che
+   * arriva dalla rincorsa e il corpo li scavalca; in volo si aggiunge la flessione dello storyboard.
+   */
+  private spikeLegs(
+    targets: Record<string, number>,
+    inp: ControllerInput,
+    plant: PlanarVector | null,
+    legs: SpikeLegsPose,
+    next: SpikeLegsPose,
+    h: number,
+  ): void {
+    const stage = this.jumpStage;
+    if (stage === 'air') {
+      for (const side of ['sx', 'dx'] as const) {
+        const add = (name: string, a: number, b: number) => {
+          const key = `a_${name}_${side}`;
+          targets[key] += a + ((b - a) / h) * (this.ff[key] ?? 0);
+        };
+        add('anca_flex', legs.hip, next.hip);
+        add('ginocchio', legs.knee, next.knee);
+        add('caviglia_flex', -0.3 * legs.knee, -0.3 * next.knee);
+      }
+      return;
+    }
+    const pose = inp.bodyPose;
+    if (!plant || !pose || (stage !== 'descent' && stage !== 'push')) return;
+    const ahead = (plant.x - pose.x) * Math.cos(pose.yaw) + (plant.y - pose.y) * Math.sin(pose.yaw);
+    const lean = clamp(Math.atan2(ahead, 0.8), -0.25, 0.45);
+    for (const side of ['sx', 'dx'] as const) {
+      const hip = targets[`a_anca_flex_${side}`];
+      const knee = targets[`a_ginocchio_${side}`];
+      // Inclinata, la gamba si allunga quanto basta a tenere il piede al suolo.
+      const l = legUnderHip(legVerticalExtent({ hip, knee } as LegTargets) / Math.cos(lean) - ANKLE_HEIGHT);
+      targets[`a_anca_flex_${side}`] = l.hip + lean;
+      targets[`a_ginocchio_${side}`] = l.knee;
+      targets[`a_caviglia_flex_${side}`] = clamp(l.knee - l.hip - lean, -0.55, 0.75);
+    }
   }
 
   /** `recompute` = stesso tick ricalcolato dopo un cambio di fase (non aggiorna la stima d'accelerazione). */
