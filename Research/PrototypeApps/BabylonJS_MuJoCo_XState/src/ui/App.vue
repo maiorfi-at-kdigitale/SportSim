@@ -262,7 +262,7 @@ function exportJson() {
         <label class="select">
           <span>{{ t.selectedPlayer }}</span>
           <select data-testid="selected-player" :value="s?.selectedPlayer ?? 1" :disabled="!runtime?.sim" aria-describedby="selected-hint" @change="onSelectPlayer">
-            <option v-for="p in team" :key="p.id" :value="p.id">{{ t.playerLabel(p.id) }}</option>
+            <option v-for="p in team" :key="p.id" :value="p.id">{{ t.playerLabel(p.id) }} ({{ t.hands[p.hand] }})</option>
           </select>
           <small id="selected-hint">{{ t.selectedPlayerHint }}</small>
         </label>
@@ -286,6 +286,7 @@ function exportJson() {
           <thead>
             <tr>
               <th scope="col">{{ t.colPlayer }}</th>
+              <th scope="col">{{ t.colHand }}</th>
               <th scope="col">{{ t.colRole }}</th>
               <th scope="col">{{ t.colArms }}</th>
               <th scope="col">{{ t.colSlot }}</th>
@@ -296,6 +297,7 @@ function exportJson() {
               <th scope="row">
                 <span class="chip" :style="{ background: playerColor(p.id) }" aria-hidden="true"></span>{{ p.id }}<span v-if="p.selected" class="sr-only"> ({{ t.roles.selected }})</span>
               </th>
+              <td :data-testid="`team-hand-${p.id}`">{{ t.hands[p.hand] }}</td>
               <td :data-testid="`team-role-${p.id}`">{{ roleText(p) }}</td>
               <td>{{ p.phase ? t.phases[p.phase] : t.none }}</td>
               <td>{{ m(p.slotDistance) }}</td>
@@ -353,6 +355,8 @@ function exportJson() {
       <section aria-labelledby="loco-hud-title" class="hud">
         <h2 id="loco-hud-title">{{ (s?.playerCount ?? 1) > 1 ? t.locoHudOf(s?.selectedPlayer ?? 1) : t.locoHud }}</h2>
         <dl aria-live="off">
+          <dt>{{ t.handedness }}</dt>
+          <dd data-testid="hud-hand">{{ s?.hand ? t.hands[s.hand] : t.none }}</dd>
           <dt>{{ t.locoMode }}</dt>
           <dd data-testid="hud-loco-mode">{{ s?.body ? t.locoModeShort[s.body.mode] : t.none }}</dd>
           <dt>{{ t.bodyPos }}</dt>

@@ -22,6 +22,7 @@ import {
 import type { MotionPosture, SimulationConfig } from '../model/config';
 import { derivePalleggio } from '../fundamentals/palleggio';
 import { athletePrefix } from '../model/team';
+import type { Handedness } from '../controller/spike';
 import type { ContactObservation, PhysicsEngine, Vec3 } from '../physics/engine';
 import {
   activePaths,
@@ -95,6 +96,8 @@ export class Player {
   footBodies: Record<'sx' | 'dx', string> = { sx: 'piede_sx', dx: 'piede_dx' };
   private footIds: Record<FootSide, number> = { sx: -1, dx: -1 };
 
+  /** Avanzamento in volo nel salto della schiacciata (mondo) [m/s], fissato allo stacco. */
+  leap: { direction: number; speed: number } | null = null;
   mode: LocomotionMode = 'auto';
   manualIntent: MotionIntent = { kind: 'stop', heading: { mode: 'hold' } };
   interceptPlan: InterceptPlan | null = null;
@@ -126,6 +129,8 @@ export class Player {
     private readonly telemetry: Telemetry,
     /** Etichetta del giocatore nel registro delle transizioni (assente nella modalità singola). */
     public logPlayer: boolean,
+    /** Mano con cui schiaccia: resta la stessa finché l'uomo è in squadra. */
+    readonly hand: Handedness = 'right',
   ) {
     this.prefix = athletePrefix(id);
     this.motion = new BodyMotionController(bodyId(id === 1 ? 'atleta' : `atleta_${id}`), pose, {
@@ -152,6 +157,7 @@ export class Player {
             base,
           );
     this.controller = new JuggleController(config, ff, headReference, idealOffset, arms, gaze, gesture);
+    this.controller.hand = hand;
     this.actor.subscribe((snap) => this.logTransitions(snap.value, this.lastEvent));
     this.logTransitions(this.actor.getSnapshot().value, 'init');
   }
@@ -201,6 +207,7 @@ export class Player {
     this.motion.reset(this.root.measuredPose());
     this.locomotion.reset(this.root.measuredPose(), this.measuredFeet());
     this.interceptPlan = null;
+    this.leap = null;
     this.posture = 'receive';
     this.technique = 'palleggio';
     this.mode = 'auto';

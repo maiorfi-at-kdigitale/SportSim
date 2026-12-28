@@ -129,7 +129,8 @@ export class AppRuntime {
       mj = await loadSolver();
       this.loadingMessage = 'Compilazione del modello MJCF…';
       this.publish(true);
-      this.sim = new Simulation(mj, xml, this.config, this.actor);
+      // Mani estratte a ogni caricamento: nei test il seme resta fisso.
+      this.sim = new Simulation(mj, xml, this.config, this.actor, { handSeed: Math.floor(Math.random() * 2 ** 32) });
     } catch (e) {
       this.loadingMessage = null;
       this.actor.send({ type: 'LOAD_FAILED', message: `Impossibile caricare MuJoCo WASM o il modello: ${errMsg(e)}` });

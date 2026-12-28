@@ -1,4 +1,4 @@
-import type { SpikeArm, SpikeDefinition } from '../fundamentals/spike';
+import type { SpikeArm, SpikeDefinition, SpikeKey, SpikeLegs } from '../fundamentals/spike';
 import { wrapAngle, type PlanarPose, type PlanarVector } from '../locomotion/planarMotion';
 import type { Vec3 } from '../physics/engine';
 import { ANKLE_HEIGHT, HIP_HEIGHT0, legLength } from './gait';
@@ -7,7 +7,7 @@ import { clamp, FOREARM, HAND_PALM, HAND_PALM_INWARD, UPPER_ARM, type V3 } from 
 
 /**
  * Geometria, impatto ed estrazioni della schiacciata. Funzioni pure, unità SI, mondo Z-up, riferimento
- * del corpo +x avanti, +y sinistra. Il braccio che colpisce è il destro.
+ * del corpo +x avanti, +y sinistra. Le pose descrivono il braccio destro; per un mancino si specchiano.
  */
 
 /** Quote della catena bacino–tronco–spalla in athlete.xml [m]. */
@@ -45,6 +45,12 @@ export function spikeLeads(def: SpikeDefinition, swingDuration: number = def.par
   return { approach: t.approachLead, takeoff: spikeContactDelay(def), cock: t.airTime / 2, swing: swingDuration };
 }
 
+export type Handedness = 'right' | 'left';
+
+/** Quota di destrorsi fra i giocatori creati. */
+export const RIGHT_HANDED_SHARE = 0.75;
+export const drawHandedness = (rng: () => number): Handedness => (rng() < RIGHT_HANDED_SHARE ? 'right' : 'left');
+
 const rotX = (a: number, [x, y, z]: V3): V3 => [x, y * Math.cos(a) - z * Math.sin(a), y * Math.sin(a) + z * Math.cos(a)];
 const rotNegY = (f: number, [x, y, z]: V3): V3 => [x * Math.cos(f) - z * Math.sin(f), y, x * Math.sin(f) + z * Math.cos(f)];
 const rotZ = (r: number, [x, y, z]: V3): V3 => [x * Math.cos(r) - y * Math.sin(r), x * Math.sin(r) + y * Math.cos(r), z];
@@ -78,9 +84,9 @@ const BALL_AHEAD = 0.12;
 const BALL_ABOVE = 0.07;
 
 /** Centro del pallone all'impatto: scostamento dal bacino (riferimento del corpo) e quota. */
-export function spikeContactPoint(def: SpikeDefinition, touchdownKnee: number, g: number): { offset: PlanarVector; height: number } {
+export function spikeContactPoint(def: SpikeDefinition, touchdownKnee: number, g: number, side: Handedness = 'right'): { offset: PlanarVector; height: number } {
   const hand = spikeHandAtContact(def, touchdownKnee, g);
-  return { offset: { x: hand.x + BALL_AHEAD, y: hand.y }, height: hand.z + BALL_ABOVE };
+  return { offset: { x: hand.x + BALL_AHEAD, y: side === 'right' ? hand.y : -hand.y }, height: hand.z + BALL_ABOVE };
 }
 
 /** Variante senza rincorsa: corpo già sotto la palla e palla quasi verticale. */
@@ -191,6 +197,118 @@ export function swingDuration(speed: number, def: SpikeDefinition): number {
   return t.swingDurationSlow + (t.swingDurationFast - t.swingDurationSlow) * u;
 }
 
+const ARM_JOINTS = ['abd', 'flex', 'rot', 'elbow', 'wristFlex', 'add'] as const;
+
+/** Velocità della mano richiesta per far partire il pallone a `ballSpeed` [m/s]. */
+export function spikeHandSpeed(ballSpeed: number, def: SpikeDefinition): number {
+  const s = def.params.swing;
+  return clamp(ballSpeed / s.ballToHand, s.handSpeedMin, s.handSpeedMax);
+}
+
+/** Velocità angolari del braccio che colpisce all'impatto, tali da dare alla mano la velocità richiesta. */
+export function spikeContactRates(handSpeed: number, def: SpikeDefinition): Partial<SpikeArm> {
+  const pose = def.params.poses.contact.hit;
+  const d = def.params.swing.direction;
+  const h = 1e-4;
+  const a = hittingHand(pose);
+  const b = hittingHand({ ...pose, flex: pose.flex + d.flex * h, elbow: pose.elbow + d.elbow * h, wristFlex: pose.wristFlex + d.wristFlex * h });
+  const nominal = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) / h;
+  const k = clamp((handSpeed - def.params.swing.carriedSpeed) / nominal, 0.05, 1.7);
+  return { flex: d.flex * k, elbow: d.elbow * k, wristFlex: d.wristFlex * k };
+}
+
+interface Knot {
+  t: number;
+  v: number;
+  /** Tangente imposta; assente = dai nodi vicini, senza sorpassi. */
+  m?: number;
+}
+
+/** Spline cubica di Hermite monotona a tratti: velocità continua e nessun sorpasso delle pose chiave. */
+function hermite(knots: readonly Knot[], t: number): number {
+  const n = knots.length;
+  if (t <= knots[0].t) return knots[0].v;
+  if (t >= knots[n - 1].t) return knots[n - 1].v;
+  let i = 0;
+  while (t > knots[i + 1].t) i++;
+  const tangent = (k: number) => {
+    const p = knots[k];
+    if (p.m !== undefined) return p.m;
+    if (k === 0 || k === n - 1) return 0;
+    const before = (p.v - knots[k - 1].v) / (p.t - knots[k - 1].t);
+    const after = (knots[k + 1].v - p.v) / (knots[k + 1].t - p.t);
+    return before * after <= 0 ? 0 : (2 * before * after) / (before + after);
+  };
+  const a = knots[i];
+  const b = knots[i + 1];
+  const h = b.t - a.t;
+  const u = (t - a.t) / h;
+  const u2 = u * u;
+  const u3 = u2 * u;
+  return (2 * u3 - 3 * u2 + 1) * a.v + (u3 - 2 * u2 + u) * h * tangent(i) + (-2 * u3 + 3 * u2) * b.v + (u3 - u2) * h * tangent(i + 1);
+}
+
+/** Istanti delle pose chiave rispetto all'impatto [s]. */
+export function spikeKeyTimes(def: SpikeDefinition, swing: number): Record<SpikeKey, number> {
+  const t = def.params.timing;
+  const plant = -spikeContactDelay(def);
+  const leave = plant + t.loadDuration;
+  return {
+    ready: plant - t.backswingDuration,
+    backswing: plant,
+    drive: plant + t.loadDuration * def.params.jump.descentFraction,
+    reach: leave,
+    cock: Math.max(leave + 0.08, -swing - 0.05),
+    whip: -0.5 * swing,
+    contact: 0,
+    through: 0.11,
+    finish: 0.34,
+  };
+}
+
+export interface SpikeFrame {
+  hit: SpikeArm;
+  guide: SpikeArm;
+  trunk: number;
+  legs: SpikeLegs;
+}
+
+/** Corpo al tempo `tau` dall'impatto: braccia, tronco e scostamento delle gambe in volo. */
+export function spikeFrame(def: SpikeDefinition, tau: number, swing: number, ballSpeed: number): SpikeFrame {
+  const { poses, trunk, legs } = def.params;
+  const times = spikeKeyTimes(def, swing);
+  const keys = Object.keys(times) as SpikeKey[];
+  const rates = spikeContactRates(spikeHandSpeed(ballSpeed, def), def);
+  const arm = (side: 'hit' | 'guide'): SpikeArm => {
+    const out = {} as SpikeArm;
+    for (const j of ARM_JOINTS) {
+      const knots = keys.map((k): Knot => ({ t: times[k], v: poses[k][side][j], ...(k === 'contact' && side === 'hit' ? { m: rates[j] } : {}) }));
+      out[j] = hermite(knots, tau);
+    }
+    out.elbow = Math.max(0, out.elbow);
+    return out;
+  };
+  const leave = times.reach;
+  const landing = leave + def.params.timing.airTime;
+  const leg = (j: keyof SpikeLegs) =>
+    hermite(
+      [
+        { t: leave, v: 0 },
+        { t: times.cock, v: legs.cock[j] },
+        { t: 0, v: legs.contact[j] },
+        { t: 0.16, v: legs.through[j] },
+        { t: landing - 0.04, v: 0 },
+      ],
+      tau,
+    );
+  return {
+    hit: arm('hit'),
+    guide: arm('guide'),
+    trunk: hermite(keys.map((k) => ({ t: times[k], v: trunk[k] })), tau),
+    legs: { hip: leg('hip'), knee: leg('knee') },
+  };
+}
+
 /** Piano del colpo scelto prima dell'impatto. */
 export interface SpikeImpactPlan {
   /** Direzione nel mondo del piano di movimento del braccio [rad]. */
@@ -222,6 +340,8 @@ export interface SpikePlan {
   /** Orientamento del corpo al colpo (= sguardo, 0° del tiro) [rad]. */
   yaw: number;
   standing: boolean;
+  /** Punto del bacino allo stacco (con la rincorsa è arretrato rispetto a quello d'impatto). */
+  takeoff: PlanarVector;
   shot: SpikeShot;
   /** Uscita voluta nel mondo [m/s]. */
   outgoing: Vec3;

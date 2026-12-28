@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { MainModule } from '@mujoco/mujoco';
 import {
+  drawHandedness,
   drawShot,
   gaussian,
   hittingHand,
@@ -10,6 +11,8 @@ import {
   relativeBearing,
   spikeContactPoint,
   spikeElevation,
+  spikeFrame,
+  spikeHandSpeed,
   spikeImpact,
   spikeSpeed,
   swingDuration,
@@ -37,12 +40,46 @@ describe('schiacciata: geometria ed estrazioni', () => {
     for (const p of Object.values(SPIKE.phases)) expect(p.interaction).toEqual({ grip: false, assist: false, releaseOnSpeed: false });
   });
 
-  it('il punto d\'impatto nominale sta fra 3,50 e 3,80 m, davanti al corpo dal lato del braccio destro', () => {
+  it('il punto d\'impatto nominale sta fra 3,0 e 3,3 m, davanti al corpo dal lato del braccio che colpisce', () => {
     const c = spikeContactPoint(SPIKE, KNEE, G);
-    expect(c.height).toBeGreaterThanOrEqual(3.5);
-    expect(c.height).toBeLessThanOrEqual(3.8);
+    expect(c.height).toBeGreaterThanOrEqual(3);
+    expect(c.height).toBeLessThanOrEqual(3.3);
     expect(c.offset.x).toBeGreaterThan(0.2);
     expect(c.offset.y).toBeLessThan(0);
+    const left = spikeContactPoint(SPIKE, KNEE, G, 'left');
+    expect(left.height).toBeCloseTo(c.height, 9);
+    expect(left.offset.x).toBeCloseTo(c.offset.x, 9);
+    expect(left.offset.y).toBeCloseTo(-c.offset.y, 9);
+  });
+
+  it('l\'elevazione è il 30% in meno di quella precedente (1,57 m)', () => {
+    expect((G * SPIKE.params.timing.airTime ** 2) / 8).toBeCloseTo(0.7 * ((G * 1.13 ** 2) / 8), 2);
+  });
+
+  it('il braccio libero si tende verso la palla e scende all\'addome mentre l\'altro colpisce', () => {
+    const reach = spikeFrame(SPIKE, -0.26, 0.16, 20).guide;
+    const hit = spikeFrame(SPIKE, 0, 0.16, 20).guide;
+    expect(reach.flex).toBeGreaterThan(1.9);
+    expect(reach.elbow).toBeLessThan(0.6);
+    expect(hit.flex).toBeLessThan(1);
+    expect(hit.elbow).toBeGreaterThan(1.5);
+  });
+
+  it('il braccio arriva sul pallone con una velocità della mano proporzionata a quella del pallone', () => {
+    const speed = (v: number) => {
+      const a = hittingHand(spikeFrame(SPIKE, -0.002, 0.15, v).hit);
+      const b = hittingHand(spikeFrame(SPIKE, 0.002, 0.15, v).hit);
+      return Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) / 0.004;
+    };
+    expect(spikeHandSpeed(27, SPIKE)).toBeCloseTo(20, 6);
+    expect(speed(36)).toBeGreaterThan(speed(15));
+    expect(speed(27)).toBeGreaterThan(13);
+  });
+
+  it('tre uomini creati su quattro sono destrorsi', () => {
+    const rng = mulberry32(11);
+    const right = Array.from({ length: 20000 }, () => drawHandedness(rng)).filter((h) => h === 'right').length;
+    expect(right / 20000).toBeCloseTo(0.75, 2);
   });
 
   it('la velocità media va da 30 km/h (parallela) a 130 km/h (a −60°) e il braccio va di conseguenza', () => {
@@ -163,21 +200,33 @@ describe('schiacciata nel solver', () => {
   });
 
   interface Run {
-    spikes: (SpikeRecord & { velocity: number; travel: number; contact: boolean })[];
+    spikes: (SpikeRecord & { velocity: number; travel: number; flight: number; contact: boolean })[];
+    hands: string[];
     counts: { palleggio: number; bagher: number; schiacciata: number };
     digs: number;
     violations: number[];
     state: string;
   }
   const run = (players: number, mode: TechniqueMode, seconds: number): Run => {
-    const sim = new Simulation(mj, MODEL_XML, withTechnique(mode), undefined, { players });
+    const hands = ['right', 'left', 'right', 'left'] as const;
+    const sim = new Simulation(mj, MODEL_XML, withTechnique(mode), undefined, { players, hands });
     sim.start();
     const spikes: Run['spikes'] = [];
     const starts = new Map<number, { x: number; y: number }>();
+    const leaves = new Map<number, { x: number; y: number }>();
+    const flights: number[] = [];
     for (let i = 0; i < seconds * 1000; i++) {
       sim.tick();
       for (const pl of sim.players) {
         if (pl.phase === 'approach' && !starts.has(pl.id)) starts.set(pl.id, pl.root.measuredPose());
+        if (starts.has(pl.id) && pl.controller.airborne && !leaves.has(pl.id)) leaves.set(pl.id, pl.root.measuredPose());
+        const leave = leaves.get(pl.id);
+        if (leave && !pl.controller.airborne) {
+          const down = pl.root.measuredPose();
+          flights.push(Math.hypot(down.x - leave.x, down.y - leave.y));
+          [...spikes].reverse().find((s) => s.player === pl.id)!.flight = flights.at(-1)!;
+          leaves.delete(pl.id);
+        }
       }
       if (sim.spikes.length > spikes.length) {
         const s = sim.spikes[spikes.length];
@@ -188,13 +237,15 @@ describe('schiacciata nel solver', () => {
           ...s,
           velocity: Math.hypot(v.x, v.y, v.z),
           travel: Math.hypot(at.x - from.x, at.y - from.y),
+          flight: NaN,
           contact: Math.hypot(s.ball.x - s.hand.x, s.ball.y - s.hand.y, s.ball.z - s.hand.z) < 0.17,
         });
         starts.clear();
       }
     }
     const out: Run = {
-      spikes,
+      spikes: spikes.filter((s) => !Number.isNaN(s.flight)),
+      hands: sim.players.map((p) => p.hand),
       counts: { ...sim.techniqueCounts },
       digs: sim.telemetry.ballEvents.toArray().filter((e) => e.event === 'dig').length,
       violations: [sim.flightAssistViolations, sim.lostBallForceViolations, sim.exclusivityViolations, sim.gripRefusals],
@@ -219,7 +270,10 @@ describe('schiacciata nel solver', () => {
         expect(s.contact).toBe(true);
         expect(s.ball.z).toBeGreaterThanOrEqual(3);
         expect(s.ball.z).toBeLessThanOrEqual(4);
-        expect(s.handSpeed).toBeGreaterThan(3);
+        expect(s.handSpeed).toBeGreaterThan(5);
+        expect(s.shot.speed / s.handSpeed).toBeGreaterThan(0.6);
+        expect(s.shot.speed / s.handSpeed).toBeLessThan(2.4);
+        expect(s.hitter).toBe(r.hands[s.player - 1]);
         expect(s.velocity).toBeCloseTo(s.shot.speed, 0);
         expect(Math.abs(s.shot.azimuth)).toBeLessThanOrEqual(45 * DEG + 1e-9);
         expect(s.shot.elevation).toBeLessThanOrEqual(0);
@@ -227,8 +281,8 @@ describe('schiacciata nel solver', () => {
         // La testa segue il pallone (lo scarto laterale residuo è lasciato agli occhi: il collo ha un solo asse).
         expect(s.gazeError).toBeLessThan(35 * DEG);
       }
-      expect(mean(r.spikes.map((s) => s.ball.z))).toBeGreaterThanOrEqual(3.5);
-      expect(mean(r.spikes.map((s) => s.ball.z))).toBeLessThanOrEqual(3.8);
+      expect(mean(r.spikes.map((s) => s.ball.z))).toBeGreaterThanOrEqual(3);
+      expect(mean(r.spikes.map((s) => s.ball.z))).toBeLessThanOrEqual(3.3);
       expect(r.violations).toEqual([0, 0, 0, 0]);
     }
   });
@@ -242,6 +296,29 @@ describe('schiacciata nel solver', () => {
     expect(mean(approach.map((s) => s.travel))).toBeGreaterThan(0.6);
     expect(Math.max(...standing.map((s) => s.travel))).toBeLessThan(0.6);
     expect(mean(standing.map((s) => s.hand.z))).toBeCloseTo(mean(approach.map((s) => s.hand.z)), 1);
+  });
+
+  it('con la rincorsa il salto descrive una parabola in avanti; sulla verticale resta sul posto', () => {
+    const all = [...team.spikes, ...single.spikes];
+    for (const s of all.filter((x) => !x.standing)) expect(s.flight).toBeGreaterThan(0.8);
+    for (const s of all.filter((x) => x.standing)) expect(s.flight).toBeLessThan(0.3);
+  });
+
+  it('schiacciano sia i destrorsi sia i mancini, ognuno sempre con la propria mano', () => {
+    expect(new Set(team.spikes.map((s) => s.hitter))).toEqual(new Set(['right', 'left']));
+  });
+
+  it('la mano resta la stessa finché l\'uomo è in squadra', () => {
+    const sim = new Simulation(mj, MODEL_XML, withTechnique('auto'), undefined, { players: 4, handSeed: 5 });
+    const before = sim.players.map((p) => p.hand);
+    sim.start();
+    sim.setPlayerCount(6);
+    expect(sim.players.slice(0, 4).map((p) => p.hand)).toEqual(before);
+    sim.setPlayerCount(2);
+    sim.reset();
+    expect(sim.players.map((p) => p.hand)).toEqual(before.slice(0, 2));
+    expect(sim.status().players.map((p) => p.hand)).toEqual(before.slice(0, 2));
+    sim.dispose();
   });
 
   it('il bersaglio della squadra riceve in bagher; da soli non c\'è bersaglio', () => {

@@ -1,6 +1,6 @@
 {
   "url": "http://127.0.0.1:4175/",
-  "startedAt": "2026-12-27T17:27:10.940Z",
+  "startedAt": "2026-12-28T21:54:25.267Z",
   "checks": {
     "firstTabFocusIsStart": true,
     "fourRows": true,
@@ -31,36 +31,48 @@
   "invalidMessage": "Valore non valido: inserisci un numero intero da 1 a 6.",
   "adjustedMessage": "Valore portato a 6 (intero entro i limiti).",
   "realTime": {
-    "simTime": 0.47300000000000036,
+    "simTime": 0.4860000000000004,
     "fps": "3",
     "tick": 0.5
   },
   "passes": {
-    "simTime": 6.130000000000382,
-    "wallMs": 12289.400000095367,
+    "simTime": 7.656000000000891,
+    "wallMs": 16710.5,
     "receptions": [
       {
         "thrower": 3,
         "destination": 1,
         "receiver": 1,
-        "tick": 2456
+        "tick": 2875
       },
       {
         "thrower": 1,
+        "destination": 3,
+        "receiver": 3,
+        "tick": 3067
+      },
+      {
+        "thrower": 3,
+        "destination": 3,
+        "receiver": 3,
+        "tick": 4841
+      },
+      {
+        "thrower": 3,
         "destination": 2,
         "receiver": 2,
-        "tick": 4169
+        "tick": 7177
       },
       {
         "thrower": 2,
         "destination": 4,
         "receiver": 4,
-        "tick": 6106
+        "tick": 7408
       }
     ],
-    "passes": 4,
-    "toOthers": 3,
-    "receivedByDestination": 3,
+    "passes": 6,
+    "toOthers": 4,
+    "receivedByDestination": 5,
     "exclusivityViolations": 0,
     "gripRefusals": 0,
     "flightAssistViolations": 0,
@@ -75,12 +87,12 @@
     "thrower": 4,
     "destination": 3,
     "receiver": 3,
-    "ballZ": 4.503681804937061
+    "ballZ": 4.501401492247141
   },
   "hudDuringPass": {
     "lastPass": "Uomo 4 → Uomo 3",
     "receiver": "Uomo 3",
-    "passes": "5 / 4 / 4"
+    "passes": "9 / 5 / 8"
   },
   "pausedStates": [
     "paused",
@@ -105,5 +117,5 @@
     "slot": 0
   },
   "ok": true,
-  "finishedAt": "2026-12-27T17:28:24.356Z"
+  "finishedAt": "2026-12-28T21:55:47.963Z"
 }

@@ -25,8 +25,9 @@
   Palleggio in salto (KDP-72): anche lo stacco, il volo e l'atterraggio sono un riferimento
   CINEMATICO del bacino inseguito dallo slide root_z (range esteso a -0,30…0,40 m per caricamento
   ed elevazione): in volo è l'attuatore a sostenere la parabola, non l'impulso dei piedi.
-  Schiacciata (KDP-78): range esteso a -0,60…1,70 m. L'elevazione (~1,3 m) è superiore a quella di un
-  atleta reale di 1,80 m: serve a impattare la palla a ~3,5 m ed è parte dell'assistenza dichiarata.
+  Schiacciata: range esteso a -0,60…1,70 m. L'elevazione (~1,1 m, KDP-79) resta superiore a quella
+  tipica di un atleta di 1,80 m ed è parte dell'assistenza dichiarata. Rotazione della spalla ±1,8 rad per
+  portare la mano dietro la testa nel caricamento.
 -->
 <mujoco model="atleta_palleggio">
   <compiler angle="radian" autolimits="true"/>
@@ -104,7 +105,7 @@
           <joint name="spalla_add_sx" axis="0 0 -1" range="-0.10 0.80"/>
           <joint name="spalla_abd_sx" axis="1 0 0" range="-0.50 1.60" solreflimit="0.004 1"/>
           <joint name="spalla_flex_sx" axis="0 -1 0" range="-0.80 3.10"/>
-          <joint name="spalla_rot_sx" axis="0 0 1" range="-1.00 1.00"/>
+          <joint name="spalla_rot_sx" axis="0 0 1" range="-1.80 1.80"/>
           <geom name="g_omero_sx" class="segmento" type="capsule" fromto="0 0 0 0 0 -0.30" size="0.045" mass="2"/>
           <body name="avambraccio_sx" pos="0 0 -0.30">
             <joint name="gomito_sx" axis="0 -1 0" range="0 2.60"/>
@@ -129,7 +130,7 @@
           <joint name="spalla_add_dx" axis="0 0 1" range="-0.10 0.80"/>
           <joint name="spalla_abd_dx" axis="-1 0 0" range="-0.50 1.60" solreflimit="0.004 1"/>
           <joint name="spalla_flex_dx" axis="0 -1 0" range="-0.80 3.10"/>
-          <joint name="spalla_rot_dx" axis="0 0 -1" range="-1.00 1.00"/>
+          <joint name="spalla_rot_dx" axis="0 0 -1" range="-1.80 1.80"/>
           <geom name="g_omero_dx" class="segmento" type="capsule" fromto="0 0 0 0 0 -0.30" size="0.045" mass="2"/>
           <body name="avambraccio_dx" pos="0 0 -0.30">
             <joint name="gomito_dx" axis="0 -1 0" range="0 2.60"/>
