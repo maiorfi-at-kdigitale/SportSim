@@ -21,9 +21,10 @@ export type MotionPosture = 'run' | 'receive' | 'hold';
  * - `follow`: accompagnamento dopo il rilascio: dalla posa di rilascio le braccia si estendono sopra la
  *   testa (posa di estensione solidale con la quota del corpo), mai oltre la quota del pallone in uscita;
  * - `platform`: mani giunte e braccia tese; avambracci e spalle formano il piano di rimbalzo del bagher,
- *   orientato verso il bersaglio.
+ *   orientato verso il bersaglio;
+ * - `spike`: pose chiave delle braccia della schiacciata (una alza il bersaglio, l'altra colpisce).
  */
-export type HandsIntent = 'toRest' | 'rest' | 'toReady' | 'sync' | 'carry' | 'separate' | 'high' | 'follow' | 'platform';
+export type HandsIntent = 'toRest' | 'rest' | 'toReady' | 'sync' | 'carry' | 'separate' | 'high' | 'follow' | 'platform' | 'spike';
 
 /**
  * Intenzione del tronco: eretto (sguardo a riposo), inclinato all'indietro in ricezione (schiena e
@@ -76,6 +77,14 @@ export type FundamentalEvent =
   | 'releaseReady'
   /** Nessun contatto né presa: il pallone ha lasciato le mani. */
   | 'noHandBall'
+  /** Schiacciata: impatto previsto entro il tempo di piegata e salita. */
+  | 'takeoffSoon'
+  /** Schiacciata: impatto previsto entro la salita residua (braccio da caricare). */
+  | 'cockSoon'
+  /** Schiacciata: impatto previsto entro la durata del colpo. */
+  | 'swingSoon'
+  /** Schiacciata: contatto reale mano-pallone durante il colpo. */
+  | 'spikeBall'
   /** Nuova palla posta nel solver dopo una perdita. */
   | 'ballRespawned'
   /** Pallone perso: a terra, mancato o contatto oltre il timeout. */

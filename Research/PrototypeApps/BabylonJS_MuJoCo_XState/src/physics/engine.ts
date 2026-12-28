@@ -513,6 +513,17 @@ export class PhysicsEngine {
     }
   }
 
+  /**
+   * Impatto assistito (schiacciata e difesa della schiacciata): assegna la velocità d'uscita calcolata
+   * dalla legge d'impatto dopo un contatto reale, senza rotazione, e sospende il contatto con gli atleti
+   * finché le superfici non sono separate (come dopo un rilascio). La posizione del pallone non cambia.
+   */
+  strikeBall(v: Vec3): void {
+    const qvel = this.dv.f64('qvel');
+    qvel.set([v.x, v.y, v.z, 0, 0, 0], this.ballDofAdr);
+    this.mv.i32('geom_conaffinity')[this.ballGeomId] = 0;
+  }
+
   /** Forza esterna (mondo) sul centro di massa del pallone; usata SOLO durante il contatto. */
   setBallExternalForce(f: Vec3): void {
     const x = this.dv.f64('xfrc_applied');

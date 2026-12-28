@@ -1,5 +1,7 @@
 import type { PalleggioPhase } from '../fundamentals/palleggio';
 import type { BagherPhase } from '../fundamentals/bagher';
+import type { SpikePhase } from '../fundamentals/spike';
+import type { JumpShape } from './jump';
 import type { PlanarVector } from '../locomotion/planarMotion';
 import type { Vec3 } from '../physics/engine';
 
@@ -70,7 +72,9 @@ export interface GestureState {
   palmVxy: PlanarVector;
   /** `palmVxy` all'inizio del tick corrente (il calcolo preliminare del tick lo sovrascrive). */
   palmVxyPrev: PlanarVector;
-  prevPhase: PalleggioPhase | BagherPhase | null;
+  prevPhase: PalleggioPhase | BagherPhase | SpikePhase | null;
+  /** Salto in corso diverso da quello del palleggio (schiacciata); null = palleggio. */
+  jumpShape: JumpShape | null;
   lastPose: [ArmPose, ArmPose] | null;
   fromPose: [ArmPose, ArmPose] | null;
   /** Peso dell'inclinazione all'ingresso nella fase corrente (partenza del blend del tronco, ogni fase). */
@@ -143,6 +147,7 @@ export function createGestureState(): GestureState {
     lastAdd: [0, 0],
     headLimit: null,
     jumpStart: null,
+    jumpShape: null,
     legsMode: 'gait',
     lastLegs: null,
     legsFrom: null,

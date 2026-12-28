@@ -120,6 +120,13 @@ const techniqueNow = computed(() => {
   return `${who}${t.techniqueNames[c.technique]} (${t.receptionClasses[c.reception]})`;
 });
 
+const lastSpike = computed(() => {
+  const k = s.value?.lastSpike;
+  if (!k) return t.none;
+  const deg = (r: number) => Math.round((r * 180) / Math.PI);
+  return t.spikeSummary(Math.round(k.shot.speed * 3.6), -deg(k.shot.elevation), deg(k.shot.azimuth), k.standing);
+});
+
 /** Cambia le impostazioni grafiche dal pannello e le ricorda per la prossima visita. */
 function onGraphics(patch: Partial<GraphicsSettings>) {
   if (runtime.value) saveGraphics(runtime.value.setGraphics(patch));
@@ -389,7 +396,9 @@ function exportJson() {
           <dt>{{ t.techniqueNow }}</dt>
           <dd data-testid="hud-technique">{{ techniqueNow }}</dd>
           <dt>{{ t.techniqueCounts }}</dt>
-          <dd data-testid="hud-technique-counts">{{ `${s?.techniqueCounts?.palleggio ?? 0} / ${s?.techniqueCounts?.bagher ?? 0}` }}</dd>
+          <dd data-testid="hud-technique-counts">{{ `${s?.techniqueCounts?.palleggio ?? 0} / ${s?.techniqueCounts?.bagher ?? 0} / ${s?.techniqueCounts?.schiacciata ?? 0}` }}</dd>
+          <dt>{{ t.lastSpike }}</dt>
+          <dd data-testid="hud-last-spike">{{ lastSpike }}</dd>
           <dt>{{ t.ballPhase }}</dt>
           <dd data-testid="hud-ball-phase">
             {{ s?.ballPhase ? t.ballPhases[s.ballPhase] : s?.recovery ? t.ballPhases[`lost.${s.recovery}`] : s?.phase ? t.ballPhases.held : t.none }}

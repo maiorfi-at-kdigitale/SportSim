@@ -148,6 +148,7 @@ src/
   fundamentals/contract.ts contratto generico di un fondamentale: storyboard di fasi, intenzioni, avanzamento, varianti
   fundamentals/palleggio.ts definizione del palleggio (fasi, posture, ricezione, colpo, tempi), immutabile (PALLEGGIO.md)
   fundamentals/bagher.ts    definizione del bagher (piano degli avambracci, piegata, colpo), immutabile (BAGHER.md)
+  fundamentals/spike.ts     definizione della schiacciata (rincorsa, salto, colpo), immutabile (SCHIACCIATA.md)
   controller/platform.ts   piano del bagher: geometria di avambracci e spalle, rimbalzo, profilo del colpo
   sim/technique.ts         scelta palleggio/bagher, una per ricezione, casuale e riproducibile
   fundamentals/adapters.ts adattatori del palleggio verso statechart, locomozione e inseguimento
@@ -224,6 +225,7 @@ sim
       │  ├─ ball: rising → falling            balistica (apice: vz < 0)
       │  └─ arms: lowering → rest → raising → load → anticipate … land   (palleggio in salto, PALLEGGIO.md)
       │           oppure platform → crouch → strike → (handling.impact) → follow   (bagher, BAGHER.md)
+      │           oppure approach → takeoff → cock → swing → (handling.hit) → finish   (schiacciata, SCHIACCIATA.md)
       ├─ handling: contact → push → release   pallone nelle mani
       └─ recovery: dropping → grounded → respawn   pallone perso (vedi LOCOMOZIONE.md)
 ```
