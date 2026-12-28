@@ -25,6 +25,8 @@
   Palleggio in salto (KDP-72): anche lo stacco, il volo e l'atterraggio sono un riferimento
   CINEMATICO del bacino inseguito dallo slide root_z (range esteso a -0,30…0,40 m per caricamento
   ed elevazione): in volo è l'attuatore a sostenere la parabola, non l'impulso dei piedi.
+  Schiacciata (KDP-78): range esteso a -0,60…1,70 m. L'elevazione (~1,3 m) è superiore a quella di un
+  atleta reale di 1,80 m: serve a impattare la palla a ~3,5 m ed è parte dell'assistenza dichiarata.
 -->
 <mujoco model="atleta_palleggio">
   <compiler angle="radian" autolimits="true"/>
@@ -67,7 +69,7 @@
       <!-- Ordine: traslazioni nel mondo, poi yaw attorno alla verticale del bacino. -->
       <joint name="root_x" type="slide" axis="1 0 0" range="-5.5 5.5" damping="40"/>
       <joint name="root_y" type="slide" axis="0 1 0" range="-5.5 5.5" damping="40"/>
-      <joint name="root_z" type="slide" axis="0 0 1" range="-0.30 0.40" damping="40"/>
+      <joint name="root_z" type="slide" axis="0 0 1" range="-0.60 1.70" damping="40"/>
       <joint name="root_yaw" type="hinge" axis="0 0 1" limited="false" damping="5"/>
       <geom name="g_bacino" class="segmento" type="capsule" fromto="0 -0.10 0 0 0.10 0" size="0.09" mass="11"/>
 

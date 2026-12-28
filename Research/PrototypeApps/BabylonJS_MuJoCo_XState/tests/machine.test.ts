@@ -401,12 +401,17 @@ describe('macchina XState', () => {
       'load',
       'anticipate',
       'land',
+      'approach',
+      'takeoff',
+      'cock',
+      'swing',
+      'finish',
       'platform',
       'crouch',
       'strike',
       'follow',
     ]);
-    expect(juggle.children[1].children.map((c) => c.key)).toEqual(['contact', 'push', 'impact', 'release']);
+    expect(juggle.children[1].children.map((c) => c.key)).toEqual(['contact', 'push', 'impact', 'hit', 'release']);
     const all: string[] = [];
     const walk = (n: typeof tree) => {
       all.push(n.type);

@@ -1,0 +1,73 @@
+{
+  "checks": {
+    "wholeGesture": true,
+    "hudShowsSpike": true,
+    "counted": true
+  },
+  "frames": [
+    {
+      "t": 0.78,
+      "phase": "approach",
+      "ballZ": 3.66
+    },
+    {
+      "t": 1.13,
+      "phase": "approach",
+      "ballZ": 6.49
+    },
+    {
+      "t": 1.48,
+      "phase": "approach",
+      "ballZ": 8.11
+    },
+    {
+      "t": 1.51,
+      "phase": "takeoff",
+      "ballZ": 8.18
+    },
+    {
+      "t": 2.01,
+      "phase": "takeoff",
+      "ballZ": 8.3
+    },
+    {
+      "t": 2.22,
+      "phase": "cock",
+      "ballZ": 7.62
+    },
+    {
+      "t": 2.42,
+      "phase": "cock",
+      "ballZ": 6.56
+    },
+    {
+      "t": 2.58,
+      "phase": "swing",
+      "ballZ": 5.44
+    },
+    {
+      "t": 2.67,
+      "phase": "swing",
+      "ballZ": 4.7
+    },
+    {
+      "t": 2.78,
+      "phase": "finish",
+      "ballZ": 3.61
+    },
+    {
+      "t": 2.98,
+      "phase": "finish",
+      "ballZ": 2.5
+    },
+    {
+      "t": 3.38,
+      "phase": "recover",
+      "ballZ": 0.72
+    }
+  ],
+  "errors": [],
+  "lastSpike": "49 km/h, 20° verso il basso, 19° a sinistra",
+  "hudCounts": "1 / 0 / 1",
+  "ok": true
+}

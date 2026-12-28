@@ -9,11 +9,12 @@ import {
 } from '../fundamentals/palleggio';
 import { validateFundamental } from '../fundamentals/contract';
 import { BAGHER, BAGHER_FREE_PHASES, validateBagher, type BagherDefinition, type BagherPhase } from '../fundamentals/bagher';
+import { SPIKE, SPIKE_FREE_PHASES, type SpikePhase } from '../fundamentals/spike';
 
 /** Fasi delle braccia con il pallone libero (sottomacchina `juggle.free.arms`). */
-export type ArmPhase = 'lowering' | 'rest' | 'raising' | 'load' | 'anticipate' | 'land' | 'platform' | 'crouch' | 'strike' | 'follow';
+export type ArmPhase = 'lowering' | 'rest' | 'raising' | 'load' | 'anticipate' | 'land' | 'platform' | 'crouch' | 'strike' | 'follow' | 'approach' | 'takeoff' | 'cock' | 'swing' | 'finish';
 /** Fasi con il pallone nelle mani (sottomacchina `juggle.handling`). */
-export type HandlingPhase = 'contact' | 'push' | 'release' | 'impact';
+export type HandlingPhase = 'contact' | 'push' | 'release' | 'impact' | 'hit';
 /** Recupero della palla persa (sottomacchina `juggle.recovery`). */
 export type RecoveryPhase = 'dropping' | 'grounded' | 'respawn';
 /**
@@ -21,7 +22,7 @@ export type RecoveryPhase = 'dropping' | 'grounded' | 'respawn';
  * (`src/fundamentals/palleggio.ts`) o del bagher (`src/fundamentals/bagher.ts`). `recover` = palla persa: braccia verso il riposo, nessuna presa e
  * nessuna forza sul pallone, finché non compare una nuova palla.
  */
-export type JugglePhase = PalleggioPhase | BagherPhase;
+export type JugglePhase = PalleggioPhase | BagherPhase | SpikePhase;
 /** Stato balistico del pallone libero (sottomacchina `juggle.free.ball`). */
 export type BallPhase = 'rising' | 'falling';
 export type { LocomotionMode };
@@ -44,7 +45,7 @@ export type LocomotionPhase = `${LocomotionMode}.${SupportPhase}`;
 const supportPhase = (s: 'sx' | 'dx' | 'both' | null): SupportPhase =>
   s === 'both' ? 'doubleSupport' : s === 'sx' ? 'leftStance' : s === 'dx' ? 'rightStance' : 'flight';
 
-export const FREE_PHASES: readonly JugglePhase[] = [...PALLEGGIO_FREE_PHASES, ...BAGHER_FREE_PHASES];
+export const FREE_PHASES: readonly JugglePhase[] = [...PALLEGGIO_FREE_PHASES, ...BAGHER_FREE_PHASES, ...SPIKE_FREE_PHASES];
 export const isFreePhase = (p: JugglePhase | null): boolean => p !== null && FREE_PHASES.includes(p);
 
 /** Andatura e appoggio dell'atleta nel tick, dal suo stato locomotorio (generatore di passo). */
@@ -106,6 +107,8 @@ export interface TickObservation {
    * bagher. La perdita (`missed`) usa la quota minima del bagher.
    */
   lowPlay?: boolean;
+  /** Questo uomo prepara la schiacciata: tempo previsto all'impatto della mano [s]. */
+  timeToSpike?: number;
 }
 
 /**
@@ -138,6 +141,7 @@ export interface SimContext {
   restWindow: number;
   /** Permanenza della palla persa sul pavimento prima della comparsa della nuova [tick]. */
   groundTicks: number;
+  spikeLeads: { approach: number; takeoff: number; cock: number; swing: number };
   /** Tick d'arrivo a terra della palla persa (-1 se assente). */
   groundTick: number;
   /** Motivo dell'ultima perdita del pallone (null se nessuna). */
@@ -182,6 +186,8 @@ export interface SimMachineInput {
   lowMissHeight?: number;
   bagherLeads?: { platform: number; crouch: number; strike: number };
   groundTicks: number;
+  /** Facoltativo: senza, le fasi della schiacciata non partono mai. */
+  spikeLeads?: { approach: number; takeoff: number; cock: number; swing: number };
 }
 
 type Tick = Extract<SimEvent, { type: 'TICK' }>;
@@ -193,6 +199,8 @@ const lossHeight = (ctx: SimContext, e: Tick) => (e.obs.lowPlay ? ctx.lowMissHei
 const calm = (ctx: SimContext, e: Tick) => !e.obs.handBall && !(e.obs.ballZ < lossHeight(ctx, e));
 const bagherWithin = (ctx: SimContext, e: SimEvent, lead: keyof SimContext['bagherLeads']) =>
   isTick(e) && calm(ctx, e) && e.obs.bagher === true && !e.obs.standDown && (e.obs.timeToPlatform ?? Infinity) <= ctx.bagherLeads[lead];
+const spikeWithin = (ctx: SimContext, e: SimEvent, lead: keyof SimContext['spikeLeads']) =>
+  isTick(e) && calm(ctx, e) && !e.obs.standDown && (e.obs.timeToSpike ?? Infinity) <= ctx.spikeLeads[lead];
 const phaseElapsed = (ctx: SimContext, e: Tick) => e.obs.tick - ctx.armStartTick;
 
 const FREE = '#sim.running.juggle.free';
@@ -283,6 +291,11 @@ const machineSetup = setup({
     crouchSoon: ({ context, event }) => bagherWithin(context, event, 'crouch'),
     strikeSoon: ({ context, event }) => bagherWithin(context, event, 'strike'),
     platformBall: ({ event }) => isTick(event) && event.obs.handBall && event.obs.platformBall === true,
+    approachSoon: ({ context, event }) => spikeWithin(context, event, 'approach'),
+    takeoffSoon: ({ context, event }) => spikeWithin(context, event, 'takeoff'),
+    cockSoon: ({ context, event }) => spikeWithin(context, event, 'cock'),
+    swingSoon: ({ context, event }) => spikeWithin(context, event, 'swing'),
+    spikeBall: ({ event }) => isTick(event) && event.obs.handBall && event.obs.timeToSpike !== undefined,
     // Squadra: un altro uomo è il ricevitore, le braccia tornano a riposo.
     standDown: ({ context, event }) => isTick(event) && calm(context, event) && event.obs.standDown === true,
     // Avanzamento `elapsed` dello storyboard: durata nominale (chiave dei tempi) dall'ingresso nella fase.
@@ -329,8 +342,8 @@ const machineSetup = setup({
 });
 
 /** Guard nominali della regione `arms` compilati dagli avanzamenti dello storyboard. */
-type NominalEvent = 'catchSoon' | 'standDown' | 'jumpSoon' | 'chase' | 'restWindow' | 'platformSoon' | 'crouchSoon' | 'strikeSoon';
-const NOMINAL: ReadonlySet<string> = new Set<NominalEvent>(['catchSoon', 'standDown', 'jumpSoon', 'chase', 'restWindow', 'platformSoon', 'crouchSoon', 'strikeSoon']);
+type NominalEvent = 'catchSoon' | 'standDown' | 'jumpSoon' | 'chase' | 'restWindow' | 'platformSoon' | 'crouchSoon' | 'strikeSoon' | 'takeoffSoon' | 'cockSoon' | 'swingSoon';
+const NOMINAL: ReadonlySet<string> = new Set<NominalEvent>(['catchSoon', 'standDown', 'jumpSoon', 'chase', 'restWindow', 'platformSoon', 'crouchSoon', 'strikeSoon', 'takeoffSoon', 'cockSoon', 'swingSoon']);
 type ArmGuard = NominalEvent | { type: 'elapsed'; params: { duration: string } };
 
 /**
@@ -338,9 +351,9 @@ type ArmGuard = NominalEvent | { type: 'elapsed'; params: { duration: string } }
  * nominali, nell'ordine dello storyboard. Ogni guard nominale include `calm`: contatto e perdita del
  * pallone (transizioni fisiche della regione `free` e della gestione) hanno sempre la precedenza.
  */
-type ArmTransition = { guard: ArmGuard; target: string; actions: 'markArmStart' };
+type ArmTransition = { guard: ArmGuard | 'approachSoon'; target: string; actions: 'markArmStart' };
 
-function compileAdvance(advance: PalleggioDefinition['phases'][PalleggioPhase]['advance'] | BagherDefinition['phases'][BagherPhase]['advance'], keyPrefix = ''): ArmTransition[] {
+function compileAdvance(advance: PalleggioDefinition['phases'][PalleggioPhase]['advance'] | BagherDefinition['phases'][BagherPhase]['advance'] | (typeof SPIKE)['phases'][SpikePhase]['advance'], keyPrefix = ''): ArmTransition[] {
   const out: ArmTransition[] = [];
   for (const a of advance) {
     if (a.when.kind === 'elapsed') {
@@ -355,6 +368,7 @@ function compileAdvance(advance: PalleggioDefinition['phases'][PalleggioPhase]['
 
 /** Prefisso delle durate del bagher in `durationTicks` (i nomi dei due fondamentali non si sovrappongono). */
 export const BAGHER_TIMING_PREFIX = 'bagher.';
+export const SPIKE_TIMING_PREFIX = 'spike.';
 /** Fasi del palleggio da cui si può passare al bagher (non dal salto già avviato). */
 const BAGHER_ENTRY: readonly PalleggioPhase[] = ['lowering', 'rest', 'raising', 'land'];
 
@@ -364,8 +378,10 @@ function armStates(def: PalleggioDefinition, bagher: BagherDefinition) {
     const TICK = compileAdvance(def.phases[p].advance);
     // Fondamentale scelto = bagher: ingresso nel suo storyboard con precedenza sulle fasi del palleggio.
     if (BAGHER_ENTRY.includes(p)) TICK.unshift({ guard: 'platformSoon', target: bagher.initial, actions: 'markArmStart' });
+    if (BAGHER_ENTRY.includes(p)) TICK.unshift({ guard: 'approachSoon', target: SPIKE.initial, actions: 'markArmStart' });
     states[p] = { on: { TICK } };
   }
+  for (const p of SPIKE_FREE_PHASES) states[p] = { on: { TICK: compileAdvance(SPIKE.phases[p].advance, SPIKE_TIMING_PREFIX) } };
   for (const p of BAGHER_FREE_PHASES) states[p] = { on: { TICK: compileAdvance(bagher.phases[p].advance, BAGHER_TIMING_PREFIX) } };
   return states;
 }
@@ -418,6 +434,7 @@ const buildMachine = (def: PalleggioDefinition, bagher: BagherDefinition) => mac
     restWindow: input.restWindow ?? 0,
     lowMissHeight: input.lowMissHeight ?? input.missHeight,
     bagherLeads: input.bagherLeads ?? { platform: -Infinity, crouch: -Infinity, strike: -Infinity },
+    spikeLeads: input.spikeLeads ?? { approach: -Infinity, takeoff: -Infinity, cock: -Infinity, swing: -Infinity },
     contactStartTick: -1,
     armStartTick: 0,
     groundTick: -1,
@@ -466,6 +483,8 @@ const buildMachine = (def: PalleggioDefinition, bagher: BagherDefinition) => mac
                   LOSE_ON_FLOOR,
                   // Rimbalzo sul piano degli avambracci (bagher): nessuna presa, uscita dal contatto.
                   { guard: 'platformBall', target: 'handling.impact', actions: ['markContactStart', 'markArmStart'] },
+                  // Schiacciata: contatto della mano durante il colpo, nessuna presa.
+                  { guard: and([stateIn('#sim.running.juggle.free.arms.swing'), 'spikeBall']), target: 'handling.hit', actions: ['markContactStart', 'markArmStart'] },
                   { guard: 'handBall', target: 'handling', actions: ['markContactStart', 'markArmStart'] },
                   LOSE_MISSED,
                 ],
@@ -517,6 +536,14 @@ const buildMachine = (def: PalleggioDefinition, bagher: BagherDefinition) => mac
                       LOSE_TIMEOUT,
                       LOSE_MISSED,
                       { guard: 'noHandBall', target: toFreeAfterThrow('follow'), actions: ['clearContact', 'markArmStart'] },
+                    ],
+                  },
+                },
+                hit: {
+                  on: {
+                    TICK: [
+                      LOSE_TIMEOUT,
+                      { guard: 'noHandBall', target: toFreeAfterThrow('finish'), actions: ['clearContact', 'markArmStart'] },
                     ],
                   },
                 },

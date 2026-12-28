@@ -361,7 +361,11 @@ describe('bagher nel solver reale', () => {
     };
     const sim = make(withTechnique('auto', 5));
     const a = play(sim);
-    expect(Math.abs(a.length - (sim.passes + 1))).toBeLessThanOrEqual(1);
+    // Una decisione per volo: ogni colpo eseguito ne apre uno, e ogni palla persa dopo una ricezione ne
+    // aggiunge una senza colpo.
+    const losses = Object.values(sim.lossCounts).reduce((n, k) => n + k, 0);
+    expect(a.length).toBeGreaterThanOrEqual(sim.passes);
+    expect(a.length).toBeLessThanOrEqual(sim.passes + 1 + losses);
     expect(a.some((x) => x.endsWith('bagher'))).toBe(true);
     expect(a.some((x) => x.endsWith('palleggio'))).toBe(true);
     sim.reset();
@@ -377,7 +381,8 @@ describe('bagher nel solver reale', () => {
     expect(sim.techniqueCounts.bagher).toBeGreaterThan(0);
     expect(sim.techniqueCounts.palleggio).toBeGreaterThan(sim.techniqueCounts.bagher);
     expect(sim.exclusivityViolations + sim.gripRefusals + sim.flightAssistViolations + sim.lostBallForceViolations).toBe(0);
-    expect(sim.receivedByDestination / sim.passes).toBeGreaterThan(0.85);
+    // Le schiacciate non difese sono passaggi persi: il criterio vale sulle ricezioni avvenute.
+    expect(sim.receivedByDestination / sim.receptions.length).toBeGreaterThan(0.85);
   });
 
   it('cambio del numero di uomini durante un bagher: la simulazione prosegue', () => {

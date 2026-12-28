@@ -19,7 +19,7 @@ const SUPPORTS: Record<string, string> = {
 /** Testi dell'interfaccia. Italiano predefinito; le chiavi permettono altre lingue in futuro. */
 export const it = {
   graphics: graphicsTexts,
-  title: 'Corsa, inseguimento, palleggio, bagher e passaggi — Babylon.js + MuJoCo + XState',
+  title: 'Corsa, inseguimento, palleggio, bagher, schiacciata e passaggi — Babylon.js + MuJoCo + XState',
   subtitle: 'Dimostrazione meccanica controllata, non modello clinico',
   controls: 'Controlli',
   start: 'Avvia',
@@ -61,10 +61,10 @@ export const it = {
   selfContacts: 'Contatti tra segmenti del corpo',
   // --- Scelta del fondamentale ---
   technique: 'Fondamentale di ricezione',
-  techniqueModes: { auto: 'Automatico (palleggio o bagher)', palleggio: 'Solo palleggio', bagher: 'Solo bagher' } as Record<string, string>,
-  techniqueHint: 'In automatico si preferisce il palleggio sulle palle alte e centrate e il bagher su quelle basse, veloci, radenti o irraggiungibili in palleggio. La scelta vale dalla ricezione successiva; un gesto non eseguibile viene sostituito dall\'altro.',
+  techniqueModes: { auto: 'Automatico (palleggio, bagher o schiacciata)', palleggio: 'Solo palleggio', bagher: 'Solo bagher', schiacciata: 'Alza sempre per la schiacciata' } as Record<string, string>,
+  techniqueHint: 'In automatico si preferisce il palleggio sulle palle alte e centrate e il bagher su quelle basse, veloci, radenti o irraggiungibili in palleggio; circa 2 colpi su 10 sono schiacciate, 3 bagher e 5 palleggi. La scelta vale dalla ricezione successiva; un gesto non eseguibile viene sostituito dall\'altro.',
   techniqueNow: 'Ricezione in corso',
-  techniqueNames: { palleggio: 'Palleggio', bagher: 'Bagher' } as Record<string, string>,
+  techniqueNames: { palleggio: 'Palleggio', bagher: 'Bagher', schiacciata: 'Schiacciata' } as Record<string, string>,
   receptionClasses: {
     highCentered: 'palla alta e centrata',
     offCenter: 'palla alta decentrata',
@@ -73,8 +73,13 @@ export const it = {
     flat: 'palla radente',
     palleggioUnreachable: 'non raggiungibile in palleggio',
     bagherUnreachable: 'non raggiungibile in bagher',
+    attack: 'alzata per l\'attacco',
+    spikeDefence: 'difesa di una schiacciata',
   } as Record<string, string>,
-  techniqueCounts: 'Palleggi / bagher eseguiti',
+  techniqueCounts: 'Palleggi / bagher / schiacciate eseguiti',
+  lastSpike: 'Ultima schiacciata',
+  spikeSummary: (kmh: number, down: number, side: number, standing: boolean) =>
+    `${kmh} km/h, ${down}° verso il basso, ${Math.abs(side)}° ${side >= 0 ? 'a destra' : 'a sinistra'}${standing ? ', senza rincorsa' : ''}`,
   // --- Squadra: più uomini in cerchio e passaggi ---
   team: 'Squadra',
   playerCount: 'Numero di uomini',
@@ -192,6 +197,12 @@ export const it = {
     strike: 'Bagher: estensione di gambe e spalle',
     impact: 'Bagher: rimbalzo sul piano',
     follow: 'Bagher: accompagnamento',
+    approach: 'Schiacciata: rincorsa',
+    takeoff: 'Schiacciata: piegata e stacco',
+    cock: 'Schiacciata: braccio caricato',
+    swing: 'Schiacciata: colpo',
+    hit: 'Schiacciata: impatto',
+    finish: 'Schiacciata: chiusura e atterraggio',
   } as Record<string, string>,
   ballPhases: {
     rising: 'In salita',
@@ -252,6 +263,12 @@ export const it = {
     strike: 'strike · bagher, colpo',
     impact: 'impact · bagher, rimbalzo sul piano',
     follow: 'follow · bagher, accompagnamento',
+    approach: 'approach · schiacciata, rincorsa',
+    takeoff: 'takeoff · schiacciata, stacco',
+    cock: 'cock · schiacciata, braccio caricato',
+    swing: 'swing · schiacciata, colpo',
+    hit: 'hit · schiacciata, impatto',
+    finish: 'finish · schiacciata, chiusura',
     recovery: 'recovery · pallone perso',
     dropping: 'dropping · caduta fisica',
     grounded: 'grounded · a terra',

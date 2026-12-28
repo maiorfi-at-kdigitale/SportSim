@@ -1,5 +1,4 @@
 import type { SimulationConfig } from '../model/config';
-import { palleggioJump, type PalleggioDefinition } from '../fundamentals/palleggio';
 import { ANKLE_HEIGHT, HIP_HEIGHT0, legLength, legUnderHip, type LegTargets } from './gait';
 
 /** Compenetrazione dei piedi d'appoggio nel suolo [m] (come nella corsa: carica i piedi). */
@@ -12,6 +11,14 @@ const smooth = (x: number) => {
   const u = Math.min(1, Math.max(0, x));
   return u * u * (3 - 2 * u);
 };
+
+/** Dati di un salto: comuni al palleggio in salto e alla schiacciata. */
+export interface JumpShape {
+  readonly params: {
+    readonly timing: { readonly loadDuration: number; readonly airTime: number; readonly landDuration: number; readonly legBlend: number };
+    readonly jump: { readonly loadDepth: number; readonly descentFraction: number; readonly toePush: number };
+  };
+}
 
 /** Stadio del salto (tempo dall'avvio del caricamento). */
 export type JumpStage = 'descent' | 'push' | 'air' | 'land' | 'stand';
@@ -36,14 +43,14 @@ export interface JumpProfile {
  *  - appoggio bipodale fermo.
  * Posizione e velocità sono continue in tutti i raccordi: nessun salto del riferimento.
  */
-export function jumpProfile(t: number, def: PalleggioDefinition, g: number): JumpProfile {
+export function jumpProfile(t: number, def: JumpShape, g: number): JumpProfile {
   const { timing, jump } = def.params;
   const L1 = timing.loadDuration * jump.descentFraction;
   const L2 = timing.loadDuration - L1;
   const A = timing.airTime;
   const Ld = timing.landDuration;
   const D = jump.loadDepth;
-  const v0 = palleggioJump(def, g).takeoffSpeed;
+  const v0 = (g * A) / 2;
   if (t < L1) {
     // Profilo cosinusoidale: accelerazione di picco D·π²/(2·L1²), da tenere sotto g (in appoggio il
     // bacino non può scendere più in fretta della caduta libera; vincolo verificato dai test).
@@ -80,7 +87,7 @@ export function jumpProfile(t: number, def: PalleggioDefinition, g: number): Jum
 }
 
 /** Durata complessiva del salto: caricamento + volo + atterraggio [s]. */
-export function jumpDuration(def: PalleggioDefinition): number {
+export function jumpDuration(def: JumpShape): number {
   const t = def.params.timing;
   return t.loadDuration + t.airTime + t.landDuration;
 }
@@ -104,7 +111,7 @@ export interface JumpTargets {
  * conserva la geometria dello stacco (i piedi salgono con il corpo). Riferimenti cinematici per
  * attuatori di posizione: il bacino è guidato dallo slide `root_z` (spinta assistita dichiarata).
  */
-export function jumpAt(t: number, def: PalleggioDefinition, ath: SimulationConfig['athlete'], g: number): JumpTargets {
+export function jumpAt(t: number, def: JumpShape, ath: SimulationConfig['athlete'], g: number): JumpTargets {
   const pr = jumpProfile(t, def, g);
   const hStand = standHipHeight(ath);
   const ground = pr.stage === 'descent' || pr.stage === 'push' || pr.stage === 'land' || pr.stage === 'stand';

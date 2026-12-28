@@ -36,6 +36,8 @@ try {
 
   const hud = (id) => page.getByTestId(id).innerText();
   await page.getByTestId('hud-state').filter({ hasText: 'Pronto' }).waitFor({ timeout: 30000 });
+  // Verifiche del palleggio (salto, recupero): il fondamentale è fissato, come nei test unitari.
+  await page.evaluate(() => window.__runtime.setTechniqueMode('palleggio'));
   // Immagini confrontabili: niente riduzione automatica della grafica (qui il rendering è software).
   await page.evaluate(() => (window.__runtime.adaptiveQuality = false));
   result.checks.wasmInitializedAndModelLoaded = true;
