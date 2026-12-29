@@ -43,11 +43,36 @@ chiude.
 l'uomo è in squadra; il gesto del mancino è lo specchio esatto. La UI la mostra nel selettore, nella tabella della
 squadra e nel pannello dell'uomo selezionato. Nell'app il seme è casuale a ogni caricamento, nei test è fisso.
 
+## Variabilità fra un'esecuzione e l'altra
+
+Coordinare tempo, rincorsa, traiettoria della palla e mira non riesce mai due volte uguale. A ogni alzata si estrae
+una **variante** della definizione (`varySpike`), usata da alzata, rincorsa, punto di contatto e gesto: il corpo si
+posiziona in base alla variante, quindi la mano arriva comunque sulla palla. Ogni grandezza è gaussiana attorno al
+riferimento, troncata a 2σ (`SPIKE_SPREAD`).
+
+| Cosa cambia | σ |
+| --- | --- |
+| Angoli di spalle, gomiti e polsi in ogni posa | 0,06–0,12 rad |
+| Gli stessi nel braccio che colpisce, in frustata e impatto | 30% dei valori sopra |
+| Busto (avanti-indietro e di lato) e collo | 0,06 rad |
+| Anche, ginocchia e abduzione, gamba per gamba; appoggi alla ricaduta | 0,06–0,16 rad |
+| Salto: tempo di volo, piegata (profondità e durata) | 0,022 s, 10%, 0,025 s |
+| Rincorsa: direzione, lunghezza, avanzamento in volo | 11°, 15%, 15% |
+| Orientamento del corpo al colpo | 4° |
+| Passo di stacco, ritmo del colpo e istanti delle pose | 7 cm, 8%, 15 ms |
+| Errore di mira della mano sulla palla | 2 cm |
+
+Le estrazioni usano un generatore separato (seme fisso nei test), così alzata e scelta del colpo restano come prima.
+La variante sulla verticale non ha rincorsa, quindi non ne varia la direzione. Il contatto è di norma fra 2,9 e 3,2 m
+(medio 3,1), di rado fino a 2,8 m quando la mano prende la palla dall'alto, e cade entro 2 cm dall'apice del salto. Con una variabilità più ampia sulla frustata la mano arrivava
+in ritardo di circa 70 ms e mancava la palla: per questo lì è ridotta. `finishDuration` è passata a 0,7 s per
+riassorbire gli appoggi dopo l'atterraggio.
+
 ## Alzata e scelta del colpo
 
 - L'alzata è decisa **al colpo precedente** (palleggio o bagher): apice 8,6 m, palla a circa 1 m davanti al punto
   di stacco di chi schiaccerà. Nel 15% dei casi è di chi alza, sulla propria verticale.
-- L'impatto nominale è a ~3,15 m (con il salto ridotto del 30% i 3,50–3,80 m non sono più raggiungibili); un
+- L'impatto di riferimento è a ~3,15 m (con il salto ridotto del 30% i 3,50–3,80 m non sono più raggiungibili); un
   contatto sotto 2,75 m non conta come colpo.
 - Con due uomini l'alzata è più corta: il cerchio non lascia tutta la rincorsa.
 - Se la palla non lascia il tempo di rincorsa e salto, la ricezione torna ordinaria.

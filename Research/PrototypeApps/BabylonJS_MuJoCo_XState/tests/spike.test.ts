@@ -19,6 +19,7 @@ import {
   spikeReach,
   spikeSpeed,
   swingDuration,
+  varySpike,
 } from '../src/controller/spike';
 import { validateFundamental } from '../src/fundamentals/contract';
 import { SPIKE } from '../src/fundamentals/spike';
@@ -221,6 +222,47 @@ describe('schiacciata: geometria ed estrazioni', () => {
   });
 });
 
+describe('schiacciata: variabilità fra un\'esecuzione e l\'altra', () => {
+  const rng = mulberry32(9);
+  const many = Array.from({ length: 500 }, () => varySpike(SPIKE, rng));
+  const spread = (get: (d: (typeof many)[number]) => number) => sd(many.map(get));
+
+  it('ogni angolo articolare cambia in tutte le pose, di poco rispetto al gesto', () => {
+    for (const [key, roles] of Object.entries(SPIKE.params.poses)) {
+      for (const role of ['hit', 'guide'] as const) {
+        for (const joint of Object.keys(roles[role]) as (keyof (typeof roles)['hit'])[]) {
+          const get = (d: (typeof many)[number]) => d.params.poses[key as keyof typeof SPIKE.params.poses][role][joint];
+          // Il gomito dritto e i limiti articolari tagliano una parte delle estrazioni.
+          expect(spread(get)).toBeGreaterThan(0.01);
+          expect(Math.max(...many.map((d) => Math.abs(get(d) - roles[role][joint])))).toBeLessThan(0.3);
+        }
+      }
+    }
+    for (const stage of ['cock', 'contact', 'through', 'landing'] as const) {
+      for (const side of ['sx', 'dx'] as const) expect(spread((d) => d.params.style.legs[stage][side].hip)).toBeGreaterThan(0.05);
+    }
+  });
+
+  it('cambiano salto, rincorsa, orientamento, testa e mira; il riferimento resta intatto', () => {
+    expect(spread((d) => (G * d.params.timing.airTime ** 2) / 8)).toBeGreaterThan(0.03);
+    expect(spread((d) => d.params.style.approachAngle)).toBeGreaterThan(7 * DEG);
+    expect(spread((d) => d.params.approach.runUp)).toBeGreaterThan(0.15);
+    expect(spread((d) => d.params.style.bodyYaw)).toBeGreaterThan(2 * DEG);
+    expect(spread((d) => d.params.style.neck.contact)).toBeGreaterThan(0.03);
+    expect(spread((d) => d.params.style.aim.y)).toBeGreaterThan(0.01);
+    expect(Object.values(SPIKE.params.style.trunkSide).every((v) => v === 0)).toBe(true);
+    expect(SPIKE.params.timing.airTime).toBe(0.945);
+  });
+
+  it('il punto di contatto segue la variante, anche per il mancino', () => {
+    const heights = many.map((d) => spikeContactPoint(d, KNEE, G).height);
+    expect(sd(heights)).toBeGreaterThan(0.03);
+    expect(Math.min(...heights)).toBeGreaterThan(2.95);
+    const d = many[0];
+    expect(spikeContactPoint(d, KNEE, G, 'left').offset.y).not.toBeCloseTo(-spikeContactPoint(d, KNEE, G).offset.y, 4);
+  });
+});
+
 describe('schiacciata nel solver', () => {
   let mj: MainModule;
   beforeAll(async () => {
@@ -263,7 +305,9 @@ describe('schiacciata nel solver', () => {
   });
 
   interface Run {
-    spikes: (SpikeRecord & { velocity: number; travel: number; flight: number; contact: boolean; belowApex: number })[];
+    spikes: (SpikeRecord & { velocity: number; travel: number; flight: number; contact: boolean; belowApex: number; apex: number; course: number; feet: number })[];
+    /** Salti di schiacciata conclusi senza toccare il pallone. */
+    misses: number;
     hands: string[];
     counts: { palleggio: number; bagher: number; schiacciata: number };
     digs: number;
@@ -284,6 +328,7 @@ describe('schiacciata nel solver', () => {
     const flights: number[] = [];
     const helpers: Run['helpers'] = [];
     const stagger: number[] = [];
+    let misses = 0;
     // Quota massima del bacino in volo e quota al contatto, per schiacciatore.
     const peaks = new Map<number, number>();
     const struck = new Map<number, number>();
@@ -325,12 +370,23 @@ describe('schiacciata nel solver', () => {
         const leave = leaves.get(pl.id);
         if (leave && pl.controller.airborne) peaks.set(pl.id, Math.max(peaks.get(pl.id) ?? 0, pelvis(pl)));
         if (leave && !pl.controller.airborne) {
+          if (!struck.has(pl.id)) {
+            misses++;
+            leaves.delete(pl.id);
+            peaks.delete(pl.id);
+            continue;
+          }
           const spike = [...spikes].reverse().find((s) => s.player === pl.id)!;
+          spike.apex = peaks.get(pl.id)!;
           spike.belowApex = peaks.get(pl.id)! - struck.get(pl.id)!;
           peaks.delete(pl.id);
           const down = pl.root.measuredPose();
           flights.push(Math.hypot(down.x - leave.x, down.y - leave.y));
-          [...spikes].reverse().find((s) => s.player === pl.id)!.flight = flights.at(-1)!;
+          spike.flight = flights.at(-1)!;
+          spike.course = Math.atan2(Math.sin(Math.atan2(down.y - leave.y, down.x - leave.x) - spike.yaw), Math.cos(Math.atan2(down.y - leave.y, down.x - leave.x) - spike.yaw));
+          const f = pl.measuredFeet();
+          spike.feet = (f.sx.x - f.dx.x) * Math.cos(down.yaw) + (f.sx.y - f.dx.y) * Math.sin(down.yaw);
+          struck.delete(pl.id);
           leaves.delete(pl.id);
         }
       }
@@ -346,6 +402,9 @@ describe('schiacciata nel solver', () => {
           travel: Math.hypot(at.x - from.x, at.y - from.y),
           flight: NaN,
           belowApex: NaN,
+          apex: NaN,
+          course: NaN,
+          feet: NaN,
           contact: Math.hypot(s.ball.x - s.hand.x, s.ball.y - s.hand.y, s.ball.z - s.hand.z) < 0.17,
         });
         starts.clear();
@@ -360,6 +419,7 @@ describe('schiacciata nel solver', () => {
       state: sim.state,
       helpers: helpers.map((h) => ({ ...h, back: Math.max(0, ...settling.map((w) => w.back)) })),
       stagger,
+      misses,
     };
     sim.dispose();
     return out;
@@ -372,13 +432,13 @@ describe('schiacciata nel solver', () => {
     single = run(1, 'auto', 150);
   }, 600_000);
 
-  it('colpisce con un contatto reale della mano, fra 3 e 4 m, a palla in uscita con la velocità estratta', () => {
+  it('colpisce con un contatto reale della mano, di norma sopra 2,9 m, a palla in uscita con la velocità estratta', () => {
     for (const r of [team, single]) {
       expect(r.state).toBe('running');
       expect(r.spikes.length).toBeGreaterThan(8);
       for (const s of r.spikes) {
         expect(s.contact).toBe(true);
-        expect(s.ball.z).toBeGreaterThanOrEqual(3);
+        expect(s.ball.z).toBeGreaterThanOrEqual(SPIKE.params.setUp.minHeight);
         expect(s.ball.z).toBeLessThanOrEqual(4);
         expect(s.handSpeed).toBeGreaterThan(5);
         expect(s.shot.speed / s.handSpeed).toBeGreaterThan(0.6);
@@ -414,8 +474,25 @@ describe('schiacciata nel solver', () => {
     for (const s of all.filter((x) => x.standing)) expect(s.flight).toBeLessThan(0.3);
   });
 
+  it('il contatto basso è un\'eccezione: almeno il 95% sopra 2,9 m', () => {
+    const all = [...team.spikes, ...single.spikes];
+    expect(all.filter((s) => s.ball.z >= 2.9).length).toBeGreaterThanOrEqual(0.95 * all.length);
+  });
+
   it('la mano colpisce la palla quando il salto è alla massima altezza', () => {
-    for (const s of [...team.spikes, ...single.spikes]) expect(s.belowApex).toBeLessThan(0.01);
+    for (const s of [...team.spikes, ...single.spikes]) expect(s.belowApex).toBeLessThan(0.02);
+  });
+
+  it('ogni schiacciata è diversa (salto, traiettoria in aria, ricaduta), senza salti a vuoto in più', () => {
+    const all = [...team.spikes, ...single.spikes];
+    const approach = all.filter((s) => !s.standing);
+    expect(sd(approach.map((s) => s.apex))).toBeGreaterThan(0.025);
+    expect(sd(approach.map((s) => s.course))).toBeGreaterThan(5 * DEG);
+    expect(Math.max(...approach.map((s) => Math.abs(s.course)))).toBeLessThan(45 * DEG);
+    expect(sd(approach.map((s) => s.flight))).toBeGreaterThan(0.08);
+    expect(sd(approach.map((s) => s.feet))).toBeGreaterThan(0.04);
+    expect(sd(all.map((s) => s.hand.z))).toBeGreaterThan(0.03);
+    expect(team.misses + single.misses).toBeLessThanOrEqual(0.03 * all.length);
   });
 
   it('schiacciano sia i destrorsi sia i mancini, ognuno sempre con la propria mano', () => {

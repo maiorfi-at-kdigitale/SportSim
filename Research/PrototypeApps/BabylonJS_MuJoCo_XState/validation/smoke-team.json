@@ -1,6 +1,6 @@
 {
   "url": "http://127.0.0.1:4175/",
-  "startedAt": "2026-12-29T03:49:10.069Z",
+  "startedAt": "2026-12-29T08:25:35.593Z",
   "checks": {
     "firstTabFocusIsStart": true,
     "fourRows": true,
@@ -31,31 +31,31 @@
   "invalidMessage": "Valore non valido: inserisci un numero intero da 1 a 6.",
   "adjustedMessage": "Valore portato a 6 (intero entro i limiti).",
   "realTime": {
-    "simTime": 0.5370000000000004,
-    "fps": "2",
+    "simTime": 0.5080000000000003,
+    "fps": "1",
     "tick": 0.5999999046325684
   },
   "passes": {
-    "simTime": 4.984999999999999,
-    "wallMs": 11212.299999713898,
+    "simTime": 4.92599999999998,
+    "wallMs": 12897.5,
     "receptions": [
       {
         "thrower": 3,
         "destination": 1,
         "receiver": 1,
-        "tick": 2907
+        "tick": 2918
       },
       {
         "thrower": 1,
         "destination": 2,
         "receiver": 3,
-        "tick": 2984
+        "tick": 2996
       },
       {
         "thrower": 3,
         "destination": 4,
         "receiver": 4,
-        "tick": 4756
+        "tick": 4770
       }
     ],
     "passes": 4,
@@ -75,7 +75,7 @@
     "thrower": 4,
     "destination": 3,
     "receiver": 3,
-    "ballZ": 4.502825892775024
+    "ballZ": 4.500963950672182
   },
   "hudDuringPass": {
     "lastPass": "Uomo 4 → Uomo 3",
@@ -105,5 +105,5 @@
     "slot": 0
   },
   "ok": true,
-  "finishedAt": "2026-12-29T03:50:25.735Z"
+  "finishedAt": "2026-12-29T08:26:51.512Z"
 }
