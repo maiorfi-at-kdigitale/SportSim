@@ -1,5 +1,5 @@
 {
-  "startedAt": "2026-12-28T21:56:57.234Z",
+  "startedAt": "2026-12-29T01:49:46.428Z",
   "checks": {
     "stableWhenIdle": true,
     "defaultsRestoreImage": true,
@@ -21,178 +21,178 @@
   "effects": {
     "renderScale": {
       "valore": 0.4,
-      "permille": 441.65,
-      "max": 103
+      "permille": 440.73,
+      "max": 115
     },
     "maxPixelRatio": {
       "valore": 0.5,
-      "permille": 374.52,
-      "max": 95
+      "permille": 369.74,
+      "max": 87
     },
     "maxMegapixels": {
       "valore": 0.5,
-      "permille": 173.06,
-      "max": 54
+      "permille": 170.75,
+      "max": 76
     },
     "antialias": {
       "valore": "none",
-      "permille": 9.29,
-      "max": 66
+      "permille": 8.6,
+      "max": 104
     },
     "shadowMode": {
       "valore": "blob",
-      "permille": 3.16,
-      "max": 58
+      "permille": 3.6,
+      "max": 59
     },
     "shadowMapSize": {
       "valore": 256,
-      "permille": 0.72,
-      "max": 42
+      "permille": 0.63,
+      "max": 41
     },
     "shadowFilter": {
       "valore": "pcfHigh",
-      "permille": 0.68,
-      "max": 33
+      "permille": 0.6,
+      "max": 37
     },
     "shadowSoftness": {
       "valore": 0.5,
-      "permille": 1.83,
-      "max": 51
+      "permille": 1.84,
+      "max": 53
     },
     "shadowStrength": {
       "valore": 0.2,
-      "permille": 2.17,
-      "max": 54
+      "permille": 2.16,
+      "max": 55
     },
     "shadowBias": {
       "valore": 0.01,
-      "permille": 0.14,
-      "max": 49
+      "permille": 0.02,
+      "max": 13
     },
     "shadowNormalBias": {
       "valore": 0.05,
-      "permille": 1.68,
+      "permille": 1.57,
       "max": 54
     },
     "shadowPlayers": {
       "valore": false,
-      "permille": 1.77,
-      "max": 54
+      "permille": 1.73,
+      "max": 55
     },
     "shadowBalls": {
       "valore": false,
-      "permille": 0.43,
-      "max": 54
+      "permille": 0.61,
+      "max": 52
     },
     "selfShadows": {
       "valore": true,
-      "permille": 0.56,
-      "max": 37
+      "permille": 0.6,
+      "max": 39
     },
     "sun": {
       "valore": false,
-      "permille": 805.91,
+      "permille": 805.92,
       "max": 104
     },
     "sunIntensity": {
       "valore": 2.5,
-      "permille": 1.28,
-      "max": 58
+      "permille": 1.1,
+      "max": 59
     },
     "sunColor": {
       "valore": "#ff4040",
-      "permille": 5.95,
-      "max": 75
+      "permille": 5.21,
+      "max": 77
     },
     "sunAzimuth": {
       "valore": 120,
-      "permille": 15.1,
+      "permille": 13.95,
       "max": 104
     },
     "sunElevation": {
       "valore": 25,
-      "permille": 8.43,
-      "max": 122
+      "permille": 7.95,
+      "max": 119
     },
     "sky": {
       "valore": false,
-      "permille": 801.15,
-      "max": 161
+      "permille": 801.35,
+      "max": 167
     },
     "skyIntensity": {
       "valore": 0.1,
-      "permille": 10.43,
-      "max": 140
+      "permille": 9.48,
+      "max": 145
     },
     "skyColor": {
       "valore": "#4040ff",
-      "permille": 8.35,
-      "max": 121
+      "permille": 7.51,
+      "max": 125
     },
     "groundColor": {
       "valore": "#00ff00",
-      "permille": 4.26,
-      "max": 88
+      "permille": 3.58,
+      "max": 84
     },
     "fillLight": {
       "valore": 0,
-      "permille": 6.03,
+      "permille": 5.24,
       "max": 90
     },
     "specular": {
       "valore": true,
-      "permille": 0.67,
-      "max": 48
+      "permille": 0.69,
+      "max": 52
     },
     "specularFloor": {
       "valore": 1,
-      "permille": 796.2,
+      "permille": 796.76,
       "max": 60
     },
     "specularPlayers": {
       "valore": 1,
-      "permille": 0.97,
+      "permille": 1.07,
       "max": 205
     },
     "specularBall": {
       "valore": 1,
-      "permille": 10.69,
+      "permille": 10.68,
       "max": 135
     },
     "specularPower": {
       "valore": 4,
-      "permille": 802.32,
-      "max": 75
+      "permille": 802.77,
+      "max": 76
     },
     "floorTexture": {
       "valore": false,
-      "permille": 796.52,
-      "max": 136
+      "permille": 797.13,
+      "max": 139
     },
     "floorColor": {
       "valore": "#3060a0",
-      "permille": 796.79,
-      "max": 188
+      "permille": 797.38,
+      "max": 189
     },
     "playerTexture": {
       "valore": false,
-      "permille": 9.63,
+      "permille": 8.86,
       "max": 235
     },
     "ballTexture": {
       "valore": false,
-      "permille": 53.5,
+      "permille": 53.49,
       "max": 195
     },
     "reliefFloor": {
       "valore": true,
-      "permille": 207.85,
+      "permille": 209.18,
       "max": 14
     },
     "reliefPlayers": {
       "valore": true,
-      "permille": 1.6,
-      "max": 36
+      "permille": 1.26,
+      "max": 28
     },
     "reliefBall": {
       "valore": true,
@@ -201,28 +201,28 @@
     },
     "reliefStrength": {
       "valore": 3,
-      "permille": 0.59,
-      "max": 36
+      "permille": 0.47,
+      "max": 50
     },
     "textureFilter": {
       "valore": "nearest",
-      "permille": 482.1,
-      "max": 103
+      "permille": 482.91,
+      "max": 97
     },
     "anisotropyFloor": {
       "valore": 16,
       "permille": 1.23,
-      "max": 7
+      "max": 5
     },
     "anisotropyBodies": {
       "valore": 16,
-      "permille": 0.87,
-      "max": 33
+      "permille": 0.73,
+      "max": 37
     },
     "playerDetail": {
       "valore": 0.5,
-      "permille": 3.31,
-      "max": 129
+      "permille": 2.89,
+      "max": 178
     },
     "ballDetail": {
       "valore": 0.5,
@@ -231,37 +231,37 @@
     },
     "playerTextureScale": {
       "valore": 0.5,
-      "permille": 2.02,
+      "permille": 2.01,
       "max": 69
     },
     "ballTextureScale": {
       "valore": 0.5,
-      "permille": 13.93,
-      "max": 106
+      "permille": 13.96,
+      "max": 105
     },
     "floorTextureScale": {
       "valore": 0.25,
-      "permille": 358.91,
-      "max": 78
+      "permille": 360.44,
+      "max": 63
     },
     "wireframe": {
       "valore": true,
-      "permille": 807.96,
-      "max": 216
+      "permille": 808.03,
+      "max": 208
     },
     "background": {
       "valore": "#203040",
-      "permille": 192.47,
+      "permille": 192.48,
       "max": 187
     },
     "fog": {
       "valore": true,
-      "permille": 784.03,
+      "permille": 784.57,
       "max": 112
     },
     "fogDensity": {
       "valore": 0.1,
-      "permille": 809.88,
+      "permille": 809.85,
       "max": 129
     },
     "fogColor": {
@@ -271,98 +271,98 @@
     },
     "exposure": {
       "valore": 1.8,
-      "permille": 805.52,
+      "permille": 805.47,
       "max": 60
     },
     "contrast": {
       "valore": 2,
-      "permille": 804.84,
+      "permille": 804.88,
       "max": 25
     },
     "toneMapping": {
       "valore": "aces",
-      "permille": 809.5,
+      "permille": 809.49,
       "max": 50
     },
     "bloom": {
       "valore": true,
-      "permille": 34.13,
-      "max": 55
+      "permille": 31.11,
+      "max": 54
     },
     "bloomWeight": {
       "valore": 1,
-      "permille": 43.33,
-      "max": 85
+      "permille": 39.17,
+      "max": 90
     },
     "bloomThreshold": {
       "valore": 0.3,
-      "permille": 995.24,
+      "permille": 995.32,
       "max": 62
     },
     "bloomKernel": {
       "valore": 128,
-      "permille": 46.1,
-      "max": 31
+      "permille": 44.08,
+      "max": 30
     },
     "sharpen": {
       "valore": true,
-      "permille": 348.38,
-      "max": 71
+      "permille": 347.5,
+      "max": 78
     },
     "sharpenAmount": {
       "valore": 2,
-      "permille": 738.62,
-      "max": 144
+      "permille": 738.76,
+      "max": 136
     },
     "chromaticAberration": {
       "valore": true,
-      "permille": 763.13,
+      "permille": 762.43,
       "max": 222
     },
     "chromaticAmount": {
       "valore": 100,
-      "permille": 789.54,
+      "permille": 789.92,
       "max": 235
     },
     "grain": {
       "valore": true,
-      "permille": 438.94,
+      "permille": 438.6,
       "max": 10
     },
     "grainIntensity": {
       "valore": 50,
-      "permille": 743.05,
-      "max": 39
+      "permille": 743.03,
+      "max": 38
     },
     "showPlayers": {
       "valore": false,
-      "permille": 12.77,
-      "max": 204
+      "permille": 12.02,
+      "max": 213
     },
     "showBall": {
       "valore": false,
       "permille": 55.75,
-      "max": 152
+      "max": 162
     },
     "showGroundBalls": {
       "valore": false,
-      "permille": 10.91,
-      "max": 148
+      "permille": 11.84,
+      "max": 150
     },
     "showFloor": {
       "valore": false,
-      "permille": 796.77,
-      "max": 175
+      "permille": 797.39,
+      "max": 173
     },
     "showCourtLines": {
       "valore": false,
-      "permille": 5.66,
-      "max": 181
+      "permille": 5.49,
+      "max": 180
     },
     "showGuides": {
       "valore": false,
-      "permille": 1.52,
-      "max": 102
+      "permille": 1.48,
+      "max": 100
     },
     "showTargetRings": {
       "valore": false,
@@ -371,28 +371,28 @@
     },
     "showMotionMarkers": {
       "valore": false,
-      "permille": 8.57,
-      "max": 194
+      "permille": 6.7,
+      "max": 191
     },
     "showBallMarker": {
       "valore": false,
-      "permille": 0.18,
-      "max": 129
+      "permille": 0.09,
+      "max": 132
     },
     "cameraFov": {
       "valore": 70,
-      "permille": 738.06,
-      "max": 237
+      "permille": 737.26,
+      "max": 235
     },
     "viewDistance": {
       "valore": 20,
-      "permille": 176.38,
+      "permille": 176.28,
       "max": 153
     },
     "showTeamMarkers": {
       "valore": false,
-      "permille": 1.28,
-      "max": 113
+      "permille": 1.19,
+      "max": 135
     }
   },
   "problems": [],

@@ -106,10 +106,13 @@ export function gaussian(rng: Rng, k = 3): number {
   return 0;
 }
 
-/** Velocità media del pallone per l'angolo verticale `elevation` (0 → 30 km/h, −60° → 130 km/h) [m/s]. */
+/**
+ * Velocità media del pallone per l'angolo verticale `elevation` [m/s]: 30 km/h (0°) → 130 km/h (−60°) dal
+ * solo braccio, aumentate di `trunkPower` dalla chiusura del busto.
+ */
 export function spikeSpeed(elevation: number, def: SpikeDefinition): number {
   const s = def.params.shot;
-  return s.speedFlat + (s.speedSteep - s.speedFlat) * clamp(elevation / s.elevationMin, 0, 1);
+  return (1 + s.trunkPower) * (s.speedFlat + (s.speedSteep - s.speedFlat) * clamp(elevation / s.elevationMin, 0, 1));
 }
 
 /** Angolo verticale che porta il pallone alla quota di ricezione alla distanza `d`, partendo da quota `z`. */
@@ -152,48 +155,85 @@ export function relativeBearing(from: PlanarVector, yaw: number, to: PlanarVecto
 }
 
 /**
- * Bersaglio fra gli uomini entro l'arco visivo (±60°), estratto a caso; null se non ce n'è nessuno.
+ * I due uomini «di fronte» allo schiacciatore: i più vicini alla direzione dello sguardo entro l'arco visivo
+ * (±60°); a parità di angolo decide il caso.
  */
-export function pickSpikeTarget(
+export function frontReceivers(
   from: PlanarVector,
   yaw: number,
   candidates: readonly SpikeTarget[],
   def: SpikeDefinition,
   rng: Rng,
-): SpikeTarget | null {
-  const seen = candidates.filter((c) => Math.abs(relativeBearing(from, yaw, c)) <= def.params.shot.targetArc);
-  return seen.length ? seen[Math.min(seen.length - 1, Math.floor(rng() * seen.length))] : null;
+): SpikeTarget[] {
+  return candidates
+    .map((c) => ({ c, off: Math.round(Math.abs(relativeBearing(from, yaw, c)) * 100), tie: rng() }))
+    .filter((x) => x.off <= Math.round(def.params.shot.targetArc * 100))
+    .sort((a, b) => a.off - b.off || a.tie - b.tie)
+    .slice(0, 2)
+    .map((x) => x.c);
 }
 
 /**
- * Colpo voluto: direzione verso il bersaglio (o dritto avanti) più la casualità gaussiana. L'angolo
- * orizzontale resta entro ±45° dallo sguardo; verticale e velocità sono estratti attorno ai valori nominali.
+ * Colpo voluto. L'angolo orizzontale è gaussiano attorno allo sguardo (media 0°, σ 30°, troncato a 3σ); il
+ * ricevitore atteso è quello, fra `receivers`, più vicino a quella direzione, e l'angolo verticale mira alla
+ * sua distanza. Verticale e velocità sono estratti attorno ai valori nominali.
  */
 export function drawShot(
   from: Vec3,
   yaw: number,
-  target: PlanarVector | null,
+  receivers: readonly SpikeTarget[],
   g: number,
   def: SpikeDefinition,
   rng: Rng,
-): SpikeShot {
+): { shot: SpikeShot; target: SpikeTarget | null } {
   const s = def.params.shot;
-  const aim = target ? relativeBearing(from, yaw, target) : 0;
-  let azimuth = NaN;
-  for (let i = 0; i < 64 && !(Math.abs(azimuth) <= s.azimuthMax); i++) azimuth = aim + s.azimuthSigma * gaussian(rng);
-  if (!(Math.abs(azimuth) <= s.azimuthMax)) azimuth = clamp(aim, -s.azimuthMax, s.azimuthMax);
+  const azimuth = clamp(s.azimuthSigma * gaussian(rng), -s.azimuthMax, s.azimuthMax);
+  const off = (t: SpikeTarget) => Math.abs(relativeBearing(from, yaw, t) - azimuth);
+  const target = receivers.reduce<SpikeTarget | null>((best, t) => (!best || off(t) < off(best) ? t : best), null);
   const distance = target ? Math.hypot(target.x - from.x, target.y - from.y) : 5;
   const nominal = spikeElevation(from.z, distance, g, def);
   const elevation = clamp(nominal + s.elevationSigma * gaussian(rng), s.elevationMin, 0);
   const speed = Math.max(spikeSpeed(elevation, def) + s.speedSigma * gaussian(rng), s.speedFlat / 2);
-  return { azimuth, elevation, speed };
+  return { shot: { azimuth, elevation, speed }, target };
+}
+
+/** Distanza orizzontale a cui il colpo scende alla quota di ricezione [m]. */
+export function spikeReach(z: number, shot: SpikeShot, g: number, def: SpikeDefinition): number {
+  const vz = shot.speed * Math.sin(shot.elevation);
+  const drop = Math.max(0, z - def.params.shot.receiveHeight);
+  return shot.speed * Math.cos(shot.elevation) * ((vz + Math.sqrt(vz * vz + 2 * g * drop)) / g);
+}
+
+/**
+ * Posti dei due difensori: il primo (`expected`) sulla direzione del colpo, dove il pallone scende al piano
+ * del bagher; il secondo copre l'altro lato. Ci si avvicina soltanto: mai oltre la distanza di partenza
+ * (salvo il minimo di sicurezza). Entrambi guardano il punto d'impatto.
+ */
+export function defenceSpots(
+  contact: Vec3,
+  yaw: number,
+  shot: SpikeShot,
+  homes: readonly PlanarVector[],
+  g: number,
+  def: SpikeDefinition,
+): PlanarPose[] {
+  const d = def.params.defence;
+  const reach = spikeReach(contact.z, shot, g, def);
+  const other = shot.azimuth >= 0 ? -1 : 1;
+  return homes.map((home, i) => {
+    const bearing = shot.azimuth + (i === 0 ? 0 : other * d.coverAngle);
+    const far = Math.max(d.minDistance, Math.hypot(home.x - contact.x, home.y - contact.y) - d.platformReach);
+    const r = clamp(reach, d.minDistance, far) + d.platformReach;
+    const a = yaw - bearing;
+    return { x: contact.x + r * Math.cos(a), y: contact.y + r * Math.sin(a), yaw: wrapAngle(a + Math.PI) };
+  });
 }
 
 /** Durata del colpo: più potente è il tiro, più veloce è il braccio. */
 export function swingDuration(speed: number, def: SpikeDefinition): number {
   const s = def.params.shot;
   const t = def.params.timing;
-  const u = clamp((speed - s.speedFlat) / (s.speedSteep - s.speedFlat), 0, 1);
+  const u = clamp((speed - spikeSpeed(0, def)) / (spikeSpeed(s.elevationMin, def) - spikeSpeed(0, def)), 0, 1);
   return t.swingDurationSlow + (t.swingDurationFast - t.swingDurationSlow) * u;
 }
 
@@ -271,6 +311,8 @@ export interface SpikeFrame {
   guide: SpikeArm;
   trunk: number;
   legs: SpikeLegs;
+  /** Sfalsamento dei piedi ancora presente in volo (1 allo stacco, 0 al contatto). */
+  stagger: number;
 }
 
 /** Corpo al tempo `tau` dall'impatto: braccia, tronco e scostamento delle gambe in volo. */
@@ -306,6 +348,7 @@ export function spikeFrame(def: SpikeDefinition, tau: number, swing: number, bal
     guide: arm('guide'),
     trunk: hermite(keys.map((k) => ({ t: times[k], v: trunk[k] })), tau),
     legs: { hip: leg('hip'), knee: leg('knee') },
+    stagger: hermite([{ t: leave, v: 1 }, { t: 0, v: 0 }], tau),
   };
 }
 

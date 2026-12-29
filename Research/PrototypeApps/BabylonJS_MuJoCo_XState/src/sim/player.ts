@@ -102,6 +102,8 @@ export class Player {
   manualIntent: MotionIntent = { kind: 'stop', heading: { mode: 'hold' } };
   interceptPlan: InterceptPlan | null = null;
   posture: MotionPosture = 'receive';
+  /** Sta tornando al proprio posto dopo la difesa di una schiacciata. */
+  returning = false;
   /** Fondamentale scelto per la ricezione in corso (dal coordinatore). */
   technique: Technique = 'palleggio';
   /** Orientamento da tenere nella ricezione in bagher [rad]. */
@@ -208,6 +210,7 @@ export class Player {
     this.locomotion.reset(this.root.measuredPose(), this.measuredFeet());
     this.interceptPlan = null;
     this.leap = null;
+    this.returning = false;
     this.posture = 'receive';
     this.technique = 'palleggio';
     this.mode = 'auto';

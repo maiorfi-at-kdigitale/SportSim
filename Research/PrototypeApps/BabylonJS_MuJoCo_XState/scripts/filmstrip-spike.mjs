@@ -77,7 +77,7 @@ try {
     await sleep(500);
     shots.push((await page.getByTestId('scene').screenshot()).toString('base64'));
   };
-  const TAUS = [-1.5, -1.02, -0.7, -0.42, -0.24, -0.1, 0.0, 0.1, 0.22, 0.34, 0.55, 0.85];
+  const TAUS = [-1.5, -0.82, -0.62, -0.42, -0.24, -0.1, 0.0, 0.1, 0.22, 0.34, 0.55, 0.85];
   for (const [view, hand] of [['side', 'right'], ['back', 'right'], ['back', 'left']]) {
     for (const [i, tau] of TAUS.entries()) await capture({ tau, fresh: i === 0, view, hand });
   }

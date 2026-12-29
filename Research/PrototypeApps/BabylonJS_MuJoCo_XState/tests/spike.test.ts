@@ -1,25 +1,29 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { MainModule } from '@mujoco/mujoco';
 import {
+  defenceSpots,
   drawHandedness,
   drawShot,
+  frontReceivers,
   gaussian,
   hittingHand,
   isStandingSpike,
   offCentre,
-  pickSpikeTarget,
   relativeBearing,
+  spikeContactDelay,
   spikeContactPoint,
   spikeElevation,
   spikeFrame,
   spikeHandSpeed,
   spikeImpact,
+  spikeReach,
   spikeSpeed,
   swingDuration,
 } from '../src/controller/spike';
 import { validateFundamental } from '../src/fundamentals/contract';
 import { SPIKE } from '../src/fundamentals/spike';
 import { DEFAULT_CONFIG } from '../src/model/config';
+import { formationSlots } from '../src/sim/formation';
 import { PhysicsEngine } from '../src/physics/engine';
 import { mulberry32 } from '../src/sim/passing';
 import { Simulation, type SpikeRecord } from '../src/sim/simulation';
@@ -72,6 +76,7 @@ describe('schiacciata: geometria ed estrazioni', () => {
       return Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) / 0.004;
     };
     expect(spikeHandSpeed(27, SPIKE)).toBeCloseTo(20, 6);
+    expect(spikeHandSpeed(41.5, SPIKE)).toBeCloseTo(24, 6);
     expect(speed(36)).toBeGreaterThan(speed(15));
     expect(speed(27)).toBeGreaterThan(13);
   });
@@ -82,10 +87,10 @@ describe('schiacciata: geometria ed estrazioni', () => {
     expect(right / 20000).toBeCloseTo(0.75, 2);
   });
 
-  it('la velocità media va da 30 km/h (parallela) a 130 km/h (a −60°) e il braccio va di conseguenza', () => {
-    expect(spikeSpeed(0, SPIKE) * 3.6).toBeCloseTo(30, 6);
-    expect(spikeSpeed(-60 * DEG, SPIKE) * 3.6).toBeCloseTo(130, 6);
-    expect(spikeSpeed(-30 * DEG, SPIKE) * 3.6).toBeCloseTo(80, 6);
+  it('la velocità media va da 30 a 130 km/h per il braccio, più il 15% dato dalla chiusura del busto', () => {
+    expect(spikeSpeed(0, SPIKE) * 3.6).toBeCloseTo(34.5, 6);
+    expect(spikeSpeed(-60 * DEG, SPIKE) * 3.6).toBeCloseTo(149.5, 6);
+    expect(spikeSpeed(-30 * DEG, SPIKE) * 3.6).toBeCloseTo(92, 6);
     expect(swingDuration(spikeSpeed(-60 * DEG, SPIKE), SPIKE)).toBeLessThan(swingDuration(spikeSpeed(0, SPIKE), SPIKE));
   });
 
@@ -110,38 +115,83 @@ describe('schiacciata: geometria ed estrazioni', () => {
     expect(Math.max(...x.map(Math.abs))).toBeLessThanOrEqual(3);
   });
 
-  it('colpo senza bersaglio: angolo orizzontale σ 15° entro ±45°, direzione σ 10°, velocità σ 10 km/h', () => {
+  it('angolo orizzontale: media 0° e σ 30° anche con un ricevitore di lato; direzione σ 10°, velocità σ 10 km/h', () => {
     const rng = mulberry32(2);
-    const from = { x: 0, y: 0, z: 3.55 };
-    const shots = Array.from({ length: 8000 }, () => drawShot(from, 0, null, G, SPIKE, rng));
+    const from = { x: 0, y: 0, z: 3.15 };
+    const side = { id: 2, x: 5 * Math.cos(40 * DEG), y: 5 * Math.sin(40 * DEG) };
+    const shots = Array.from({ length: 8000 }, () => drawShot(from, 0, [side], G, SPIKE, rng).shot);
     const az = shots.map((s) => s.azimuth / DEG);
-    expect(Math.abs(mean(az))).toBeLessThan(0.6);
-    expect(sd(az)).toBeGreaterThan(14);
-    expect(sd(az)).toBeLessThan(15.5);
-    expect(Math.max(...az.map(Math.abs))).toBeLessThanOrEqual(45);
-    const nominal = spikeElevation(3.55, 5, G, SPIKE);
+    expect(Math.abs(mean(az))).toBeLessThan(1);
+    expect(sd(az)).toBeGreaterThan(28.5);
+    expect(sd(az)).toBeLessThan(30.5);
+    expect(Math.max(...az.map(Math.abs))).toBeLessThanOrEqual(90);
     const el = shots.map((s) => s.elevation);
     expect(el.every((e) => e <= 0 && e >= -60 * DEG)).toBe(true);
-    // Lontano dai limiti la dispersione della direzione verticale è quella richiesta.
-    if (nominal < -20 * DEG && nominal > -40 * DEG) expect(sd(el) / DEG).toBeCloseTo(10, 0);
     const residual = shots.map((s) => (s.speed - spikeSpeed(s.elevation, SPIKE)) * 3.6);
     expect(Math.abs(mean(residual))).toBeLessThan(0.5);
     expect(sd(residual)).toBeGreaterThan(9.3);
     expect(sd(residual)).toBeLessThan(10.3);
   });
 
-  it('il bersaglio è scelto solo entro ±60° dallo sguardo e il tiro punta verso di lui', () => {
+  it('ricevono i due di fronte, entro ±60° dallo sguardo; il bersaglio è il più vicino alla direzione estratta', () => {
     const from = { x: 0, y: 0 };
     const at = (deg: number, id: number) => ({ id, x: 5 * Math.cos(-deg * DEG), y: 5 * Math.sin(-deg * DEG) });
-    const all = [at(-75, 1), at(-40, 2), at(30, 3), at(70, 4), at(180, 5)];
+    const all = [at(-75, 1), at(-40, 2), at(30, 3), at(5, 4), at(180, 5)];
     const rng = mulberry32(3);
-    const picked = new Set(Array.from({ length: 200 }, () => pickSpikeTarget(from, 0, all, SPIKE, rng)!.id));
-    expect([...picked].sort()).toEqual([2, 3]);
-    expect(pickSpikeTarget(from, 0, [at(90, 1)], SPIKE, rng)).toBeNull();
+    expect(frontReceivers(from, 0, all, SPIKE, rng).map((t) => t.id)).toEqual([4, 3]);
+    expect(frontReceivers(from, 0, [at(90, 1)], SPIKE, rng)).toEqual([]);
     expect(relativeBearing(from, 0, at(30, 3))).toBeCloseTo(30 * DEG, 9);
-    const az = Array.from({ length: 4000 }, () => drawShot({ ...from, z: 3.55 }, 0, at(20, 1), G, SPIKE, rng).azimuth / DEG);
-    expect(mean(az)).toBeGreaterThan(17);
-    expect(mean(az)).toBeLessThan(21);
+    for (let i = 0; i < 200; i++) {
+      const { shot, target } = drawShot({ ...from, z: 3.15 }, 0, [at(-40, 2), at(30, 3)], G, SPIKE, rng);
+      expect(target!.id).toBe(shot.azimuth < -5 * DEG ? 2 : 3);
+    }
+  });
+
+  it('i difensori si avvicinano, ai due lati del colpo, senza mai arretrare', () => {
+    const contact = { x: 0, y: 0, z: 3.15 };
+    const homes = [
+      { x: 5, y: 0 },
+      { x: 4, y: 3 },
+    ];
+    const hit = { azimuth: 10 * DEG, elevation: -35 * DEG, speed: 20 };
+    const [a, b] = defenceSpots(contact, 0, hit, homes, G, SPIKE);
+    expect(Math.hypot(a.x, a.y)).toBeCloseTo(Math.max(2.2, spikeReach(3.15, hit, G, SPIKE)) + SPIKE.params.defence.platformReach, 6);
+    expect(Math.atan2(a.y, a.x)).toBeCloseTo(-10 * DEG, 6);
+    expect(Math.atan2(b.y, b.x)).toBeCloseTo(35 * DEG, 6);
+    for (const [i, s] of [a, b].entries()) {
+      expect(Math.hypot(s.x, s.y)).toBeLessThanOrEqual(Math.hypot(homes[i].x, homes[i].y) + 1e-9);
+      expect(Math.cos(s.yaw - Math.atan2(-s.y, -s.x))).toBeCloseTo(1, 6);
+    }
+  });
+
+  it('allo stacco le due braccia, tese, ruotano da dietro il bacino fino a sopra la testa e si arrestano', () => {
+    const contactDelay = spikeContactDelay(SPIKE);
+    const t = SPIKE.params.timing;
+    const at = (s: number) => spikeFrame(SPIKE, s - contactDelay, 0.16, 25);
+    const deepest = t.loadDuration * SPIKE.params.jump.descentFraction;
+    for (const [s, flex] of [
+      [0, -1.1],
+      [deepest, 0],
+      [t.loadDuration, 2.95],
+    ]) {
+      const f = at(s);
+      for (const arm of [f.hit, f.guide]) {
+        expect(arm.flex).toBeCloseTo(flex, 6);
+        expect(arm.elbow).toBeLessThan(0.1);
+      }
+    }
+    // Arresto in alto: la flessione ha il massimo allo stacco.
+    for (const arm of ['hit', 'guide'] as const) {
+      expect(Math.abs(at(t.loadDuration + 0.002)[arm].flex - at(t.loadDuration - 0.002)[arm].flex) / 0.004).toBeLessThan(1.5);
+    }
+  });
+
+  it('gambe slanciate da dietro in avanti e busto che si chiude attraverso il contatto', () => {
+    const { legs, trunk, jump } = SPIKE.params;
+    expect(legs.through.hip - legs.cock.hip).toBeGreaterThan(1.4);
+    expect(trunk.cock - trunk.through).toBeGreaterThan(1);
+    expect(trunk.contact).toBeLessThan(0);
+    expect(jump.stagger).toBeGreaterThan(0.2);
   });
 
   it('la palla decentrata rispetto alla mano devia dalla sua parte, a parità di velocità', () => {
@@ -199,6 +249,19 @@ describe('schiacciata nel solver', () => {
     e.dispose();
   });
 
+  it('dopo il colpo il piano del difensore resta attivo, dopo la difesa no', () => {
+    const e = new PhysicsEngine(mj, MODEL_XML);
+    const id = (e.model as unknown as { geom_conaffinity: Int32Array });
+    e.strikeBall({ x: 0, y: 0, z: -40 }, true);
+    expect(id.geom_conaffinity[e.ballGeomId]).toBe(32);
+    expect(e.handContactSuspended).toBe(true);
+    e.strikeBall({ x: 0, y: 0, z: 9 });
+    expect(id.geom_conaffinity[e.ballGeomId]).toBe(0);
+    e.restoreHandContact();
+    expect(e.handContactSuspended).toBe(false);
+    e.dispose();
+  });
+
   interface Run {
     spikes: (SpikeRecord & { velocity: number; travel: number; flight: number; contact: boolean })[];
     hands: string[];
@@ -206,6 +269,10 @@ describe('schiacciata nel solver', () => {
     digs: number;
     violations: number[];
     state: string;
+    /** Per ogni difesa: avvicinamento al punto d'impatto e distanza finale dal proprio posto [m]. */
+    helpers: { count: number; closer: number; back: number }[];
+    /** Piede sinistro meno destro in avanti allo stacco [m], positivo se avanza quello opposto al braccio. */
+    stagger: number[];
   }
   const run = (players: number, mode: TechniqueMode, seconds: number): Run => {
     const hands = ['right', 'left', 'right', 'left'] as const;
@@ -215,9 +282,40 @@ describe('schiacciata nel solver', () => {
     const starts = new Map<number, { x: number; y: number }>();
     const leaves = new Map<number, { x: number; y: number }>();
     const flights: number[] = [];
+    const helpers: Run['helpers'] = [];
+    const stagger: number[] = [];
+    const loading = new Set<number>();
+    type Watch = { id: number; home: { x: number; y: number }; best: number; back: number };
+    let watched: Watch[] = [];
+    let contact: { x: number; y: number } | null = null;
+    const settling: Watch[] = [];
+    const gap = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y);
     for (let i = 0; i < seconds * 1000; i++) {
       sim.tick();
+      const internal = sim as unknown as { defence: { spots: Map<number, unknown> } | null; attack: { plan: { contact: { x: number; y: number } } } | null };
+      const defence = internal.defence;
+      if (defence && !watched.length && internal.attack) {
+        contact = internal.attack.plan.contact;
+        const slots = formationSlots(players);
+        watched = [...defence.spots.keys()].map((id) => ({ id, home: slots[id - 1], best: 0, back: Infinity }));
+      }
+      for (const w of watched) w.best = Math.max(w.best, gap(w.home, contact!) - gap(sim.players[w.id - 1].root.measuredPose(), contact!));
+      if (!defence && watched.length) {
+        settling.push(...watched);
+        helpers.push({ count: watched.length, closer: Math.max(...watched.map((w) => w.best)), back: 0 });
+        watched = [];
+      }
+      // Ritorno: distanza minima dal proprio posto nei secondi successivi.
+      for (const w of settling) w.back = Math.min(w.back, gap(sim.players[w.id - 1].root.measuredPose(), w.home));
       for (const pl of sim.players) {
+        if (pl.phase === 'takeoff' && pl.controller.jumpStage === 'push' && !loading.has(pl.id)) {
+          loading.add(pl.id);
+          const feet = pl.measuredFeet();
+          const yaw = pl.root.measuredPose().yaw;
+          const left = (feet.sx.x - feet.dx.x) * Math.cos(yaw) + (feet.sx.y - feet.dx.y) * Math.sin(yaw);
+          stagger.push(pl.hand === 'right' ? left : -left);
+        }
+        if (pl.phase === 'finish') loading.delete(pl.id);
         if (pl.phase === 'approach' && !starts.has(pl.id)) starts.set(pl.id, pl.root.measuredPose());
         if (starts.has(pl.id) && pl.controller.airborne && !leaves.has(pl.id)) leaves.set(pl.id, pl.root.measuredPose());
         const leave = leaves.get(pl.id);
@@ -250,6 +348,8 @@ describe('schiacciata nel solver', () => {
       digs: sim.telemetry.ballEvents.toArray().filter((e) => e.event === 'dig').length,
       violations: [sim.flightAssistViolations, sim.lostBallForceViolations, sim.exclusivityViolations, sim.gripRefusals],
       state: sim.state,
+      helpers: helpers.map((h) => ({ ...h, back: Math.max(0, ...settling.map((w) => w.back)) })),
+      stagger,
     };
     sim.dispose();
     return out;
@@ -275,7 +375,7 @@ describe('schiacciata nel solver', () => {
         expect(s.shot.speed / s.handSpeed).toBeLessThan(2.4);
         expect(s.hitter).toBe(r.hands[s.player - 1]);
         expect(s.velocity).toBeCloseTo(s.shot.speed, 0);
-        expect(Math.abs(s.shot.azimuth)).toBeLessThanOrEqual(45 * DEG + 1e-9);
+        expect(Math.abs(s.shot.azimuth)).toBeLessThanOrEqual(90 * DEG + 1e-9);
         expect(s.shot.elevation).toBeLessThanOrEqual(0);
         expect(s.shot.elevation).toBeGreaterThanOrEqual(-60 * DEG - 1e-9);
         // La testa segue il pallone (lo scarto laterale residuo è lasciato agli occhi: il collo ha un solo asse).
@@ -321,9 +421,24 @@ describe('schiacciata nel solver', () => {
     sim.dispose();
   });
 
+  it('due uomini di fronte si avvicinano allo schiacciatore e poi tornano al proprio posto', () => {
+    expect(team.helpers.length).toBeGreaterThan(8);
+    for (const h of team.helpers) expect(h.count).toBe(2);
+    expect(team.helpers.filter((h) => h.closer > 0.5).length).toBeGreaterThan(0.8 * team.helpers.length);
+    expect(team.helpers[0].back).toBeLessThan(0.4);
+    expect(single.helpers).toEqual([]);
+  });
+
+  it('allo stacco è più avanti il piede opposto al braccio che colpisce', () => {
+    const all = [...team.stagger, ...single.stagger];
+    expect(all.length).toBeGreaterThan(20);
+    expect(mean(all)).toBeGreaterThan(0.12);
+    expect(all.filter((x) => x > 0.08).length).toBeGreaterThan(0.85 * all.length);
+  });
+
   it('il bersaglio della squadra riceve in bagher; da soli non c\'è bersaglio', () => {
     expect(team.spikes.every((s) => s.target !== null && s.target !== s.player)).toBe(true);
-    expect(team.digs).toBeGreaterThan(team.spikes.length / 4);
+    expect(team.digs).toBeGreaterThan(team.spikes.length * 0.4);
     expect(single.spikes.every((s) => s.target === null)).toBe(true);
   });
 

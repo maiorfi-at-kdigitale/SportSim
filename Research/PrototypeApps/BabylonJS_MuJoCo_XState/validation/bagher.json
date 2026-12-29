@@ -46,31 +46,31 @@
     "players": 1,
     "seconds": 120,
     "techniques": {
-      "palleggio": 34,
-      "bagher": 19,
+      "palleggio": 37,
+      "bagher": 18,
       "schiacciata": 11
     },
     "losses": {
-      "missed": 13,
+      "missed": 11,
       "floor": 0,
       "contactTimeout": 0
     },
     "undugSpikes": 11,
-    "passes": 64,
+    "passes": 66,
     "receivedByDestination": 0,
     "exitAngleErrorDeg": {
-      "p50": 1.941,
-      "p95": 46.919
+      "p50": 1.736,
+      "p95": 2.604
     },
     "exitSpeedRatio": {
-      "p05": 0.098,
-      "p50": 0.955,
-      "p95": 1.055
+      "p05": 0.882,
+      "p50": 0.958,
+      "p95": 1.063
     },
     "apexErrorM": {
-      "p05": -7.213,
-      "p50": -0.39,
-      "p95": 0.195
+      "p05": -0.816,
+      "p50": -0.285,
+      "p95": 0.481
     },
     "contactMs": {
       "p50": 5
@@ -78,12 +78,11 @@
     "choices": {
       "bagherUnreachable:palleggio": 1,
       "attack:schiacciata": 11,
-      "highCentered:bagher": 11,
+      "highCentered:bagher": 12,
       "offCenter:palleggio": 3,
-      "highCentered:palleggio": 30,
-      "fast:bagher": 8,
-      "offCenter:bagher": 1,
-      "palleggioUnreachable:bagher": 2
+      "highCentered:palleggio": 34,
+      "fast:bagher": 4,
+      "offCenter:bagher": 2
     },
     "violations": 0,
     "state": "running"
@@ -136,45 +135,44 @@
     "players": 4,
     "seconds": 120,
     "techniques": {
-      "palleggio": 38,
-      "bagher": 20,
+      "palleggio": 36,
+      "bagher": 21,
       "schiacciata": 14
     },
     "losses": {
-      "missed": 6,
+      "missed": 7,
       "floor": 0,
-      "contactTimeout": 3
+      "contactTimeout": 1
     },
     "undugSpikes": 4,
-    "passes": 72,
-    "receivedByDestination": 65,
+    "passes": 71,
+    "receivedByDestination": 53,
     "exitAngleErrorDeg": {
-      "p50": 2.752,
-      "p95": 3.641
+      "p50": 4.257,
+      "p95": 15.406
     },
     "exitSpeedRatio": {
-      "p05": 0.817,
-      "p50": 0.995,
-      "p95": 1.034
+      "p05": 0.884,
+      "p50": 1.014,
+      "p95": 1.052
     },
     "apexErrorM": {
-      "p05": -1.492,
+      "p05": -1.557,
       "p50": -0.005,
-      "p95": 0.548
+      "p95": 0.011
     },
     "contactMs": {
-      "p50": 1
+      "p50": 5
     },
     "choices": {
-      "bagherUnreachable:palleggio": 2,
-      "attack:schiacciata": 14,
+      "bagherUnreachable:palleggio": 4,
+      "attack:schiacciata": 15,
       "spikeDefence:bagher": 14,
-      "highCentered:palleggio": 31,
-      "offCenter:palleggio": 6,
-      "highCentered:bagher": 5,
-      "fast:bagher": 1,
-      "offCenter:bagher": 3,
-      "palleggioUnreachable:bagher": 2
+      "highCentered:palleggio": 32,
+      "highCentered:bagher": 7,
+      "offCenter:palleggio": 3,
+      "offCenter:bagher": 4,
+      "fast:bagher": 1
     },
     "violations": 0,
     "state": "running"

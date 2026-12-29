@@ -23,17 +23,20 @@ import { contactGeometry } from '../controller/platform';
 import { balancedBagherProbability, chooseTechnique, isFeasible, setUpProbability, type Technique, type TechniqueChoice, type TechniqueMode } from './technique';
 import { isSpikePhase, SPIKE } from '../fundamentals/spike';
 import {
+  defenceSpots,
   drawShot,
+  frontReceivers,
   drawHandedness,
   isStandingSpike,
   type Handedness,
   offCentre,
-  pickSpikeTarget,
   spikeBodyTarget,
   spikeContactDelay,
   spikeContactPoint,
   spikeImpact,
+  relativeBearing,
   spikeLeads,
+  spikeSpeed,
   swingDuration,
   type SpikePlan,
   type SpikeShot,
@@ -116,6 +119,16 @@ export interface SpikeRecord {
 export const INTERCEPTOR_MARGIN = 0.5;
 /** Scarto orizzontale assorbito dalla lunghezza del piano degli avambracci [m]. */
 const PLATFORM_TOLERANCE = 0.06;
+/** Il difensore unisce le mani quando è arrivato a questa distanza dal suo posto [m]. */
+const DEFENCE_SETTLE = 0.35;
+/** Di quanto il difensore può uscire dal cerchio della formazione per stare sulla traiettoria [m]. */
+const DEFENCE_BACK = 2;
+/** Entro questa distanza dal proprio posto un uomo può ricevere il pallone nuovo [m]. */
+const AT_HOME = 0.4;
+/** Tempo per tornare al posto quando non c'è un pallone in arrivo [s]. */
+const RETURN_TIME = 2.5;
+/** Inclinazione tipica di una schiacciata, per avvicinarsi prima che il colpo sia deciso [rad]. */
+const NOMINAL_ELEVATION = (-35 * Math.PI) / 180;
 /** Semilato del campo utile al bacino nella modalità singola (guide a ±5,5 m) [m]. */
 const SINGLE_FIELD = 5.2;
 /** Da soli si torna all'orientamento precedente una corsa solo se la rotazione è entro questo angolo [rad]. */
@@ -359,8 +372,14 @@ export class Simulation {
   private nextSetUp: { spiker: number } | null = null;
   /** Schiacciata in preparazione. */
   private attack: { spiker: number; plan: SpikePlan } | null = null;
-  /** Difesa della schiacciata: ricevitore designato; `struck` dopo il colpo. */
-  private defence: { player: number; struck: boolean } | null = null;
+  /**
+   * Difesa della schiacciata: i due uomini di fronte si avvicinano ai posti `spots`; `player` è il ricevitore
+   * designato, `struck` dopo il colpo.
+   */
+  private defence: { player: number; struck: boolean; spots: Map<number, PlanarPose> } | null = null;
+  /** Avvicinamento dei due di fronte, dall'alzata fino a quando il colpo è deciso. */
+  private screen: { spiker: number; spots: Map<number, PlanarPose> } | null = null;
+  private throwerBeforeDig: number | null = null;
   readonly spikes: SpikeRecord[] = [];
   /** Impatti assistiti (colpi di schiacciata e difese) dall'ultimo reset. */
   assistedImpacts = 0;
@@ -801,7 +820,13 @@ export class Simulation {
     if (this.team.length === 1) {
       at = this.team[0].controller.axis;
     } else {
-      const dest = pickDestination(this.team.map((p) => p.id), this.rng);
+      // Il pallone nuovo cade presto: va a chi è al proprio posto, non a chi sta ancora rientrando.
+      const slots = formationSlots(this.team.length);
+      const home = this.team.filter((p, i) => {
+        const at = p.root.measuredPose();
+        return Math.hypot(at.x - slots[i].x, at.y - slots[i].y) <= AT_HOME;
+      });
+      const dest = pickDestination((home.length ? home : this.team).map((p) => p.id), this.rng);
       this.destinationId = dest;
       at = slotIdealPoint(formationSlots(this.team.length)[this.team.findIndex((p) => p.id === dest)], this.idealOffset);
     }
@@ -866,15 +891,43 @@ export class Simulation {
       attacker.technique = 'palleggio';
       if (this.choice?.player === attacker.id) this.choice = null;
     }
-    const digger = this.byId(this.defence?.player ?? null);
-    if (digger && !HANDLING.includes(digger.phase)) {
-      digger.controller.cancelBagher();
-      digger.technique = 'palleggio';
-    }
+    this.releaseDefence();
     this.setUp = null;
     this.nextSetUp = null;
     this.attack = null;
+  }
+
+  /** Fine del tentativo di difesa (riuscito o no): chi si era avvicinato torna al proprio posto. */
+  private releaseDefence(): void {
+    for (const id of (this.defence?.spots ?? this.screen?.spots)?.keys() ?? []) {
+      const pl = this.byId(id);
+      if (!pl) continue;
+      pl.returning = true;
+      if (HANDLING.includes(pl.phase)) continue;
+      pl.controller.cancelBagher();
+      pl.technique = 'palleggio';
+    }
     this.defence = null;
+    this.screen = null;
+  }
+
+  /**
+   * L'alzata è partita: i due uomini di fronte a chi schiaccerà si avvicinano, ai due lati del suo sguardo,
+   * senza aspettare il colpo.
+   */
+  private approachSpiker(spiker: Player): void {
+    const cfg = this.config;
+    const home = this.attackHome(spiker);
+    const others = this.team.filter((q) => q !== spiker).map((q) => ({ id: q.id, ...this.attackHome(q) }));
+    const receivers = frontReceivers(home, home.yaw, others, SPIKE, this.spikeRng);
+    if (!receivers.length) return;
+    const contact = spikeContactPoint(SPIKE, cfg.athlete.touchdownKnee, cfg.gravity, spiker.hand);
+    const at = bodyPointToWorld(home, { x: contact.offset.x + this.attackAhead(), y: contact.offset.y });
+    const side = Math.sign(relativeBearing(home, home.yaw, receivers[0])) || 1;
+    const nominal = { azimuth: (side * SPIKE.params.defence.coverAngle) / 2, elevation: NOMINAL_ELEVATION, speed: spikeSpeed(NOMINAL_ELEVATION, SPIKE) };
+    const spots = defenceSpots({ ...at, z: contact.height }, home.yaw, nominal, receivers, cfg.gravity, SPIKE);
+    this.screen = { spiker: spiker.id, spots: new Map(receivers.map((r, i) => [r.id, spots[i]])) };
+    for (const r of receivers) this.byId(r.id)!.returning = false;
   }
 
   /**
@@ -951,14 +1004,20 @@ export class Simulation {
     const need = spikeContactDelay(SPIKE) - 0.3 + minTravelTime(Math.max(0, Math.hypot(takeoff.x - pose.x, takeoff.y - pose.y) - cfg.locomotion.arriveRadius), run);
     const inside = this.team.length > 1 || Math.max(Math.abs(body.x), Math.abs(body.y)) < SINGLE_FIELD;
     if (!Number.isFinite(t) || t < need || !inside) {
+      this.releaseDefence();
       this.setUp = null;
       return false;
     }
     const standing = isStandingSpike(distance, Math.hypot(v.x, v.y), SPIKE);
     const from = { x: at.x, y: at.y, z: contact.height };
     const others = this.team.filter((q) => q !== pl).map((q) => ({ id: q.id, ...this.attackHome(q) }));
-    const target = pickSpikeTarget(from, home.yaw, others, SPIKE, this.spikeRng);
-    const shot = drawShot(from, home.yaw, target, g, SPIKE, this.spikeRng);
+    const receivers = [...(this.screen?.spots.keys() ?? [])].map((id) => others.find((o) => o.id === id)!);
+    // La direzione verticale mira a dove il ricevitore aspetta ora (il suo piano), non al posto lasciato.
+    const waiting = receivers.map(({ id }) => ({
+      id,
+      ...bodyPointToWorld(this.screen!.spots.get(id)!, { x: SPIKE.params.defence.platformReach, y: 0 }),
+    }));
+    const { shot, target } = drawShot(from, home.yaw, waiting, g, SPIKE, this.spikeRng);
     const planeYaw = home.yaw - shot.azimuth;
     const plan: SpikePlan = {
       time: this.engineRef.time + t,
@@ -975,22 +1034,89 @@ export class Simulation {
     pl.technique = 'schiacciata';
     this.choice = { technique: 'schiacciata', reception: 'attack', probability: 1, draw: 0, player: pl.id };
     this.recordBallEvent('technique', 'attack', { player: pl.id, technique: 'schiacciata', probability: 1 });
-    if (target) this.prepareDefence(this.byId(target.id)!, plan);
+    if (target) this.prepareDefence(receivers, plan);
     return true;
   }
 
-  /** Il bersaglio vede l'attacco e prepara il bagher sulla traiettoria attesa. */
-  private prepareDefence(pl: Player, plan: SpikePlan): void {
-    const slot = this.attackHome(pl);
-    pl.receptionYaw = Math.atan2(plan.contact.y - slot.y, plan.contact.x - slot.x);
-    pl.technique = 'bagher';
-    // La difesa alza la palla vicino a sé (richiamata verso il proprio posto), poi il gioco riprende.
-    this.pendingDestination = pl.id;
-    pl.controller.throwSetUp = null;
-    pl.controller.throwTarget = null;
-    pl.controller.prepareBagher();
-    pl.controller.planBagher(plan.time, plan.contact, plan.outgoing, pl.receptionYaw);
-    this.defence = { player: pl.id, struck: false };
+  /**
+   * I due uomini di fronte vedono l'attacco: si avvicinano (il primo sulla direzione del colpo, l'altro a
+   * coprire) e preparano il bagher sulla traiettoria attesa.
+   */
+  private prepareDefence(receivers: readonly { id: number; x: number; y: number }[], plan: SpikePlan): void {
+    // Riceve chi dei due ha meno strada fino al punto in cui il colpo è atteso; l'altro copre.
+    const expected = defenceSpots(plan.contact, plan.yaw, plan.shot, receivers, this.config.gravity, SPIKE)[0];
+    const way = (id: number) => {
+      const at = this.byId(id)!.motion.reference;
+      return Math.hypot(expected.x - at.x, expected.y - at.y);
+    };
+    receivers = [...receivers].sort((a, b) => way(a.id) - way(b.id));
+    const spots = defenceSpots(plan.contact, plan.yaw, plan.shot, receivers, this.config.gravity, SPIKE);
+    this.defence = { player: receivers[0].id, struck: false, spots: new Map(receivers.map((r, i) => [r.id, spots[i]])) };
+    for (const [id, spot] of this.defence.spots) {
+      const pl = this.byId(id)!;
+      pl.receptionYaw = spot.yaw;
+      pl.returning = false;
+      pl.technique = 'bagher';
+      pl.controller.throwSetUp = null;
+      pl.controller.throwTarget = null;
+      pl.controller.prepareBagher();
+      pl.controller.planBagher(plan.time, plan.contact, plan.outgoing, pl.receptionYaw);
+    }
+    this.screen = null;
+    this.aimDefender(plan);
+  }
+
+  /**
+   * Il difensore atteso si posiziona con la geometria reale del suo piano: il pallone, dopo il colpo, vola
+   * troppo poco per correggersi.
+   */
+  private aimDefender(plan: SpikePlan): void {
+    const d = this.defence!;
+    const pl = this.byId(d.player)!;
+    const platform = pl.controller.bagherPlan;
+    if (!platform) return;
+    const t = descendingRootTime(plan.contact.z, plan.outgoing.z, platform.height, this.config.gravity);
+    if (!Number.isFinite(t)) return;
+    const at = { x: plan.contact.x + plan.outgoing.x * t, y: plan.contact.y + plan.outgoing.y * t };
+    const yaw = Math.atan2(plan.contact.y - at.y, plan.contact.x - at.x);
+    const spot = spikeBodyTarget(at, yaw, platform.offset);
+    // Un colpo lungo si aspetta più indietro, ma non fuori dall'area di gioco.
+    if (Math.hypot(spot.x, spot.y) > formationRadius(this.team.length) + DEFENCE_BACK) return;
+    pl.receptionYaw = yaw;
+    d.spots.set(pl.id, spot);
+  }
+
+  /** A colpo partito riceve chi, dei due, è più vicino a dove il pallone scende davvero al piano del bagher. */
+  private closestDefender(p: Vec3, v: Vec3): number {
+    const d = this.defence!;
+    const t = descendingRootTime(p.z, v.z, this.bagherHeight, this.config.gravity);
+    if (!Number.isFinite(t)) return d.player;
+    const off = (id: number) => {
+      const at = this.idealPointOf(this.byId(id)!);
+      return Math.hypot(at.x - p.x - v.x * t, at.y - p.y - v.y * t);
+    };
+    return [...d.spots.keys()].reduce((best, id) => (off(id) < off(best) ? id : best), d.player);
+  }
+
+  /**
+   * Spostamento verso `to` entro `time` secondi. Camminando ci si muove in ogni direzione mentre ci si gira
+   * verso `to.yaw`; correndo bisogna prima voltarsi e poi riorientarsi. Si corre solo se camminando non si
+   * arriva in tempo e la corsa, rotazioni comprese, è davvero più rapida.
+   */
+  private travel(pl: Player, to: PlanarPose, time: number, arriveRadius = this.config.locomotion.arriveRadius): { intent: MotionIntent; run: boolean } {
+    const { run, receive } = this.config.locomotion.policies;
+    const ref = pl.motion.reference;
+    const d = Math.hypot(to.x - ref.x, to.y - ref.y);
+    const course = Math.atan2(to.y - ref.y, to.x - ref.x);
+    const walkTime = Math.max(d / receive.limits.maxSpeed, Math.abs(wrapAngle(to.yaw - ref.yaw)) / run.limits.maxYawRate);
+    const turns = Math.abs(wrapAngle(course - ref.yaw)) + Math.abs(wrapAngle(to.yaw - course));
+    const runTime = d / run.limits.maxSpeed + turns / run.limits.maxYawRate;
+    const running = walkTime > time && runTime < walkTime;
+    const speed = running ? run.limits.maxSpeed : receive.limits.maxSpeed;
+    return {
+      intent: { kind: 'goTo', target: { x: to.x, y: to.y }, arriveRadius, speed, heading: { mode: 'yaw', yaw: to.yaw } },
+      run: running,
+    };
   }
 
   /** Aggiorna istante e punto d'impatto dell'attacco dal pallone reale, fino all'inizio del colpo. */
@@ -1013,9 +1139,12 @@ export class Simulation {
         a.plan.takeoff = this.takeoffPoint(spikeBodyTarget(a.plan.contact, a.plan.yaw, contact.offset), a.plan.standing);
       }
     }
-    const d = this.defence;
-    const digger = d && !d.struck ? this.byId(d.player) : undefined;
-    if (digger) digger.controller.planBagher(a.plan.time, a.plan.contact, a.plan.outgoing, digger.receptionYaw);
+    if (!this.defence || this.defence.struck) return;
+    for (const id of this.defence.spots.keys()) {
+      const helper = this.byId(id)!;
+      helper.controller.planBagher(a.plan.time, a.plan.contact, a.plan.outgoing, helper.receptionYaw);
+    }
+    this.aimDefender(a.plan);
   }
 
   /**
@@ -1049,7 +1178,7 @@ export class Simulation {
     const gazeError = Math.acos(Math.max(-1, Math.min(1, (R[0] * to[0] + R[3] * to[1] + R[6] * to[2]) / Math.hypot(...to))));
     const before = this.lastHand;
     const handSpeed = before && before.player === pl.id ? Math.hypot(hand.x - before.p.x, hand.y - before.p.y, hand.z - before.p.z) / (e.time - before.time) : 0;
-    e.strikeBall(out);
+    e.strikeBall(out, true);
     this.strikeHold = STRIKE_HOLD_TICKS;
     this.assistedImpacts++;
     this.spikes.push({
@@ -1170,8 +1299,13 @@ export class Simulation {
     const plan = pl.technique === 'bagher' ? pl.controller.bagherPlan : null;
     if (!plan) return Infinity;
     const t = plan.time - this.engineRef.time;
-    // Difesa di una schiacciata: le braccia si preparano sul posto, qualunque sia la distanza.
-    if (this.defence?.player === pl.id) return t;
+    // Difesa di una schiacciata: ci si avvicina e poi le braccia si preparano sul posto.
+    const spot = this.defence?.spots.get(pl.id);
+    if (spot) {
+      const ref = pl.motion.reference;
+      const there = Math.hypot(spot.x - ref.x, spot.y - ref.y) < DEFENCE_SETTLE;
+      return this.defence!.struck || there || isBagherPhase(pl.phase) || t <= bagherLeads(this.config.bagher).crouch ? t : Infinity;
+    }
     // Bagher già in preparazione: si prosegue fino all'impatto.
     if (isBagherPhase(pl.phase)) return t;
     const ic = pl.interceptPlan;
@@ -1323,7 +1457,6 @@ export class Simulation {
     if (this.lowRise && p.z > this.lowRiseEnd) this.lowRise = false;
     const lowPlay = this.lowRise || team.some((pl) => pl.technique === 'bagher');
     const attacker = this.attack?.spiker ?? null;
-    const digger = this.defence?.player ?? null;
     // Stato locomotorio di ogni uomo: fase, appoggi e postura dal moto realizzato e dalla posa misurata.
     const frames = team.map((pl, i) => pl.advanceLocomotion(poses[i]));
     const pre = team.map((pl, i) => {
@@ -1358,7 +1491,7 @@ export class Simulation {
           ...(onPlatform(i) ? { platformBall: handBall[i] } : {}),
           lowPlay,
           ...(pl.id === attacker && this.attack ? { timeToSpike: this.timeToSpike(phaseBefore[i]) } : {}),
-          ...(n > 1 ? { ballHeld: heldByOther(i), standDown: i !== interceptorIdx && i !== handlerBefore && pl.id !== digger } : {}),
+          ...(n > 1 ? { ballHeld: heldByOther(i), standDown: i !== interceptorIdx && i !== handlerBefore && !this.defence?.spots.has(pl.id) } : {}),
         },
       }),
     );
@@ -1401,9 +1534,10 @@ export class Simulation {
       const technique: Technique | null = entered('contact') ? 'palleggio' : entered('impact') ? 'bagher' : entered('hit') ? 'schiacciata' : null;
       if (!technique) return;
       this.techniqueCounts[technique]++;
-      const pending = technique === 'bagher' ? this.pendingDestination : null;
+      let pending = technique === 'bagher' ? this.pendingDestination : null;
       this.lowRise = technique !== 'palleggio';
       this.passes++;
+      this.throwerBeforeDig = this.throwerId;
       this.throwerId = pl.id;
       if (technique === 'schiacciata') {
         const target = this.attack?.plan.target ?? null;
@@ -1418,6 +1552,7 @@ export class Simulation {
         this.flightDraw = null;
         const d = this.defence;
         if (d) {
+          d.player = this.closestDefender(p, v);
           d.struck = true;
           this.choice = { technique: 'bagher', reception: 'spikeDefence', probability: 1, draw: 0, player: d.player };
           this.interceptorId = d.player;
@@ -1428,18 +1563,23 @@ export class Simulation {
         this.recordBallEvent('pass', undefined, { thrower: pl.id, destination: target ?? undefined });
         return;
       }
-      const dug = technique === 'bagher' && this.defence?.player === pl.id && this.defence.struck;
-      if (dug) {
-        // La difesa smorza la schiacciata: stessa legge assistita, verso il destinatario estratto.
-        // Verticale sul punto di ricezione in cui si trova: deve poterla rigiocare senza rincorrerla.
-        pl.controller.throwTarget = bodyPointToWorld(pl.root.measuredPose(), this.idealOffset);
+      if (technique === 'bagher' && this.defence?.player === pl.id && this.defence.struck) {
+        // La difesa smorza la schiacciata: stessa legge assistita, verso il posto del destinatario estratto,
+        // così chi si era avvicinato torna al proprio.
+        // A un compagno che non ha difeso (meglio se neppure ha schiacciato): i due difensori possono rientrare.
+        const free = team.filter((q) => !this.defence!.spots.has(q.id));
+        const others = free.filter((q) => q.id !== this.throwerBeforeDig);
+        pending = n > 1 ? pickDestination((others.length ? others : free.length ? free : team).map((q) => q.id), this.rng) : pl.id;
+        const k = team.findIndex((q) => q.id === pending);
+        pl.controller.throwTarget =
+          n > 1 ? slotIdealPoint(formationSlots(n)[k], this.idealOffset) : bodyPointToWorld(pl.root.measuredPose(), this.idealOffset);
         e.strikeBall(pl.controller.digVelocity(p));
         this.strikeHold = STRIKE_HOLD_TICKS;
         v = e.ballVelocity();
         this.assistedImpacts++;
         this.recordBallEvent('dig', undefined, { player: pl.id });
       }
-      this.defence = null;
+      this.releaseDefence();
       this.setUp = technique === 'bagher' ? this.nextSetUp : null;
       this.nextSetUp = null;
       this.clearChoice();
@@ -1460,6 +1600,7 @@ export class Simulation {
         }
       }
     });
+    if (n > 1 && this.setUp && !this.screen && !this.attack && !this.defence) this.approachSpiker(this.byId(this.setUp.spiker)!);
     const hitter = this.attack ? this.byId(this.attack.spiker) : undefined;
     this.lastHand = hitter ? { player: hitter.id, time: e.time, p: e.sitePosition(hitter.palmSites[hitter.hand === 'right' ? 1 : 0]) } : null;
     const outs = team.map((pl, i) =>
@@ -1478,19 +1619,18 @@ export class Simulation {
       // palla persa in volo) e anche in modalità manuale: nessun moto del bacino senza appoggio.
       const phasePosture = postureFor(phase, pl.controller.gesture, pl.controller.bagher);
       pl.posture = pl.controller.airborne ? 'hold' : phasePosture;
-      const base = cfg.locomotion.policies[pl.posture];
       const free = isFreePhase(phase) && !handBall[i];
       const attack = this.attack?.spiker === pl.id ? this.attack.plan : null;
       const chasing = n === 1 || (i === interceptNow && !lost) || (pl.id === this.defence?.player && !lost);
+      // Prima del colpo i due difensori raggiungono il proprio posto.
+      const spot = this.attack && !this.defence?.struck ? this.defence?.spots.get(pl.id) : this.screen?.spots.get(pl.id);
       // Punto di ricezione del fondamentale scelto: sopra la fronte oppure sul piano davanti al corpo.
       const platform = pl.technique === 'bagher' ? pl.controller.bagherPlan : null;
-      // Prima del colpo il difensore si apposta sulla traiettoria attesa della schiacciata.
-      const expected = this.attack && this.defence?.player === pl.id && !this.defence.struck ? this.attack.plan : null;
       pl.interceptPlan =
-        pl.mode === 'auto' && free && chasing && !attack
+        pl.mode === 'auto' && free && chasing && !attack && !spot
           ? planIntercept({
-              ballPosition: expected?.contact ?? p,
-              ballVelocity: expected?.outgoing ?? v,
+              ballPosition: p,
+              ballVelocity: v,
               catchHeight: platform?.height ?? palleggioInterceptParams(pl.controller.gesture, cfg.gravity).catchHeight,
               gravity: cfg.gravity,
               pose: pl.motion.reference,
@@ -1501,13 +1641,18 @@ export class Simulation {
               arriveRadius: cfg.locomotion.arriveRadius,
             })
           : null;
-      const policy: MotionPolicy = pl.mode === 'manual' ? { ...base, limits: cfg.locomotion.manual } : base;
       let intent: MotionIntent;
+      let running = false;
       if (pl.mode === 'manual') {
         intent = pl.manualIntent;
         pl.intentKind = 'manual';
       } else if (attack && isFreePhase(phase) && phase !== 'finish') {
         intent = this.runUp(pl, attack, phase);
+        pl.intentKind = 'intercept';
+      } else if (spot && !isSpikePhase(phase)) {
+        const impact = this.attack ? this.attack.plan.time - this.engineRef.time : Number.isFinite(this.timeToCatch) ? this.timeToCatch : RETURN_TIME;
+        const left = impact - bagherLeads(cfg.bagher).strike;
+        ({ intent, run: running } = this.travel(pl, spot, left, PLATFORM_TOLERANCE));
         pl.intentKind = 'intercept';
       } else if (pl.interceptPlan) {
         intent = pl.interceptPlan.intent;
@@ -1515,12 +1660,25 @@ export class Simulation {
       } else if (slots && !chasing) {
         // Formazione: raggiungi (o mantieni) il proprio posto guardando il centro.
         const s = slots[i];
-        intent = { kind: 'goTo', target: { x: s.x, y: s.y }, arriveRadius: cfg.locomotion.arriveRadius, heading: { mode: 'yaw', yaw: s.yaw } };
+        const ref = pl.motion.reference;
+        if (pl.returning && Math.hypot(s.x - ref.x, s.y - ref.y) <= 2 * cfg.locomotion.arriveRadius) pl.returning = false;
+        if (pl.returning) {
+          // Di ritorno dalla difesa: il passo dipende da distanza e tempo prima del prossimo pallone.
+          ({ intent, run: running } = this.travel(pl, s, Number.isFinite(this.timeToCatch) ? this.timeToCatch : RETURN_TIME));
+        } else {
+          intent = { kind: 'goTo', target: { x: s.x, y: s.y }, arriveRadius: cfg.locomotion.arriveRadius, heading: { mode: 'yaw', yaw: s.yaw } };
+        }
         pl.intentKind = 'formation';
       } else {
         intent = { kind: 'stop', heading: { mode: 'hold' } };
         pl.intentKind = 'stop';
       }
+      // Chi deve correre per la difesa (o per tornare) usa la politica della corsa, se è libero di farlo.
+      if (running && !pl.controller.airborne && !isBagherPhase(phase) && !isSpikePhase(phase)) pl.posture = 'run';
+      const base = cfg.locomotion.policies[pl.posture];
+      // Chi difende si gira verso l'attaccante con la prontezza della corsa, anche camminando.
+      const turning = spot && !isSpikePhase(phase) ? { ...base, limits: { ...base.limits, maxYawRate: cfg.locomotion.policies.run.limits.maxYawRate, maxYawAcceleration: cfg.locomotion.policies.run.limits.maxYawAcceleration } } : base;
+      const policy: MotionPolicy = pl.mode === 'manual' ? { ...base, limits: cfg.locomotion.manual } : turning;
       // Stato locomotorio: andatura dalla velocità richiesta (camminata ≤ 4 km/h in ogni direzione, corsa
       // solo dopo il ri-orientamento), poi l'integratore generico con i limiti risultanti.
       const ref = pl.motion.reference;

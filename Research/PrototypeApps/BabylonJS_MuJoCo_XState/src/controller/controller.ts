@@ -16,8 +16,8 @@ import {
   type StrikePose,
 } from './platform';
 import { jumpAt, jumpDuration, type JumpStage } from './jump';
-import { isSpikePhase, SPIKE, type SpikeArm, type SpikeDefinition, type SpikeLegs as SpikeLegsPose, type SpikePhase } from '../fundamentals/spike';
-import { spikeContactDelay, spikeFrame, spikeJumpShape, swingDuration, type Handedness, type SpikePlan } from './spike';
+import { isSpikePhase, SPIKE, type SpikeArm, type SpikeDefinition, type SpikePhase } from '../fundamentals/spike';
+import { spikeContactDelay, spikeFrame, spikeJumpShape, swingDuration, type Handedness, type SpikeFrame, type SpikePlan } from './spike';
 import { abandonCycle, createGestureState, type ArmPose, type ContactPlan, type GestureState } from './gestureState';
 import type { ActuationCommand, ContactObservation, Vec3 } from '../physics/engine';
 import { bodyPointToWorld, type PlanarPose, type PlanarVector } from '../locomotion/planarMotion';
@@ -27,6 +27,11 @@ import { standingGait } from './stepping';
 import { descendingRootTime } from './intercept';
 import { armIKSwivel, clamp, feasibleSwivel, FOREARM, HAND_PALM, HAND_PALM_INWARD, toBodyFrame, UPPER_ARM, wristForVerticalHand } from './kinematics';
 import { DriftSampler, TargetSampler } from './targets';
+
+/** Ultimo passo della schiacciata: durata [s] e sollevamento di anca e ginocchio del piede di stacco [rad]. */
+const LEAD_STEP = 0.4;
+const LEAD_STEP_HIP = 0.55;
+const LEAD_STEP_KNEE = 0.9;
 
 /** Fase che guida il controllore: fase dello storyboard del palleggio o del bagher. */
 export type JugglePhase = PalleggioPhase | BagherPhase | SpikePhase;
@@ -967,7 +972,7 @@ export class JuggleController {
 
     const gait = inp.gait ?? this.standing;
     const body = this.legsAndBody(targets, inp, step.body.legs, phaseChanged, gait.now, gait.ahead, gait.h);
-    this.spikeLegs(targets, inp, track.plant, now.legs, next.legs, H);
+    this.spikeLegs(targets, inp, track.plant, now, next, H);
 
     const [trunk, trunkRate] = mix(s.fromTrunk, now.trunk, next.trunk);
     const leanW = smoothstep(Math.min(1, (inp.time - track.start) / 0.2));
@@ -1017,34 +1022,40 @@ export class JuggleController {
 
   /**
    * Gambe della schiacciata sopra quelle del salto: in appoggio i piedi si piantano davanti al bacino che
-   * arriva dalla rincorsa e il corpo li scavalca; in volo si aggiunge la flessione dello storyboard.
+   * arriva dalla rincorsa, con quello opposto al braccio che colpisce più avanti, e il corpo li scavalca; in
+   * volo si aggiungono lo slancio dello storyboard e lo sfalsamento residuo.
    */
   private spikeLegs(
     targets: Record<string, number>,
     inp: ControllerInput,
     plant: PlanarVector | null,
-    legs: SpikeLegsPose,
-    next: SpikeLegsPose,
+    now: SpikeFrame,
+    next: SpikeFrame,
     h: number,
   ): void {
     const stage = this.jumpStage;
+    const lead = this.hand === 'right' ? 'sx' : 'dx';
+    const split = Math.atan2(this.spike.params.jump.stagger / 2, 0.8);
     if (stage === 'air') {
       for (const side of ['sx', 'dx'] as const) {
+        const sign = side === lead ? 1 : -1;
         const add = (name: string, a: number, b: number) => {
           const key = `a_${name}_${side}`;
           targets[key] += a + ((b - a) / h) * (this.ff[key] ?? 0);
         };
-        add('anca_flex', legs.hip, next.hip);
-        add('ginocchio', legs.knee, next.knee);
-        add('caviglia_flex', -0.3 * legs.knee, -0.3 * next.knee);
+        add('anca_flex', now.legs.hip + sign * split * now.stagger, next.legs.hip + sign * split * next.stagger);
+        add('ginocchio', now.legs.knee, next.legs.knee);
+        add('caviglia_flex', -0.3 * now.legs.knee, -0.3 * next.legs.knee);
       }
       return;
     }
     const pose = inp.bodyPose;
-    if (!plant || !pose || (stage !== 'descent' && stage !== 'push')) return;
-    const ahead = (plant.x - pose.x) * Math.cos(pose.yaw) + (plant.y - pose.y) * Math.sin(pose.yaw);
-    const lean = clamp(Math.atan2(ahead, 0.8), -0.25, 0.45);
+    if (!pose || this.s.jumpStart === null || (stage !== 'descent' && stage !== 'push')) return;
+    const ahead = plant ? (plant.x - pose.x) * Math.cos(pose.yaw) + (plant.y - pose.y) * Math.sin(pose.yaw) : 0;
+    const w = smoothstep(clamp((inp.time - this.s.jumpStart) / 0.25, 0, 1));
     for (const side of ['sx', 'dx'] as const) {
+      // Lo sfalsamento si somma dopo il limite, che altrimenti lo annullerebbe.
+      const lean = clamp(Math.atan2(ahead, 0.8), -0.25, 0.45) + (side === lead ? split : -split) * w;
       const hip = targets[`a_anca_flex_${side}`];
       const knee = targets[`a_ginocchio_${side}`];
       // Inclinata, la gamba si allunga quanto basta a tenere il piede al suolo.
@@ -1053,6 +1064,12 @@ export class JuggleController {
       targets[`a_ginocchio_${side}`] = l.knee;
       targets[`a_caviglia_flex_${side}`] = clamp(l.knee - l.hip - lean, -0.55, 0.75);
     }
+    // Ultimo passo: l'attrito tiene i piedi dove li ha lasciati la corsa, quindi quello di stacco si solleva
+    // e si posa più avanti.
+    const u = clamp((inp.time - this.s.jumpStart) / LEAD_STEP, 0, 1);
+    const step = Math.sin(Math.PI * u);
+    targets[`a_anca_flex_${lead}`] += LEAD_STEP_HIP * step;
+    targets[`a_ginocchio_${lead}`] += LEAD_STEP_KNEE * step;
   }
 
   /** `recompute` = stesso tick ricalcolato dopo un cambio di fase (non aggiorna la stima d'accelerazione). */

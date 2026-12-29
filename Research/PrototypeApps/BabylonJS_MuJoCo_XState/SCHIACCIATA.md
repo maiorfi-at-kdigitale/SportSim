@@ -1,4 +1,4 @@
-# Fondamentale schiacciata (KDP-78, gesto rivisto in KDP-79)
+# Fondamentale schiacciata (KDP-78, gesto e difesa rivisti in KDP-79)
 
 Terzo storyboard dello stesso contratto del palleggio e del bagher (`src/fundamentals/contract.ts`): dati in
 `src/fundamentals/spike.ts`, geometria, impatto ed estrazioni in `src/controller/spike.ts`, coordinamento in
@@ -22,16 +22,22 @@ pose chiave; le fasi della statechart ne sono le tappe.
 
 | Fase | Pose | Corpo |
 | --- | --- | --- |
-| `approach` | pronto, braccia indietro | rincorsa verso il punto di stacco |
-| `takeoff` | braccia indietro → in basso → avanti-alto | piantata, piegata, spinta |
+| `approach` | pronto, braccia tese indietro | rincorsa verso il punto di stacco |
+| `takeoff` | braccia tese: dietro il bacino → in basso → sopra la testa | ultimo passo col piede opposto al braccio che colpisce, piegata, spinta |
 | `cock` | arco | braccio libero teso in avanti-alto, gomito alto e arretrato, mano dietro la testa, talloni raccolti |
 | `swing` | frustata, contatto | il gomito avanza e il braccio si distende; il braccio libero scende all'addome |
 | `hit` | contatto reale mano–pallone | impatto |
 | `finish` | accompagnamento, chiusura | braccio verso il fianco opposto, busto piegato, gambe avanti, atterraggio |
 
+**Stacco.** Le due braccia, tese, ruotano insieme da dietro il bacino (−63°) a sopra la testa: sono nel punto più basso
+quando le gambe sono più piegate e si arrestano in alto allo stacco. Il piede di stacco (sinistro per i destrorsi,
+destro per i mancini) si solleva e si posa più avanti: l'ultimo passo è necessario perché l'attrito tiene i piedi
+dove li ha lasciati la corsa. In volo le gambe passano da raccolte dietro a slanciate in avanti mentre il busto si
+chiude.
+
 **Parabola del salto.** La rincorsa arriva allo stacco in velocità: in volo il bacino avanza a circa 1,3 m/s
-(≈ 1,2 m in tutto), col contatto poco prima dell'apice. Elevazione ≈ 1,10 m (30% in meno di prima). Se la palla è
-sulla verticale (entro 0,45 m e ≤ 1,2 m/s) non c'è rincorsa né avanzamento: braccia e testa sono identiche.
+(≈ 1,2 m in tutto), col contatto poco prima dell'apice. Elevazione ≈ 1,10 m. Se la palla è sulla verticale (entro
+0,45 m e ≤ 1,2 m/s) non c'è rincorsa né avanzamento: braccia e testa sono identiche.
 
 **Destrorsi e mancini.** La mano è estratta alla creazione dell'uomo (destrorso nel 75% dei casi) e resta finché
 l'uomo è in squadra; il gesto del mancino è lo specchio esatto. La UI la mostra nel selettore, nella tabella della
@@ -45,12 +51,25 @@ squadra e nel pannello dell'uomo selezionato. Nell'app il seme è casuale a ogni
   contatto sotto 2,75 m non conta come colpo.
 - Con due uomini l'alzata è più corta: il cerchio non lascia tutta la rincorsa.
 - Se la palla non lascia il tempo di rincorsa e salto, la ricezione torna ordinaria.
-- **Bersaglio**: un uomo entro ±60° dallo sguardo. **Angolo orizzontale**: verso il bersaglio più gaussiana
-  σ = 15°, entro ±45° (un bersaglio oltre 45° riceve quindi un tiro limitato a 45°). **Angolo verticale**:
-  quello che porta la palla al bersaglio, più gaussiana σ = 10°, fra 0° e −60°. **Velocità**: lineare da
-  30 km/h (0°) a 130 km/h (−60°), più gaussiana σ = 10 km/h. Gaussiane troncate a 3σ.
+- **Angolo orizzontale**: gaussiana rispetto allo sguardo, media 0°, σ = 30°, troncata a 3σ (±90°). **Angolo
+  verticale**: quello che porta la palla a dove aspetta il ricevitore più vicino a quella direzione, più gaussiana
+  σ = 10°, fra 0° e −60°. **Velocità**: da 30 km/h (0°) a 130 km/h (−60°) per il braccio, aumentata del 15% dalla
+  chiusura del busto (34,5–149,5 km/h), più gaussiana σ = 10 km/h.
 - **Quote**: su 10 colpi eseguiti circa 2 schiacciate, 3 bagher e 5 palleggi. Le probabilità di alzata e di
   bagher sono corrette con lo scarto dalla quota (`setUpProbability`, `balancedBagherProbability`).
+
+## Difesa: i due di fronte
+
+- All'alzata i due compagni più vicini allo sguardo dello schiacciatore (entro ±60° dal suo posto) si avvicinano
+  al punto d'impatto, ai due lati. Con due uomini ce n'è uno solo, da soli nessuno.
+- Deciso il colpo, riceve chi dei due ha meno strada: si mette sulla traiettoria con la geometria reale del suo
+  piano; l'altro copre a 45°. Su un colpo lungo arretra, al più 2 m fuori dal cerchio.
+- Si cammina; si corre solo se camminando non si arriva in tempo e la corsa, rotazioni comprese, è più rapida.
+  Chi difende si gira con la prontezza della corsa.
+- La difesa riuscita va a un compagno che non ha difeso; poi i due tornano al posto (camminando o correndo secondo
+  distanza e tempo). Il pallone nuovo, dopo una palla persa, va a chi è già al proprio posto.
+- In prove di 60 s con sole schiacciate (2, 3, 4 e 6 uomini): 25 difese su 37 (68%), contro 4 su 50 con gli stessi
+  colpi e i difensori fermi. La versione precedente, con colpi mirati al ricevitore, ne difendeva 36 su 44.
 
 ## Impatto (assistenza dichiarata)
 
@@ -61,16 +80,19 @@ con direzione controllata. Perciò:
 - al contatto la velocità d'uscita è **assegnata** dalla legge d'impatto: direzione del piano del braccio,
   deviata dal decentramento misurato fra mano e palla (1,2 rad/m), angolo verticale e velocità estratti;
 - la **difesa** della schiacciata usa la stessa assistenza: al contatto reale col piano degli avambracci la
-  palla è smorzata e rialzata sopra il difensore.
+  palla è smorzata e rialzata;
+- dopo il colpo il pallone ignora per 60 ms i contatti con gli atleti **tranne i piani del bagher** (prima erano
+  esclusi anche questi e le schiacciate più ripide li attraversavano).
 
 **Velocità del braccio.** Le velocità angolari all'impatto sono calcolate perché la mano arrivi a circa
-pallone/1,35 (urto parzialmente elastico con la massa di mano e avambraccio), fra 5 e 21 m/s: nelle prove la mano
-va a 6–19 m/s e il rapporto pallone/mano è circa 1,4 (0,9–2,1). La velocità d'uscita resta assegnata dalla legge,
+pallone/1,35 (urto parzialmente elastico con la massa di mano e avambraccio), fra 5 e 24 m/s: nelle prove la mano
+arriva a circa 23 m/s e il rapporto pallone/mano è circa 1,4 (0,9–2,1). La velocità d'uscita resta assegnata dalla legge,
 non calcolata dall'urto.
 
 Altre assistenze: `root_z` esteso a −0,60…1,70 m; il volo orizzontale è un riferimento cinematico inseguito dagli
 attuatori del bacino, non l'effetto della spinta dei piedi; nella piantata i piedi possono strisciare. Il modello
-non ha la rotazione del busto. La rotazione della spalla è stata portata a ±1,8 rad.
+non ha la rotazione del busto. La rotazione della spalla è a ±1,8 rad, la flessione
+indietro a −1,2 rad, la flessione lombare a −0,45…0,70 rad.
 
 ## Verifiche
 
@@ -85,7 +107,6 @@ non ha la rotazione del busto. La rotazione della spalla è stata portata a ±1,
 - Il collo ha un solo asse: lo sguardo segue la palla in altezza, lo scarto laterale residuo (fino a ~30°) è
   lasciato agli occhi, che il modello non ha.
 - Da soli nessuno può ricevere: ogni schiacciata finisce con una palla nuova.
-- Molte schiacciate non sono difese, e in automatico si perdono anche più palle «normali» che con il solo
-  palleggio o il solo bagher (attacchi mancati, ricezioni dopo un attacco annullato o una difesa): in prove di
-  200 s, dal 3% al 14% dei colpi secondo il numero di uomini.
+- Circa una schiacciata su tre non è difesa, e in automatico si perde anche qualche palla «normale» in più che con
+  il solo palleggio o il solo bagher (attacchi mancati, ricezioni dopo un attacco annullato o una difesa).
 - La rincorsa è lunga 1–2 m: per prenderne di più si arretra camminando, se c'è tempo.
