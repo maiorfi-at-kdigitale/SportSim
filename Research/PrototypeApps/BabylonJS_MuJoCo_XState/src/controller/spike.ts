@@ -149,7 +149,7 @@ export function varySpike(def: SpikeDefinition, rng: Rng): SpikeDefinition {
   for (const key of keys) {
     for (const role of ['hit', 'guide'] as const) {
       const arm = p.poses[key][role];
-      const k = role === 'hit' && (key === 'whip' || key === 'contact') ? s.strikeArm : 1;
+      const k = role === 'hit' && (key === 'cock' || key === 'whip' || key === 'contact') ? s.strikeArm : 1;
       for (const j of ARM_JOINTS) arm[j] += n(k * s.arm[j]);
       // Entro le corse articolari di athlete.xml, con un margine per l'inseguimento.
       arm.flex = clamp(arm.flex, -1.18, 3.05);
@@ -390,6 +390,8 @@ export interface SpikeFrame {
   hit: SpikeArm;
   guide: SpikeArm;
   trunk: number;
+  /** Inclinazione all'indietro della testa voluta e peso con cui prevale sullo sguardo. */
+  head: { back: number; weight: number };
   legs: SpikeLegs;
   /** Sfalsamento dei piedi ancora presente in volo (1 allo stacco, 0 al contatto). */
   stagger: number;
@@ -408,7 +410,11 @@ export function spikeFrame(def: SpikeDefinition, tau: number, swing: number, bal
   const arm = (side: 'hit' | 'guide'): SpikeArm => {
     const out = {} as SpikeArm;
     for (const j of ARM_JOINTS) {
-      const knots = keys.map((k): Knot => ({ t: times[k], v: poses[k][side][j], ...(k === 'contact' && side === 'hit' ? { m: rates[j] } : {}) }));
+      const knots = keys.map((k): Knot => ({
+        t: k === 'cock' && side === 'hit' ? Math.min(times.cock, times.reach + def.params.windDelay) : times[k],
+        v: poses[k][side][j],
+        ...(k === 'contact' && side === 'hit' ? { m: rates[j] } : {}),
+      }));
       out[j] = hermite(knots, tau);
     }
     out.elbow = Math.max(0, out.elbow);
@@ -456,6 +462,10 @@ export function spikeFrame(def: SpikeDefinition, tau: number, swing: number, bal
     trunk: hermite(keys.map((k) => ({ t: times[k], v: trunk[k] })), tau),
     legs: { hip: leg('hip'), knee: leg('knee') },
     stagger: hermite([{ t: leave, v: 1 }, { t: 0, v: 0 }], tau),
+    head: {
+      back: hermite([{ t: times.cock, v: def.params.head.cock }, { t: 0, v: def.params.head.contact }, { t: times.through, v: def.params.head.through }], tau),
+      weight: hermite([{ t: leave - 0.1, v: 0 }, { t: leave + 0.1, v: 1 }, { t: times.through, v: 1 }, { t: times.finish + 0.1, v: 0 }], tau),
+    },
   };
 }
 

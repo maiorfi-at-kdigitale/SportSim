@@ -1,6 +1,6 @@
 {
   "url": "http://127.0.0.1:4174/",
-  "startedAt": "2026-12-29T08:22:36.656Z",
+  "startedAt": "2026-12-29T09:34:29.714Z",
   "checks": {
     "wasmInitializedAndModelLoaded": true,
     "sceneCanvasVisible": true,
@@ -43,7 +43,7 @@
   },
   "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/160.0.8195.19 Safari/537.36",
   "firstTabFocus": "BUTTON:Avvia",
-  "screenshotApexBallZ": 5.001405993266084,
+  "screenshotApexBallZ": 5.222571902127156,
   "screenshotTargetZ": 5.552100108677297,
   "screenshotArms": "Discesa a riposo",
   "contactPhase": "Spinta",
@@ -93,88 +93,89 @@
     },
     "fineSpintaAccompagnamento": {
       "key": "fineSpintaAccompagnamento",
-      "time": 5.802,
+      "time": 7.584,
       "phase": "land",
       "jumpStage": "air",
       "feet": "none",
-      "rootZ": 0.0016,
-      "lumbar": -0.0337,
+      "rootZ": 0.0014,
+      "lumbar": -0.0345,
       "palmZ": [
         2.014,
         2.014
       ],
       "elbow": [
-        0.996,
-        0.996
+        0.99,
+        0.99
       ],
-      "headTopZ": 1.677,
-      "ballZ": 2.669,
+      "headTopZ": 1.676,
+      "ballZ": 2.628,
       "hudPhase": "Accompagnamento e atterraggio a braccia alte"
     },
     "atterraggio": {
       "key": "atterraggio",
-      "time": 5.942,
+      "time": 7.694,
       "phase": "land",
       "jumpStage": "land",
       "feet": "both",
-      "rootZ": -0.0632,
-      "lumbar": -0.043,
+      "rootZ": -0.0731,
+      "lumbar": -0.0458,
       "palmZ": [
-        2.001,
-        2.001
+        1.991,
+        1.991
       ],
       "elbow": [
-        0.512,
+        0.509,
         0.504
       ],
-      "headTopZ": 1.598,
-      "ballZ": 3.633,
+      "headTopZ": 1.588,
+      "ballZ": 3.325,
       "hudPhase": "Accompagnamento e atterraggio a braccia alte"
     }
   },
-  "fpsObserved": 4,
-  "cyclesAfterRun": 4,
+  "fpsObserved": 5,
+  "cyclesAfterRun": 5,
   "stateTree": {
     "activeLeaves": [
-      "● doubleSupport · doppio appoggio (attivo)",
+      "● leftStance · appoggio sinistro (attivo)",
       "● rising · in salita (attivo)",
       "● raising · mani sopra la fronte (attivo)"
     ],
     "transitionsShown": 8,
-    "locomotionHud": "Gambe del fondamentale (salto o piegata) · doppio appoggio"
+    "locomotionHud": "Camminata · appoggio sinistro"
   },
   "cycleTargets": [
     5.236,
     5.552,
     5.112,
-    5.557
+    5.557,
+    5.104
   ],
   "locomotion": {
-    "hudPos": "x -0.39 m · y 0.61 m",
+    "hudPos": "x -0.45 m · y 0.66 m",
     "hudMode": "automatica (inseguimento)",
     "maxBodyTravel": 0.4148892296193206,
     "maxCatchOffset": 0.01800466443231008,
     "losses": 0
   },
-  "recoveryHudLost": "n. 1 · Persa · in caduta",
+  "recoveryHudLost": "n. 1 · Persa · a terra",
   "recoveryHudNewBall": "n. 2 · in gioco",
   "groundBallsAtShot": {
     "balls": [
       {
-        "x": 1.827809861370595,
-        "y": -3.300138828267631,
-        "z": 2.8325608569508978
+        "x": 2.2718395641509863,
+        "y": -3.1735686977949458,
+        "z": 2.615155303121975
       }
     ],
     "activeBall": {
-      "x": 1.0593421515517423,
-      "y": -1.8759044122544146,
+      "x": 1.3571024680231936,
+      "y": -1.8862455510044345,
       "z": 4.954320189999999
     },
     "athlete": {
-      "x": 1.0283663794653397,
-      "y": -1.859834210271593,
-      "yaw": 0.04890261911173783
+      "x": 1.33111763391337,
+      "y": -1.863589206607061,
+      "yaw": 0.03260428847148228
     }
   },
   "recoveryHudLosses": "1 / 1",
@@ -182,6 +183,7 @@
   "recovery": {
     "state": "running",
     "events": [
+      "technique",
       "technique",
       "technique",
       "technique",
@@ -202,9 +204,9 @@
         "name": "pallone_a_terra_1",
         "generation": 1,
         "position": {
-          "x": 3.171755628658307,
-          "y": -5.753496043912551,
-          "z": 0.6663162862883774
+          "x": 3.9892278601845566,
+          "y": -5.549799577379713,
+          "z": 0.1417788777591246
         }
       }
     ],
@@ -213,13 +215,13 @@
     ]
   },
   "manual": {
-    "dx": 1.2288413360916688,
-    "dy": 0.9345241182967178,
-    "dirDeg": 37.2527016956381,
-    "yawDeg": 91.34735041625241,
+    "dx": 1.171773658634756,
+    "dy": 0.8929407219865094,
+    "dirDeg": 37.30892243323455,
+    "yawDeg": 91.05164605815801,
     "hudYaw": "91°",
     "hudDirection": "37°"
   },
   "ok": true,
-  "finishedAt": "2026-12-29T08:25:35.213Z"
+  "finishedAt": "2026-12-29T09:37:32.797Z"
 }

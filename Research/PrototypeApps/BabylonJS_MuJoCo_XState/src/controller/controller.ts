@@ -984,7 +984,11 @@ export class JuggleController {
     this.ref(targets, 'a_lombare_flex', -trunk, -trunkRate);
     this.ref(targets, 'a_lombare_lat', s.lastTilt, ((next.trunkSide - now.trunkSide) / H) * w);
     this.neck(targets, inp, lean, 0, trunk);
-    targets.a_collo_flex += now.neck * w;
+    // In volo la testa resta alta: seguire il pallone fino alla mano la farebbe scattare in avanti.
+    const held = now.head.weight * w;
+    const free = targets.a_collo_flex;
+    const neck = clamp(free * (1 - held) + (trunk - now.head.back) * held + now.neck * w, -0.9, 0.4);
+    this.ref(targets, 'a_collo_flex', neck, (this.ff.a_collo_flex ?? 0) * (1 - held));
 
     const right = this.hand === 'right';
     const out: ArmPose[] = [];

@@ -10,7 +10,7 @@
       "view": "side",
       "hand": "right",
       "phase": "approach",
-      "ballZ": 7.48,
+      "ballZ": 7.49,
       "x": 0,
       "y": 0
     },
@@ -19,7 +19,7 @@
       "view": "side",
       "hand": "right",
       "phase": "takeoff",
-      "ballZ": 8.23,
+      "ballZ": 8.26,
       "x": 0.48,
       "y": -0.14
     },
@@ -28,7 +28,7 @@
       "view": "side",
       "hand": "right",
       "phase": "takeoff",
-      "ballZ": 7.59,
+      "ballZ": 7.62,
       "x": 0.66,
       "y": -0.19
     },
@@ -37,8 +37,8 @@
       "view": "side",
       "hand": "right",
       "phase": "cock",
-      "ballZ": 6.56,
-      "x": 0.9,
+      "ballZ": 6.59,
+      "x": 0.91,
       "y": -0.25
     },
     {
@@ -46,17 +46,17 @@
       "view": "side",
       "hand": "right",
       "phase": "cock",
-      "ballZ": 5.29,
+      "ballZ": 5.33,
       "x": 1.17,
-      "y": -0.35
+      "y": -0.34
     },
     {
       "tau": -0.1,
       "view": "side",
       "hand": "right",
       "phase": "swing",
-      "ballZ": 4.09,
-      "x": 1.37,
+      "ballZ": 4.13,
+      "x": 1.38,
       "y": -0.41
     },
     {
@@ -64,8 +64,8 @@
       "view": "side",
       "hand": "right",
       "phase": "swing",
-      "ballZ": 3.11,
-      "x": 1.49,
+      "ballZ": 3.15,
+      "x": 1.5,
       "y": -0.46
     },
     {
@@ -73,8 +73,8 @@
       "view": "side",
       "hand": "right",
       "phase": "finish",
-      "ballZ": 2.71,
-      "x": 1.67,
+      "ballZ": 2.72,
+      "x": 1.68,
       "y": -0.5
     },
     {
@@ -82,7 +82,7 @@
       "view": "side",
       "hand": "right",
       "phase": "finish",
-      "ballZ": 2.12,
+      "ballZ": 2.1,
       "x": 1.86,
       "y": -0.57
     },
@@ -91,8 +91,8 @@
       "view": "side",
       "hand": "right",
       "phase": "recover",
-      "ballZ": 1.38,
-      "x": 2.02,
+      "ballZ": 1.35,
+      "x": 2.03,
       "y": -0.62
     },
     {
@@ -100,8 +100,8 @@
       "view": "side",
       "hand": "right",
       "phase": "recover",
-      "ballZ": 0.31,
-      "x": 2.28,
+      "ballZ": 0.34,
+      "x": 2.29,
       "y": -0.71
     },
     {
@@ -109,7 +109,7 @@
       "view": "side",
       "hand": "right",
       "phase": "rest",
-      "ballZ": 5.74,
+      "ballZ": 5.73,
       "x": 2.33,
       "y": -0.73
     },
@@ -118,26 +118,26 @@
       "view": "back",
       "hand": "right",
       "phase": "approach",
-      "ballZ": 7.16,
-      "x": 0.03,
-      "y": 0.2
+      "ballZ": 7.19,
+      "x": 0.04,
+      "y": 0.18
     },
     {
       "tau": -0.82,
       "view": "back",
       "hand": "right",
       "phase": "takeoff",
-      "ballZ": 8.12,
-      "x": 0.65,
-      "y": 0.24
+      "ballZ": 8.15,
+      "x": 0.66,
+      "y": 0.23
     },
     {
       "tau": -0.62,
       "view": "back",
       "hand": "right",
       "phase": "takeoff",
-      "ballZ": 7.54,
-      "x": 0.89,
+      "ballZ": 7.57,
+      "x": 0.9,
       "y": 0.25
     },
     {
@@ -145,8 +145,8 @@
       "view": "back",
       "hand": "right",
       "phase": "cock",
-      "ballZ": 6.57,
-      "x": 1.14,
+      "ballZ": 6.6,
+      "x": 1.15,
       "y": 0.26
     },
     {
@@ -154,7 +154,7 @@
       "view": "back",
       "hand": "right",
       "phase": "cock",
-      "ballZ": 5.36,
+      "ballZ": 5.39,
       "x": 1.42,
       "y": 0.26
     },
@@ -163,8 +163,8 @@
       "view": "back",
       "hand": "right",
       "phase": "swing",
-      "ballZ": 4.2,
-      "x": 1.62,
+      "ballZ": 4.23,
+      "x": 1.63,
       "y": 0.26
     },
     {
@@ -172,8 +172,8 @@
       "view": "back",
       "hand": "right",
       "phase": "swing",
-      "ballZ": 3.25,
-      "x": 1.75,
+      "ballZ": 3.28,
+      "x": 1.76,
       "y": 0.27
     },
     {
@@ -181,7 +181,7 @@
       "view": "back",
       "hand": "right",
       "phase": "finish",
-      "ballZ": 2.15,
+      "ballZ": 2.17,
       "x": 1.92,
       "y": 0.26
     },
@@ -199,7 +199,7 @@
       "view": "back",
       "hand": "right",
       "phase": "recover",
-      "ballZ": 0.71,
+      "ballZ": 0.73,
       "x": 2.27,
       "y": 0.27
     },
@@ -208,7 +208,7 @@
       "view": "back",
       "hand": "right",
       "phase": "recover",
-      "ballZ": 2.36,
+      "ballZ": 2.43,
       "x": 2.55,
       "y": 0.27
     },
@@ -226,72 +226,72 @@
       "view": "back",
       "hand": "left",
       "phase": "approach",
-      "ballZ": 5.64,
-      "x": 1.68,
-      "y": -0.01
+      "ballZ": 8.82,
+      "x": 1.69,
+      "y": -0.12
     },
     {
       "tau": -0.82,
       "view": "back",
       "hand": "left",
       "phase": "takeoff",
-      "ballZ": 7.25,
-      "x": 1.69,
-      "y": -0.36
+      "ballZ": 9,
+      "x": 2.29,
+      "y": -0.02
     },
     {
       "tau": -0.62,
       "view": "back",
       "hand": "left",
       "phase": "takeoff",
-      "ballZ": 6.86,
-      "x": 1.69,
-      "y": -0.36
+      "ballZ": 8.19,
+      "x": 2.54,
+      "y": 0.03
     },
     {
       "tau": -0.42,
       "view": "back",
       "hand": "left",
       "phase": "cock",
-      "ballZ": 6.08,
-      "x": 1.7,
-      "y": -0.37
+      "ballZ": 6.99,
+      "x": 2.82,
+      "y": 0.07
     },
     {
       "tau": -0.24,
       "view": "back",
       "hand": "left",
       "phase": "cock",
-      "ballZ": 5.04,
-      "x": 1.94,
-      "y": -0.32
+      "ballZ": 5.57,
+      "x": 3.08,
+      "y": 0.13
     },
     {
       "tau": -0.1,
       "view": "back",
       "hand": "left",
       "phase": "swing",
-      "ballZ": 4.01,
-      "x": 2.13,
-      "y": -0.29
+      "ballZ": 4.25,
+      "x": 3.28,
+      "y": 0.16
     },
     {
       "tau": 0,
       "view": "back",
       "hand": "left",
       "phase": "swing",
-      "ballZ": 3.16,
-      "x": 2.27,
-      "y": -0.27
+      "ballZ": 3.18,
+      "x": 3.42,
+      "y": 0.2
     },
     {
       "tau": 0.1,
       "view": "back",
       "hand": "left",
       "phase": "finish",
-      "ballZ": 2.57,
-      "x": 2.44,
-      "y": -0.24
+      "ballZ": 2.59,
+      "x": 3.59,
+      "y": 0.22
     },
     {
       "tau": 0.22,
@@ -299,26 +299,26 @@
       "hand": "left",
       "phase": "finish",
       "ballZ": 1.76,
-      "x": 2.62,
-      "y": -0.21
+      "x": 3.78,
+      "y": 0.25
     },
     {
       "tau": 0.34,
       "view": "back",
       "hand": "left",
       "phase": "recover",
-      "ballZ": 0.81,
-      "x": 2.78,
-      "y": -0.18
+      "ballZ": 0.78,
+      "x": 3.94,
+      "y": 0.29
     },
     {
       "tau": 0.55,
       "view": "back",
       "hand": "left",
       "phase": "recover",
-      "ballZ": 0.85,
-      "x": 3.04,
-      "y": -0.13
+      "ballZ": 0.89,
+      "x": 4.21,
+      "y": 0.34
     },
     {
       "tau": 0.85,
@@ -326,12 +326,12 @@
       "hand": "left",
       "phase": "rest",
       "ballZ": 5.66,
-      "x": 3.08,
-      "y": -0.13
+      "x": 4.24,
+      "y": 0.34
     }
   ],
   "errors": [],
-  "lastSpike": "79 km/h, 14° verso il basso, 25° a destra",
+  "lastSpike": "80 km/h, 14° verso il basso, 25° a destra",
   "hudCounts": "6 / 5 / 3",
   "ok": true
 }
