@@ -53,8 +53,6 @@ export interface SpikeParams {
     /** Frazione di `loadDuration` usata per la discesa. */
     descentFraction: number;
     toePush: number;
-    /** Anticipo del contatto rispetto all'apice [s]. */
-    contactBeforeApex: number;
     /** Distanza fra i piedi in avanti allo stacco: avanza quello opposto al braccio che colpisce [m]. */
     stagger: number;
   };
@@ -257,9 +255,9 @@ const definition: SpikeFundamental & { source: string } = {
       },
     },
     trunk: { ready: -0.2, backswing: -0.5, drive: -0.35, reach: 0.12, cock: 0.42, whip: 0.28, contact: -0.18, through: -0.66, finish: -0.6 },
-    legs: { cock: { hip: -0.45, knee: 1.8 }, contact: { hip: 0.35, knee: 0.7 }, through: { hip: 1.1, knee: 0.35 } },
+    legs: { cock: { hip: -0.45, knee: 1.8 }, contact: { hip: -0.04, knee: -0.05 }, through: { hip: 0.32, knee: -0.25 } },
     swing: { direction: { flex: -6, elbow: -22, wristFlex: 14 }, ballToHand: 1.35, handSpeedMin: 5, handSpeedMax: 24, carriedSpeed: 5 },
-    jump: { loadDepth: 0.3, descentFraction: 2 / 3, toePush: 0.4, contactBeforeApex: 0.05, stagger: 0.4 },
+    jump: { loadDepth: 0.3, descentFraction: 2 / 3, toePush: 0.4, stagger: 0.4 },
     timing: {
       backswingDuration: 0.35,
       loadDuration: 0.6,

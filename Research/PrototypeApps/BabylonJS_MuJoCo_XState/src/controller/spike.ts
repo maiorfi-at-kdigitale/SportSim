@@ -27,16 +27,15 @@ export function spikeJumpShape(def: SpikeDefinition): JumpShape {
   };
 }
 
-/** Tempo dall'avvio della piegata al contatto [s]. */
+/** Tempo dall'avvio della piegata al contatto, che cade all'apice del salto [s]. */
 export function spikeContactDelay(def: SpikeDefinition): number {
   const t = def.params.timing;
-  return t.loadDuration + t.airTime / 2 - def.params.jump.contactBeforeApex;
+  return t.loadDuration + t.airTime / 2;
 }
 
 /** Elevazione del bacino all'istante del contatto [m]. */
 export function spikeContactLift(def: SpikeDefinition, g: number): number {
-  const c = def.params.jump.contactBeforeApex;
-  return (g * def.params.timing.airTime ** 2) / 8 - 0.5 * g * c * c;
+  return (g * def.params.timing.airTime ** 2) / 8;
 }
 
 /** Anticipi [s] sull'impatto previsto con cui partono rincorsa, stacco, caricamento del braccio e colpo. */
