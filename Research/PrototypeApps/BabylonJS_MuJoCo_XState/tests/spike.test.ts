@@ -186,9 +186,9 @@ describe('schiacciata: geometria ed estrazioni', () => {
     }
   });
 
-  it('gambe slanciate da dietro in avanti e busto che si chiude attraverso il contatto', () => {
+  it('gambe da dietro in avanti, quasi distese, e busto che si chiude attraverso il contatto', () => {
     const { legs, trunk, jump } = SPIKE.params;
-    expect(legs.through.hip - legs.cock.hip).toBeGreaterThan(1.4);
+    expect(legs.through.hip - legs.cock.hip).toBeGreaterThan(0.7);
     expect(trunk.cock - trunk.through).toBeGreaterThan(1);
     expect(trunk.contact).toBeLessThan(0);
     expect(jump.stagger).toBeGreaterThan(0.2);
@@ -263,7 +263,7 @@ describe('schiacciata nel solver', () => {
   });
 
   interface Run {
-    spikes: (SpikeRecord & { velocity: number; travel: number; flight: number; contact: boolean })[];
+    spikes: (SpikeRecord & { velocity: number; travel: number; flight: number; contact: boolean; belowApex: number })[];
     hands: string[];
     counts: { palleggio: number; bagher: number; schiacciata: number };
     digs: number;
@@ -284,6 +284,10 @@ describe('schiacciata nel solver', () => {
     const flights: number[] = [];
     const helpers: Run['helpers'] = [];
     const stagger: number[] = [];
+    // Quota massima del bacino in volo e quota al contatto, per schiacciatore.
+    const peaks = new Map<number, number>();
+    const struck = new Map<number, number>();
+    const pelvis = (pl: Simulation['players'][number]) => sim.engine.bodyPosition(sim.engine.bodyId(`${pl.prefix}bacino`)).z;
     const loading = new Set<number>();
     type Watch = { id: number; home: { x: number; y: number }; best: number; back: number };
     let watched: Watch[] = [];
@@ -319,7 +323,11 @@ describe('schiacciata nel solver', () => {
         if (pl.phase === 'approach' && !starts.has(pl.id)) starts.set(pl.id, pl.root.measuredPose());
         if (starts.has(pl.id) && pl.controller.airborne && !leaves.has(pl.id)) leaves.set(pl.id, pl.root.measuredPose());
         const leave = leaves.get(pl.id);
+        if (leave && pl.controller.airborne) peaks.set(pl.id, Math.max(peaks.get(pl.id) ?? 0, pelvis(pl)));
         if (leave && !pl.controller.airborne) {
+          const spike = [...spikes].reverse().find((s) => s.player === pl.id)!;
+          spike.belowApex = peaks.get(pl.id)! - struck.get(pl.id)!;
+          peaks.delete(pl.id);
           const down = pl.root.measuredPose();
           flights.push(Math.hypot(down.x - leave.x, down.y - leave.y));
           [...spikes].reverse().find((s) => s.player === pl.id)!.flight = flights.at(-1)!;
@@ -331,11 +339,13 @@ describe('schiacciata nel solver', () => {
         const v = sim.engine.ballVelocity();
         const from = starts.get(s.player)!;
         const at = sim.players[s.player - 1].root.measuredPose();
+        struck.set(s.player, pelvis(sim.players[s.player - 1]));
         spikes.push({
           ...s,
           velocity: Math.hypot(v.x, v.y, v.z),
           travel: Math.hypot(at.x - from.x, at.y - from.y),
           flight: NaN,
+          belowApex: NaN,
           contact: Math.hypot(s.ball.x - s.hand.x, s.ball.y - s.hand.y, s.ball.z - s.hand.z) < 0.17,
         });
         starts.clear();
@@ -402,6 +412,10 @@ describe('schiacciata nel solver', () => {
     const all = [...team.spikes, ...single.spikes];
     for (const s of all.filter((x) => !x.standing)) expect(s.flight).toBeGreaterThan(0.8);
     for (const s of all.filter((x) => x.standing)) expect(s.flight).toBeLessThan(0.3);
+  });
+
+  it('la mano colpisce la palla quando il salto è alla massima altezza', () => {
+    for (const s of [...team.spikes, ...single.spikes]) expect(s.belowApex).toBeLessThan(0.01);
   });
 
   it('schiacciano sia i destrorsi sia i mancini, ognuno sempre con la propria mano', () => {

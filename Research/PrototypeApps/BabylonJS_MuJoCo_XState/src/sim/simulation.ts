@@ -969,7 +969,7 @@ export class Simulation {
 
   /** Punto di stacco: arretrato rispetto all'impatto di quanto si avanza in volo. */
   private takeoffPoint(body: PlanarPose, standing: boolean): PlanarVector {
-    const back = standing ? 0 : SPIKE.params.approach.leapSpeed * (SPIKE.params.timing.airTime / 2 - SPIKE.params.jump.contactBeforeApex);
+    const back = standing ? 0 : SPIKE.params.approach.leapSpeed * (SPIKE.params.timing.airTime / 2);
     return { x: body.x - back * Math.cos(body.yaw), y: body.y - back * Math.sin(body.yaw) };
   }
 

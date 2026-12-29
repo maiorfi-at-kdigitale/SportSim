@@ -17,7 +17,9 @@ describe('validazione del bagher', () => {
   ])('%s con %i uomini', async (mode, players) => {
     const sim = new Simulation(await loadSolver(), MODEL_XML, withTechnique(mode), undefined, { players });
     sim.start();
+    // Le difese sulle schiacciate hanno un errore proprio (impatto assistito): vanno misurate a parte.
     const direction: number[] = [];
+    const digDirection: number[] = [];
     const speedRatio: number[] = [];
     for (let t = 0; t < SECONDS * 1000; t++) {
       const before = sim.players.map((p) => p.phase);
@@ -28,7 +30,8 @@ describe('validazione del bagher', () => {
         const v = sim.engine.ballVelocity();
         const a = Math.hypot(want.x, want.y, want.z);
         const b = Math.hypot(v.x, v.y, v.z);
-        direction.push((Math.acos(Math.min(1, (want.x * v.x + want.y * v.y + want.z * v.z) / (a * b))) * 180) / Math.PI);
+        const choice = sim.telemetry.ballEvents.toArray().filter((e) => e.event === 'technique').at(-1);
+        (choice?.reason === 'spikeDefence' ? digDirection : direction).push((Math.acos(Math.min(1, (want.x * v.x + want.y * v.y + want.z * v.z) / (a * b))) * 180) / Math.PI);
         speedRatio.push(b / a);
       });
     }
@@ -49,6 +52,7 @@ describe('validazione del bagher', () => {
       passes: sim.passes,
       receivedByDestination: sim.receivedByDestination,
       exitAngleErrorDeg: { p50: q(direction, 0.5), p95: q(direction, 0.95) },
+      digExitAngleErrorDeg: { p50: q(digDirection, 0.5), p95: q(digDirection, 0.95) },
       exitSpeedRatio: { p05: q(speedRatio, 0.05), p50: q(speedRatio, 0.5), p95: q(speedRatio, 0.95) },
       apexErrorM: { p05: q(cycles.map((c) => c.apexError), 0.05), p50: q(cycles.map((c) => c.apexError), 0.5), p95: q(cycles.map((c) => c.apexError), 0.95) },
       contactMs: { p50: q(cycles.map((c) => c.contactDuration * 1000), 0.5) },

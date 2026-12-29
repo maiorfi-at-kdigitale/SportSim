@@ -27,16 +27,16 @@ pose chiave; le fasi della statechart ne sono le tappe.
 | `cock` | arco | braccio libero teso in avanti-alto, gomito alto e arretrato, mano dietro la testa, talloni raccolti |
 | `swing` | frustata, contatto | il gomito avanza e il braccio si distende; il braccio libero scende all'addome |
 | `hit` | contatto reale mano–pallone | impatto |
-| `finish` | accompagnamento, chiusura | braccio verso il fianco opposto, busto piegato, gambe avanti, atterraggio |
+| `finish` | accompagnamento, chiusura | braccio verso il fianco opposto, busto piegato, gambe poco avanti e quasi distese, atterraggio |
 
 **Stacco.** Le due braccia, tese, ruotano insieme da dietro il bacino (−63°) a sopra la testa: sono nel punto più basso
 quando le gambe sono più piegate e si arrestano in alto allo stacco. Il piede di stacco (sinistro per i destrorsi,
 destro per i mancini) si solleva e si posa più avanti: l'ultimo passo è necessario perché l'attrito tiene i piedi
-dove li ha lasciati la corsa. In volo le gambe passano da raccolte dietro a slanciate in avanti mentre il busto si
+dove li ha lasciati la corsa. In volo le gambe passano da raccolte dietro a poco avanti, quasi distese, mentre il busto si
 chiude.
 
 **Parabola del salto.** La rincorsa arriva allo stacco in velocità: in volo il bacino avanza a circa 1,3 m/s
-(≈ 1,2 m in tutto), col contatto poco prima dell'apice. Elevazione ≈ 1,10 m. Se la palla è sulla verticale (entro
+(≈ 1,2 m in tutto), col contatto all'apice della parabola. Elevazione ≈ 1,10 m. Se la palla è sulla verticale (entro
 0,45 m e ≤ 1,2 m/s) non c'è rincorsa né avanzamento: braccia e testa sono identiche.
 
 **Destrorsi e mancini.** La mano è estratta alla creazione dell'uomo (destrorso nel 75% dei casi) e resta finché
