@@ -273,7 +273,8 @@ export class JuggleController {
      */
     readonly gesture: PalleggioDefinition = cfg.palleggio,
     readonly bagher: BagherDefinition = cfg.bagher,
-    readonly spike: SpikeDefinition = SPIKE,
+    /** Sostituita dal coordinatore con la variante di ogni schiacciata. */
+    public spike: SpikeDefinition = SPIKE,
   ) {
     const t = gesture.params.target;
     const d = gesture.params.drift;
@@ -979,10 +980,11 @@ export class JuggleController {
     const lean = s.fromLean + (1 - s.fromLean) * leanW;
     s.lastTrunk = trunk;
     s.lastLean = lean;
-    s.lastTilt = s.fromTilt * (1 - leanW);
+    s.lastTilt = s.fromTilt * (1 - leanW) + now.trunkSide * w;
     this.ref(targets, 'a_lombare_flex', -trunk, -trunkRate);
-    this.ref(targets, 'a_lombare_lat', s.lastTilt, 0);
+    this.ref(targets, 'a_lombare_lat', s.lastTilt, ((next.trunkSide - now.trunkSide) / H) * w);
     this.neck(targets, inp, lean, 0, trunk);
+    targets.a_collo_flex += now.neck * w;
 
     const right = this.hand === 'right';
     const out: ArmPose[] = [];
@@ -1047,8 +1049,10 @@ export class JuggleController {
         add('ginocchio', now.legs.knee, next.legs.knee);
         add('caviglia_flex', -0.3 * now.legs.knee, -0.3 * next.legs.knee);
       }
+      this.spikeLegStyle(targets, now);
       return;
     }
+    if (stage === 'land') this.spikeLegStyle(targets, now);
     const pose = inp.bodyPose;
     if (!pose || this.s.jumpStart === null || (stage !== 'descent' && stage !== 'push')) return;
     const ahead = plant ? (plant.x - pose.x) * Math.cos(pose.yaw) + (plant.y - pose.y) * Math.sin(pose.yaw) : 0;
@@ -1070,6 +1074,17 @@ export class JuggleController {
     const step = Math.sin(Math.PI * u);
     targets[`a_anca_flex_${lead}`] += LEAD_STEP_HIP * step;
     targets[`a_ginocchio_${lead}`] += LEAD_STEP_KNEE * step;
+  }
+
+  /** Differenze fra le due gambe di questa esecuzione: appoggi dei piedi diversi a ogni ricaduta. */
+  private spikeLegStyle(targets: Record<string, number>, now: SpikeFrame): void {
+    for (const side of ['sx', 'dx'] as const) {
+      const { hip, knee, abd } = now.sides[side];
+      targets[`a_anca_flex_${side}`] += hip;
+      targets[`a_ginocchio_${side}`] = Math.max(0, targets[`a_ginocchio_${side}`] + knee);
+      targets[`a_caviglia_flex_${side}`] = clamp(targets[`a_caviglia_flex_${side}`] - hip, -0.55, 0.75);
+      targets[`a_anca_abd_${side}`] = (targets[`a_anca_abd_${side}`] ?? 0) + abd;
+    }
   }
 
   /** `recompute` = stesso tick ricalcolato dopo un cambio di fase (non aggiorna la stima d'accelerazione). */

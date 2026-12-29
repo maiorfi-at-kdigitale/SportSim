@@ -31,7 +31,37 @@ export interface SpikeArms {
 
 export type SpikeKey = 'ready' | 'backswing' | 'drive' | 'reach' | 'cock' | 'whip' | 'contact' | 'through' | 'finish';
 
+/** Scostamento di una gamba dalla posa di riferimento: flessione d'anca, ginocchio, abduzione d'anca [rad]. */
+export interface SpikeLegStyle {
+  hip: number;
+  knee: number;
+  abd: number;
+}
+
+export type SpikeLegStage = 'cock' | 'contact' | 'through' | 'landing';
+export type SpikeShift = 'cock' | 'whip' | 'through' | 'finish';
+
+/**
+ * Ciò che distingue un'esecuzione dall'altra oltre ai parametri numerici del gesto. Nullo nella
+ * definizione di riferimento; `varySpike` lo estrae a ogni schiacciata.
+ */
+export interface SpikeStyle {
+  /** Inclinazione laterale del busto (`lombare_lat`) e scostamento del collo nelle pose chiave [rad]. */
+  trunkSide: Record<SpikeKey, number>;
+  neck: Record<SpikeKey, number>;
+  /** Gambe sinistra e destra in volo e alla ricaduta. */
+  legs: Record<SpikeLegStage, { sx: SpikeLegStyle; dx: SpikeLegStyle }>;
+  /** Anticipo o ritardo delle pose chiave [s]. */
+  shift: Record<SpikeShift, number>;
+  /** Direzione della rincorsa rispetto allo sguardo (> 0 antioraria) e orientamento del corpo al colpo [rad]. */
+  approachAngle: number;
+  bodyYaw: number;
+  /** Errore di mira: scostamento della palla dal punto ideale sulla mano [m]. */
+  aim: { x: number; y: number };
+}
+
 export interface SpikeParams {
+  style: SpikeStyle;
   /** Pose chiave [rad], nell'ordine in cui il gesto le attraversa. */
   poses: Record<SpikeKey, SpikeArms>;
   /** Inclinazione all'indietro del tronco [rad] (negativa = in avanti) nelle stesse pose. */
@@ -215,6 +245,20 @@ const definition: SpikeFundamental & { source: string } = {
     },
   },
   params: {
+    style: {
+      trunkSide: { ready: 0, backswing: 0, drive: 0, reach: 0, cock: 0, whip: 0, contact: 0, through: 0, finish: 0 },
+      neck: { ready: 0, backswing: 0, drive: 0, reach: 0, cock: 0, whip: 0, contact: 0, through: 0, finish: 0 },
+      legs: {
+        cock: { sx: { hip: 0, knee: 0, abd: 0 }, dx: { hip: 0, knee: 0, abd: 0 } },
+        contact: { sx: { hip: 0, knee: 0, abd: 0 }, dx: { hip: 0, knee: 0, abd: 0 } },
+        through: { sx: { hip: 0, knee: 0, abd: 0 }, dx: { hip: 0, knee: 0, abd: 0 } },
+        landing: { sx: { hip: 0, knee: 0, abd: 0 }, dx: { hip: 0, knee: 0, abd: 0 } },
+      },
+      shift: { cock: 0, whip: 0, through: 0, finish: 0 },
+      approachAngle: 0,
+      bodyYaw: 0,
+      aim: { x: 0, y: 0 },
+    },
     poses: {
       ready: {
         hit: { abd: 0.2, flex: 0.25, rot: 0, elbow: 1.3, wristFlex: 0, add: 0 },
@@ -267,7 +311,7 @@ const definition: SpikeFundamental & { source: string } = {
       cockDuration: 0.25,
       swingDurationFast: 0.13,
       swingDurationSlow: 0.19,
-      finishDuration: 0.55,
+      finishDuration: 0.7,
       /** Senza contatto il colpo si chiude comunque dopo questo tempo. */
       swingTimeout: 0.3,
       approachLead: 2.2,

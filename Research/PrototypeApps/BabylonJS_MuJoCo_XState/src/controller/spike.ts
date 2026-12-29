@@ -1,4 +1,5 @@
-import type { SpikeArm, SpikeDefinition, SpikeKey, SpikeLegs } from '../fundamentals/spike';
+import type { SpikeArm, SpikeDefinition, SpikeKey, SpikeLegs, SpikeLegStage, SpikeLegStyle, SpikeParams } from '../fundamentals/spike';
+import { deepFreeze } from '../fundamentals/contract';
 import { wrapAngle, type PlanarPose, type PlanarVector } from '../locomotion/planarMotion';
 import type { Vec3 } from '../physics/engine';
 import { ANKLE_HEIGHT, HIP_HEIGHT0, legLength } from './gait';
@@ -67,10 +68,12 @@ export function hittingHand(a: SpikeArm): V3 {
  * Centro della mano che colpisce, nella posa di contatto, rispetto al bacino (riferimento del corpo) e
  * sua quota nel mondo all'istante di contatto in volo.
  */
-export function spikeHandAtContact(def: SpikeDefinition, touchdownKnee: number, g: number): { x: number; y: number; z: number } {
+export function spikeHandAtContact(def: SpikeDefinition, touchdownKnee: number, g: number, side: Handedness = 'right'): { x: number; y: number; z: number } {
   const trunk = def.params.trunk.contact;
   const h = hittingHand(def.params.poses.contact.hit);
-  const local: V3 = [h[0], h[1] - SHOULDER_HALF_WIDTH, h[2] + SHOULDER_ABOVE_TORSO];
+  // La catena è calcolata per il destro: per il mancino l'inclinazione laterale si specchia.
+  const lateral = (side === 'right' ? 1 : -1) * def.params.style.trunkSide.contact;
+  const local = rotX(lateral, [h[0], h[1] - SHOULDER_HALF_WIDTH, h[2] + SHOULDER_ABOVE_TORSO]);
   // Tronco: inclinazione all'indietro `trunk` = lombare_flex −trunk (asse +Y).
   const c = Math.cos(-trunk);
   const s = Math.sin(-trunk);
@@ -84,8 +87,9 @@ const BALL_ABOVE = 0.07;
 
 /** Centro del pallone all'impatto: scostamento dal bacino (riferimento del corpo) e quota. */
 export function spikeContactPoint(def: SpikeDefinition, touchdownKnee: number, g: number, side: Handedness = 'right'): { offset: PlanarVector; height: number } {
-  const hand = spikeHandAtContact(def, touchdownKnee, g);
-  return { offset: { x: hand.x + BALL_AHEAD, y: side === 'right' ? hand.y : -hand.y }, height: hand.z + BALL_ABOVE };
+  const hand = spikeHandAtContact(def, touchdownKnee, g, side);
+  const { aim } = def.params.style;
+  return { offset: { x: hand.x + BALL_AHEAD + aim.x, y: (side === 'right' ? hand.y : -hand.y) + aim.y }, height: hand.z + BALL_ABOVE };
 }
 
 /** Variante senza rincorsa: corpo già sotto la palla e palla quasi verticale. */
@@ -103,6 +107,83 @@ export function gaussian(rng: Rng, k = 3): number {
     if (Math.abs(z) <= k) return z;
   }
   return 0;
+}
+
+const DEG = Math.PI / 180;
+
+/** Deviazioni standard fra un'esecuzione e l'altra (radianti, secondi, metri o frazioni). */
+export const SPIKE_SPREAD = {
+  arm: { abd: 0.09, flex: 0.11, rot: 0.11, elbow: 0.11, wristFlex: 0.12, add: 0.06 },
+  /** Frustata e impatto del braccio che colpisce variano molto meno, o la mano arriva tardi sul pallone. */
+  strikeArm: 0.3,
+  trunk: 0.06,
+  trunkSide: 0.06,
+  neck: 0.06,
+  hip: 0.11,
+  knee: 0.16,
+  hipAbd: 0.06,
+  airTime: 0.022,
+  loadDuration: 0.025,
+  loadDepth: 0.1,
+  stagger: 0.07,
+  swingDuration: 0.08,
+  shift: 0.015,
+  runUp: 0.15,
+  leapSpeed: 0.15,
+  approachAngle: 11 * DEG,
+  bodyYaw: 4 * DEG,
+  aim: 0.02,
+} as const;
+
+/**
+ * Esecuzione irripetibile dello stesso gesto: coordinare tempo, rincorsa, salto e mira non riesce mai due
+ * volte allo stesso modo. Ogni grandezza è gaussiana attorno al riferimento, troncata a 2σ. Il punto di
+ * contatto si calcola poi sulla variante, così la mano arriva comunque sul pallone.
+ */
+export function varySpike(def: SpikeDefinition, rng: Rng): SpikeDefinition {
+  const s = SPIKE_SPREAD;
+  const n = (sigma: number) => sigma * gaussian(rng, 2);
+  const scale = (value: number, sigma: number) => value * (1 + n(sigma));
+  const p = structuredClone(def.params) as SpikeParams;
+  const keys = Object.keys(p.poses) as SpikeKey[];
+  for (const key of keys) {
+    for (const role of ['hit', 'guide'] as const) {
+      const arm = p.poses[key][role];
+      const k = role === 'hit' && (key === 'whip' || key === 'contact') ? s.strikeArm : 1;
+      for (const j of ARM_JOINTS) arm[j] += n(k * s.arm[j]);
+      // Entro le corse articolari di athlete.xml, con un margine per l'inseguimento.
+      arm.flex = clamp(arm.flex, -1.18, 3.05);
+      arm.rot = clamp(arm.rot, -1.75, 1.75);
+      arm.abd = Math.min(1.58, arm.abd);
+      arm.elbow = Math.max(0, arm.elbow);
+    }
+    p.trunk[key] += n(s.trunk);
+    p.style.trunkSide[key] += n(s.trunkSide);
+    p.style.neck[key] += n(s.neck);
+  }
+  for (const stage of Object.keys(p.style.legs) as SpikeLegStage[]) {
+    for (const leg of Object.values(p.style.legs[stage])) {
+      leg.hip += n(s.hip);
+      leg.abd += n(s.hipAbd);
+      // Alla ricaduta le ginocchia restano quelle dell'atterraggio: variano solo gli appoggi dei piedi.
+      if (stage !== 'landing') leg.knee += n(s.knee);
+    }
+  }
+  for (const k of Object.keys(p.style.shift) as (keyof SpikeParams['style']['shift'])[]) p.style.shift[k] += n(s.shift);
+  p.style.approachAngle += n(s.approachAngle);
+  p.style.bodyYaw += n(s.bodyYaw);
+  p.style.aim.x += n(s.aim);
+  p.style.aim.y += n(s.aim);
+  p.timing.airTime += n(s.airTime);
+  p.timing.loadDuration += n(s.loadDuration);
+  const tempo = 1 + n(s.swingDuration);
+  p.timing.swingDurationFast *= tempo;
+  p.timing.swingDurationSlow *= tempo;
+  p.jump.loadDepth = scale(p.jump.loadDepth, s.loadDepth);
+  p.jump.stagger += n(s.stagger);
+  p.approach.runUp = scale(p.approach.runUp, s.runUp);
+  p.approach.leapSpeed = scale(p.approach.leapSpeed, s.leapSpeed);
+  return deepFreeze({ ...def, params: p }) as SpikeDefinition;
 }
 
 /**
@@ -297,11 +378,11 @@ export function spikeKeyTimes(def: SpikeDefinition, swing: number): Record<Spike
     backswing: plant,
     drive: plant + t.loadDuration * def.params.jump.descentFraction,
     reach: leave,
-    cock: Math.max(leave + 0.08, -swing - 0.05),
-    whip: -0.5 * swing,
+    cock: Math.max(leave + 0.08, -swing - 0.05 + def.params.style.shift.cock),
+    whip: -0.5 * swing + def.params.style.shift.whip,
     contact: 0,
-    through: 0.11,
-    finish: 0.34,
+    through: 0.11 + def.params.style.shift.through,
+    finish: 0.34 + def.params.style.shift.finish,
   };
 }
 
@@ -312,6 +393,10 @@ export interface SpikeFrame {
   legs: SpikeLegs;
   /** Sfalsamento dei piedi ancora presente in volo (1 allo stacco, 0 al contatto). */
   stagger: number;
+  /** Variabilità dell'esecuzione: busto di lato, collo e singole gambe. */
+  trunkSide: number;
+  neck: number;
+  sides: { sx: SpikeLegStyle; dx: SpikeLegStyle };
 }
 
 /** Corpo al tempo `tau` dall'impatto: braccia, tronco e scostamento delle gambe in volo. */
@@ -342,7 +427,30 @@ export function spikeFrame(def: SpikeDefinition, tau: number, swing: number, bal
       ],
       tau,
     );
+  const { style } = def.params;
+  const overKeys = (v: Readonly<Record<SpikeKey, number>>) => hermite(keys.map((k) => ({ t: times[k], v: v[k] })), tau);
+  const side = (name: 'sx' | 'dx'): SpikeLegStyle => {
+    const out = {} as SpikeLegStyle;
+    for (const j of ['hip', 'knee', 'abd'] as const) {
+      out[j] = hermite(
+        [
+          { t: leave, v: 0 },
+          { t: times.cock, v: style.legs.cock[name][j] },
+          { t: 0, v: style.legs.contact[name][j] },
+          { t: 0.16, v: style.legs.through[name][j] },
+          { t: landing - 0.04, v: style.legs.landing[name][j] },
+          { t: landing + 0.04, v: style.legs.landing[name][j] },
+          { t: landing + 0.22, v: 0 },
+        ],
+        tau,
+      );
+    }
+    return out;
+  };
   return {
+    trunkSide: overKeys(style.trunkSide),
+    neck: overKeys(style.neck),
+    sides: { sx: side('sx'), dx: side('dx') },
     hit: arm('hit'),
     guide: arm('guide'),
     trunk: hermite(keys.map((k) => ({ t: times[k], v: trunk[k] })), tau),
@@ -385,6 +493,8 @@ export interface SpikePlan {
   /** Punto del bacino allo stacco (con la rincorsa è arretrato rispetto a quello d'impatto). */
   takeoff: PlanarVector;
   shot: SpikeShot;
+  /** Variante del gesto di questa esecuzione. */
+  def: SpikeDefinition;
   /** Uscita voluta nel mondo [m/s]. */
   outgoing: Vec3;
   target: number | null;
