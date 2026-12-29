@@ -75,6 +75,8 @@ export interface GestureState {
   prevPhase: PalleggioPhase | BagherPhase | SpikePhase | null;
   /** Salto in corso diverso da quello del palleggio (schiacciata); null = palleggio. */
   jumpShape: JumpShape | null;
+  /** Il «salto» in corso è la piegata a piedi a terra. */
+  absorb: boolean;
   lastPose: [ArmPose, ArmPose] | null;
   fromPose: [ArmPose, ArmPose] | null;
   /** Schiacciata in corso: ingresso nel gesto, impatto previsto, velocità del tiro e punto di stacco. */
@@ -151,6 +153,7 @@ export function createGestureState(): GestureState {
     headLimit: null,
     jumpStart: null,
     jumpShape: null,
+    absorb: false,
     legsMode: 'gait',
     lastLegs: null,
     legsFrom: null,

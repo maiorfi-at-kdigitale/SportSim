@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { MainModule } from '@mujoco/mujoco';
-import { loadSolver, MODEL_XML, PALLEGGIO_ONLY } from './helpers';
+import { loadSolver, MODEL_XML, PALLEGGIO_ONLY, JUMP_SET_ONLY } from './helpers';
 import { blendDuration, validateFundamental } from '../src/fundamentals/contract';
 import {
   derivePalleggio,
@@ -564,7 +564,7 @@ describe('simulazione con il solver', () => {
   });
 
   it('isolamento tra atleti: definizioni immutabili, nessun oggetto di stato condiviso', () => {
-    const sim = new Simulation(mj, MODEL_XML, PALLEGGIO_ONLY, undefined, { players: 3 });
+    const sim = new Simulation(mj, MODEL_XML, JUMP_SET_ONLY, undefined, { players: 3 });
     sim.start();
     run(sim, 3000);
     const [p1, p2, p3] = sim.players;

@@ -21,3 +21,9 @@ export const withTechnique = (mode: TechniqueMode, seed = DEFAULT_CONFIG.techniq
 
 /** Solo palleggio: per le verifiche del palleggio, della corsa e del recupero indipendenti dal bagher. */
 export const PALLEGGIO_ONLY = withTechnique('palleggio');
+
+/** Solo palleggio in salto: verifiche specifiche del salto. */
+export const JUMP_SET_ONLY: SimulationConfig = {
+  ...PALLEGGIO_ONLY,
+  technique: { ...PALLEGGIO_ONLY.technique, groundedSetShare: 0 },
+};

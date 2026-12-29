@@ -223,15 +223,20 @@ try {
     });
     return null;
   };
+  // Fotogrammi del salto: niente palleggi a piedi a terra, che a pochi fps esaurirebbero l'attesa.
+  const setGroundedShare = (share) => page.evaluate((x) => (window.__runtime.sim.config.technique.groundedSetShare = x), share);
+  const groundedShare = await page.evaluate(() => window.__runtime.sim.config.technique.groundedSetShare);
+  await setGroundedShare(0);
   result.jump = {};
   result.jump.preparazione = await jumpShot('preparazione', 'screenshot-salto-preparazione.png', "pl.phase === 'load' && pl.controller.jumpStage === 'descent' && rz < -0.11");
   result.jump.contattoSpinta = await jumpShot('contattoSpinta', 'screenshot-salto-contatto-spinta.png', "pl.phase === 'push' && pl.controller.jumpStage === 'air'");
   result.jump.fineSpintaAccompagnamento = await jumpShot(
     'fineSpintaAccompagnamento',
     'screenshot-salto-fine-spinta-accompagnamento.png',
-    "pl.phase === 'land' && pl.controller.jumpStage === 'air' && el < 1.0",
+    "pl.phase === 'land' && pl.controller.jumpStage === 'air' && pl.feet === 'none' && el < 1.0",
   );
   result.jump.atterraggio = await jumpShot('atterraggio', 'screenshot-salto-atterraggio.png', "pl.phase === 'land' && pl.controller.jumpStage === 'land' && rz < -0.05");
+  await setGroundedShare(groundedShare);
   const j = result.jump;
   result.checks.jumpPreparationShot = !!j.preparazione && j.preparazione.rootZ < -0.1;
   result.checks.jumpContactInAirShot = !!j.contattoSpinta && j.contattoSpinta.feet === 'none' && j.contattoSpinta.rootZ > 0.05;

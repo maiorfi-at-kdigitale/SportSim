@@ -42,8 +42,8 @@ test('validazione 60 s simulati dopo riscaldamento', async () => {
   /** Tick per stadio del salto e tick con entrambi i piedi staccati (contatti del solver). */
   const jumpTicks: Record<string, number> = {};
   const jumpFeetOff: Record<string, number> = {};
-  /** Ingressi in `contact` con il corpo in volo / totali. */
-  const jumpContacts = { airborne: 0, total: 0 };
+  /** Ingressi in `contact` nei palleggi in salto (in volo / totali) e a piedi a terra. */
+  const jumpContacts = { airborne: 0, total: 0, grounded: 0, groundedAirborne: 0 };
   let prevPhaseForJump: string | null = null;
   // Postura all'impatto: sguardo (asse +X della testa) verso il pallone, mani davanti alla fronte.
   const head = e.bodyId('testa');
@@ -85,8 +85,14 @@ test('validazione 60 s simulati dopo riscaldamento', async () => {
     {
       const ph = sim.players[0].phase;
       if (ph === 'contact' && prevPhaseForJump !== 'contact') {
-        jumpContacts.total++;
-        if (sim.players[0].controller.airborne) jumpContacts.airborne++;
+        const c = sim.players[0].controller;
+        if (c.gesture.phases.load.body.legs === 'absorb') {
+          jumpContacts.grounded++;
+          if (c.airborne) jumpContacts.groundedAirborne++;
+        } else {
+          jumpContacts.total++;
+          if (c.airborne) jumpContacts.airborne++;
+        }
       }
       prevPhaseForJump = ph;
     }
@@ -256,8 +262,9 @@ test('validazione 60 s simulati dopo riscaldamento', async () => {
     trunkNearVerticalAtImpact: impact.every((x) => x.torsoBackLeanDeg >= 0 && x.torsoBackLeanDeg < 5),
     handsAboveAndAheadOfForehead: impact.every((x) => x.palmsAheadOfForeheadM > 0.05 && x.palmsAboveForeheadM > 0.1),
     gazeTowardsBall: impact.every((x) => x.gazeToBallDeg < 20),
-    // Ogni contatto reale avviene in volo; durante caricamento e ammortizzazione i piedi sono a terra.
+    // Ogni contatto dei palleggi in salto avviene in volo, mai in quelli a piedi a terra; durante caricamento e ammortizzazione i piedi sono a terra.
     contactsInAir: jumpContacts.total >= 10 && jumpContacts.airborne === jumpContacts.total,
+    groundedContactsOnFloor: jumpContacts.grounded >= 10 && jumpContacts.groundedAirborne === 0,
     feetDownInPushAndLanding:
       (jumpFeetOff.push ?? 0) / Math.max(1, jumpTicks.push ?? 0) < 0.05 && (jumpFeetOff.land ?? 0) / Math.max(1, jumpTicks.land ?? 0) < 0.1,
     // Collisioni tra segmenti attive nel solver: compenetrazione limitata alla cedevolezza dei contatti morbidi.

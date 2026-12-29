@@ -1,6 +1,6 @@
 import { releaseSpeed, type SimulationConfig } from '../model/config';
 import { blendDuration, type LegsIntent } from '../fundamentals/contract';
-import { palleggioJump, type PalleggioDefinition, type PalleggioJump, type PalleggioPhase } from '../fundamentals/palleggio';
+import { palleggioJump, palleggioPiediATerra, type PalleggioDefinition, type PalleggioJump, type PalleggioPhase } from '../fundamentals/palleggio';
 import { isBagherPhase, type BagherDefinition, type BagherPhase } from '../fundamentals/bagher';
 import {
   contactGeometry,
@@ -15,7 +15,7 @@ import {
   type BagherPlan,
   type StrikePose,
 } from './platform';
-import { jumpAt, jumpDuration, type JumpStage } from './jump';
+import { absorbProfile, jumpAt, jumpDuration, legTargets, type JumpStage } from './jump';
 import { isSpikePhase, SPIKE, type SpikeArm, type SpikeDefinition, type SpikePhase } from '../fundamentals/spike';
 import { spikeContactDelay, spikeFrame, spikeJumpShape, swingDuration, type Handedness, type SpikeFrame, type SpikePlan } from './spike';
 import { abandonCycle, createGestureState, type ArmPose, type ContactPlan, type GestureState } from './gestureState';
@@ -233,7 +233,7 @@ export class JuggleController {
   /** Esito dell'ultima volontà di sguardo (null se non richiesta in questo tick). */
   gazeFeasible: boolean | null = null;
   /** Grandezze derivate del salto della definizione (elevazione, velocità di stacco, anticipo). */
-  readonly jump: PalleggioJump;
+  private jump: PalleggioJump;
   /** Stadio del salto all'ultimo calcolo (null = gambe in corsa). */
   jumpStage: JumpStage | null = null;
   /**
@@ -271,21 +271,49 @@ export class JuggleController {
      * Fondamentale eseguito: storyboard e parametri del gesto (immutabili, condivisibili). Default: quello
      * della configurazione; una variante (`derivePalleggio`) cambia l'esecuzione senza toccare il controllore.
      */
-    readonly gesture: PalleggioDefinition = cfg.palleggio,
+    private readonly jumpGesture: PalleggioDefinition = cfg.palleggio,
     readonly bagher: BagherDefinition = cfg.bagher,
     /** Sostituita dal coordinatore con la variante di ogni schiacciata. */
     public spike: SpikeDefinition = SPIKE,
   ) {
-    const t = gesture.params.target;
-    const d = gesture.params.drift;
+    const t = jumpGesture.params.target;
+    const d = jumpGesture.params.drift;
     this.nominalTarget = headReference.z + t.headMultiple * cfg.athlete.nominalHeight;
     this.sampler = new TargetSampler(this.nominalTarget, t.sigma, t.maxDeviation, t.seed);
     this.zTarget = this.nominalTarget;
     this.drift = new DriftSampler(d.sigma, d.max, d.seed);
     this.axis = { ...idealOffset };
-    this.jump = palleggioJump(gesture, cfg.gravity);
+    this.gesture = jumpGesture;
+    this.jump = palleggioJump(jumpGesture, cfg.gravity);
+    // Uno storyboard senza salto non ha la variante a piedi a terra.
+    this.groundedGesture = this.jump.enabled ? palleggioPiediATerra(jumpGesture) : jumpGesture;
     const st = standingGait(cfg);
     this.standing = { now: st, ahead: st, h: 0.004 };
+  }
+
+  /** Storyboard del palleggio in corso: in salto oppure a piedi a terra. */
+  gesture: PalleggioDefinition;
+  private readonly groundedGesture: PalleggioDefinition;
+  private grounded = false;
+
+  /** Variante scelta per la prossima ricezione in palleggio; vale quando le braccia la preparano. */
+  set groundedSet(on: boolean) {
+    this.grounded = on;
+  }
+
+  /** Storyboard della prossima ricezione (quota di contatto per previsione e inseguimento). */
+  get nextGesture(): PalleggioDefinition {
+    return this.grounded ? this.groundedGesture : this.jumpGesture;
+  }
+
+  private applySetStyle(phase: PalleggioPhase): void {
+    const next = this.nextGesture;
+    if (next === this.gesture) return;
+    const entering = phase === 'load' && this.s.prevPhase !== 'load';
+    const preparing = phase === 'lowering' || phase === 'rest' || phase === 'raising';
+    if (!entering && !(preparing && !this.jumping)) return;
+    this.gesture = next;
+    this.jump = palleggioJump(next, this.cfg.gravity);
   }
 
   /** Appoggio bipodale fermo, usato se l'ingresso non porta i riferimenti dell'andatura. */
@@ -331,12 +359,16 @@ export class JuggleController {
     const ath = this.cfg.athlete;
     const g = this.cfg.gravity;
     const t = inp.time;
-    if (phaseChanged && legs === 'load') s.jumpShape = null;
+    const starts = phaseChanged && (legs === 'load' || legs === 'absorb');
+    if (starts) {
+      s.jumpShape = null;
+      s.absorb = legs === 'absorb';
+    }
     const shape = s.jumpShape ?? this.gesture;
     const total = jumpDuration(shape);
     let restart = false;
     let skip = 0;
-    if (phaseChanged && legs === 'load') {
+    if (starts) {
       // Sincronizzazione con l'impatto previsto alla quota di contatto in volo: se il caricamento parte
       // in ritardo (es. pallone tornato raggiungibile tardi) si accorcia la discesa, al più per intero,
       // così il contatto resta nella fase ascendente del volo invece che nell'accosciata.
@@ -357,7 +389,7 @@ export class JuggleController {
     else if (legs === 'run') {
       mode = 'gait';
       s.jumpStart = null;
-    } else mode = jt !== null || legs === 'air' || legs === 'load' ? 'jump' : 'gait';
+    } else mode = jt !== null || legs === 'air' || legs === 'load' || legs === 'absorb' ? 'jump' : 'gait';
     // Nessun salto avviato e fase `air`: appoggio bipodale fermo (stadio finale del profilo).
     const tj = jt ?? total;
     if ((mode !== s.legsMode || restart) && s.lastLegs) {
@@ -383,8 +415,9 @@ export class JuggleController {
       out['lift'] = lift;
     };
     if (mode === 'jump') {
-      const j0 = jumpAt(tj, shape, ath, g);
-      const j1 = jumpAt(tj + h, shape, ath, g);
+      const at = (x: number) => (s.absorb ? legTargets(absorbProfile(x, this.gesture, this.jump.lead), ath) : jumpAt(x, shape, ath, g));
+      const j0 = at(tj);
+      const j1 = at(tj + h);
       fill(goal0, j0, j0.profile.lift);
       fill(goal1, j1, j1.profile.lift);
       this.jumpStage = j0.profile.stage;
@@ -560,6 +593,9 @@ export class JuggleController {
     this.throwSetUp = null;
     this.spikePlan = null;
     this.jumpStage = null;
+    this.grounded = false;
+    this.gesture = this.jumpGesture;
+    this.jump = palleggioJump(this.jumpGesture, this.cfg.gravity);
     this.cancelBagher();
     this.bagherThrow = null;
   }
@@ -945,6 +981,7 @@ export class JuggleController {
       // Il salto parte in modo che il contatto cada nell'istante previsto.
       if (phase === 'takeoff') {
         s.jumpShape = spikeJumpShape(def);
+        s.absorb = false;
         s.jumpStart = plan ? Math.min(inp.time, plan.time - spikeContactDelay(def)) : inp.time;
         // In ritardo si accorcia al più la discesa: spinta e volo restano interi.
         s.jumpStart = Math.max(s.jumpStart, inp.time - timing.loadDuration * def.params.jump.descentFraction * 0.5);
@@ -1100,6 +1137,7 @@ export class JuggleController {
     const dt = cfg.dt;
     const targets: Record<string, number> = {};
     const phase: PalleggioPhase = inp.phase;
+    this.applySetStyle(phase);
     const R = inp.torsoRotation ?? IDENTITY;
     this.updateBodyFrame(inp.bodyPose);
     const lat = this.lateral;

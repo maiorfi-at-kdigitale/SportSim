@@ -1,3 +1,4 @@
+import { absorbProfile } from '../controller/jump';
 import {
   deepFreeze,
   deriveFundamental,
@@ -158,6 +159,13 @@ export interface PalleggioParams {
     contactBeforeApex: number;
     /** Flessione plantare (spinta di punta) allo stacco e in volo [rad]. */
     toePush: number;
+    /** Variante a piedi a terra (`legs: 'absorb'`): abbassamento del bacino [m]. */
+    absorbDepth: number;
+    /** Durata della piegata [s] e suo termine dopo il contatto previsto [s]. */
+    absorbDuration: number;
+    absorbCushion: number;
+    /** Durata dell'estensione di gambe che spinge il pallone [s]. */
+    absorbPush: number;
   };
   /** Quota target del rilancio: gaussiana troncata attorno a zTesta + headMultiple·H. */
   target: {
@@ -386,7 +394,16 @@ const definition: FundamentalDefinition<PalleggioPhase, PalleggioParams> & { sou
       gripForceLimit: 400,
       missMargin: 0.35,
     },
-    jump: { loadDepth: 0.1, descentFraction: 0.6, contactBeforeApex: 0.03, toePush: 0.35 },
+    jump: {
+      loadDepth: 0.1,
+      descentFraction: 0.6,
+      contactBeforeApex: 0.03,
+      toePush: 0.35,
+      absorbDepth: 0.09,
+      absorbDuration: 0.3,
+      absorbCushion: 0.05,
+      absorbPush: 0.24,
+    },
     target: { headMultiple: 2, sigma: 1 / 3, maxDeviation: 1, seed: 20261214 },
     drift: { sigma: 0.12, max: 0.3, seed: 20261216, forcedSpeed: 2.0 },
   },
@@ -525,12 +542,15 @@ export function palleggioJump(def: PalleggioDefinition, g: number): PalleggioJum
   const takeoffSpeed = (g * timing.airTime) / 2;
   const rise = (g * timing.airTime * timing.airTime) / 8;
   const c = jump.contactBeforeApex;
+  const lead = timing.loadDuration + timing.airTime / 2 - c;
+  // A piedi a terra le gambe sono ancora piegate quando il pallone arriva: le mani lo attendono più in basso.
+  const absorbLift = def.phases.load.body.legs === 'absorb' ? absorbProfile(lead, def, lead).lift : 0;
   return {
     enabled,
     takeoffSpeed,
     rise,
-    contactLift: enabled ? rise - 0.5 * g * c * c : 0,
-    lead: timing.loadDuration + timing.airTime / 2 - c,
+    contactLift: enabled ? rise - 0.5 * g * c * c : absorbLift,
+    lead,
   };
 }
 
@@ -553,6 +573,20 @@ export function derivePalleggio(patch: DeepPartial<PalleggioDefinition>, base: P
 /** Tavola dello storyboard per la fase corrente. */
 export function palleggioStep(def: PalleggioDefinition, phase: PalleggioPhase): PalleggioStep {
   return def.phases[phase];
+}
+
+/**
+ * Palleggio con i piedi a terra: stesse fasi e stessi tempi di quello in salto, ma le gambe ammortizzano
+ * l'arrivo del pallone e lo spingono con una piegata contenuta, senza stacco.
+ */
+export function palleggioPiediATerra(base: PalleggioDefinition = PALLEGGIO): PalleggioDefinition {
+  return derivePalleggio(
+    {
+      source: `${base.source} — variante a piedi a terra.`,
+      phases: { load: { body: { legs: 'absorb' } }, anticipate: { body: { locomotion: 'hold' } } },
+    },
+    base,
+  );
 }
 
 /**

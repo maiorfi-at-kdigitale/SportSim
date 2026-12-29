@@ -108,6 +108,7 @@ export interface BallEvent {
   /** Scelta del fondamentale (`technique`): ricevitore, gesto; `reason` = classe della ricezione. */
   player?: number;
   technique?: 'palleggio' | 'bagher' | 'schiacciata';
+  grounded?: boolean;
   probability?: number;
   position: { x: number; y: number; z: number };
 }

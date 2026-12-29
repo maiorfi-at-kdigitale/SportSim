@@ -64,6 +64,7 @@ export const it = {
   techniqueModes: { auto: 'Automatico (palleggio, bagher o schiacciata)', palleggio: 'Solo palleggio', bagher: 'Solo bagher', schiacciata: 'Alza sempre per la schiacciata' } as Record<string, string>,
   techniqueHint: 'In automatico si preferisce il palleggio sulle palle alte e centrate e il bagher su quelle basse, veloci, radenti o irraggiungibili in palleggio; circa 2 colpi su 10 sono schiacciate, 3 bagher e 5 palleggi. La scelta vale dalla ricezione successiva; un gesto non eseguibile viene sostituito dall\'altro.',
   techniqueNow: 'Ricezione in corso',
+  groundedSet: 'Palleggio a terra',
   techniqueNames: { palleggio: 'Palleggio', bagher: 'Bagher', schiacciata: 'Schiacciata' } as Record<string, string>,
   receptionClasses: {
     highCentered: 'palla alta e centrata',
