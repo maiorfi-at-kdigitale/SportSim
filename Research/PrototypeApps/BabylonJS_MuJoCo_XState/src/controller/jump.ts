@@ -86,6 +86,33 @@ export function jumpProfile(t: number, def: JumpShape, g: number): JumpProfile {
   return { stage: 'stand', lift: 0, vel: 0, toe: 0 };
 }
 
+/** Dati della piegata a piedi a terra. */
+export interface AbsorbShape {
+  readonly params: {
+    readonly jump: { readonly absorbDepth: number; readonly absorbDuration: number; readonly absorbCushion: number; readonly absorbPush: number };
+  };
+}
+
+/**
+ * Profilo del bacino nel palleggio a piedi a terra, con il contatto previsto a `contact` s dall'avvio:
+ * piegata che termina poco dopo il contatto, poi estensione fino all'appoggio. Nessuno stacco.
+ */
+export function absorbProfile(t: number, def: AbsorbShape, contact: number): JumpProfile {
+  const { absorbDepth: D, absorbDuration: down, absorbCushion, absorbPush: up } = def.params.jump;
+  const low = contact + absorbCushion;
+  const rising = t >= low;
+  const T = rising ? up : down;
+  const u = Math.min(1, Math.max(0, (t - (rising ? low : low - down)) / T));
+  const a = (1 - Math.cos(Math.PI * u)) / 2;
+  const rate = (Math.PI * Math.sin(Math.PI * u)) / (2 * T);
+  return {
+    stage: rising ? (u < 1 ? 'push' : 'stand') : 'descent',
+    lift: rising ? -D * (1 - a) : -D * a,
+    vel: rising ? D * rate : -D * rate,
+    toe: 0,
+  };
+}
+
 /** Durata complessiva del salto: caricamento + volo + atterraggio [s]. */
 export function jumpDuration(def: JumpShape): number {
   const t = def.params.timing;
@@ -112,7 +139,11 @@ export interface JumpTargets {
  * attuatori di posizione: il bacino è guidato dallo slide `root_z` (spinta assistita dichiarata).
  */
 export function jumpAt(t: number, def: JumpShape, ath: SimulationConfig['athlete'], g: number): JumpTargets {
-  const pr = jumpProfile(t, def, g);
+  return legTargets(jumpProfile(t, def, g), ath);
+}
+
+/** Riferimenti di gambe e bacino per uno stato del profilo verticale. */
+export function legTargets(pr: JumpProfile, ath: SimulationConfig['athlete']): JumpTargets {
   const hStand = standHipHeight(ath);
   const ground = pr.stage === 'descent' || pr.stage === 'push' || pr.stage === 'land' || pr.stage === 'stand';
   // In appoggio la gamba segue il bacino; in volo resta alla lunghezza dello stacco.

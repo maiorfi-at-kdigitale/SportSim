@@ -39,9 +39,10 @@ export type TrunkIntent = 'upright' | 'receive' | 'aerial' | 'forward';
  * - `load`: all'ingresso nella fase avvia un salto: caricamento (flessione) → spinta → stacco → volo →
  *   atterraggio ammortizzato → appoggio bipodale;
  * - `air`: prosegue il salto in corso senza avviarne uno nuovo; senza salto in corso, corsa;
+ * - `absorb`: all'ingresso nella fase avvia piegata ed estensione a piedi pari, senza stacco;
  * - `stance`: piedi a terra larghi e sfalsati, piegata ed estensione delle gambe senza stacco.
  */
-export type LegsIntent = 'run' | 'load' | 'air' | 'stance';
+export type LegsIntent = 'run' | 'load' | 'air' | 'absorb' | 'stance';
 
 /**
  * Eventi che fanno avanzare lo storyboard. Sono osservazioni del solver o dell'inseguimento, valutate

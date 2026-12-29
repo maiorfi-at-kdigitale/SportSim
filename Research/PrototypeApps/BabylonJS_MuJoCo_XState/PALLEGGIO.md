@@ -130,6 +130,19 @@ si estende già) → **accompagnamento** (`follow`, in `release` e `land`).
 | `timing.followDuration` | 0,10 s | calibrazione: estensione in larga parte prima dell'atterraggio (volo 0,32 s; il rilascio avviene ~0,1 s dopo lo stacco) |
 | `posture.followClearance` | 0,03 m | margine di sicurezza, non osservabile nel video |
 
+### Palleggio con i piedi a terra (variante, al 50%)
+
+`palleggioPiediATerra()` usa le stesse fasi, gli stessi tempi e le stesse braccia del palleggio in
+salto. Cambiano solo due cose: `load` ha `legs: 'absorb'` (piegata ed estensione a piedi pari, senza
+stacco) e in `anticipate` il corpo sta fermo (`hold`). La piegata (`jump.absorbDepth` 9 cm, in
+`absorbDuration` 0,30 s) termina `absorbCushion` 0,05 s dopo il contatto previsto, poi le gambe si
+estendono in `absorbPush` 0,24 s. La quota di contatto è di conseguenza un poco più bassa della presa
+da fermi. I valori sono calibrazione dell'avatar, non misure.
+
+La simulazione estrae la variante a ogni ricezione in palleggio con probabilità
+`technique.groundedSetShare` (0,5), con un generatore proprio; il pannello di stato mostra
+«Palleggio a terra».
+
 ### Palleggio sul posto (variante)
 
 `palleggioSulPosto()` deriva dalla base la versione precedente a KDP-72 (nessuna fase di salto

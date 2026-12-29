@@ -34,6 +34,8 @@ export interface TechniqueConfig {
   };
   /** Palla alta: apice almeno a questa distanza sopra la quota di contatto del palleggio [m]. */
   highApexMargin: number;
+  /** Quota dei palleggi eseguiti con i piedi a terra invece che in salto. */
+  groundedSetShare: number;
   /** Palla centrata: spostamento del corpo richiesto dal palleggio entro questo raggio [m]. */
   centeredRadius: number;
   /** Palla veloce: modulo della velocità alla quota di contatto oltre questo valore [m/s]. */
@@ -48,6 +50,7 @@ export const DEFAULT_TECHNIQUE: TechniqueConfig = {
   bagherProbability: { highCentered: 0.2, offCenter: 0.5, low: 0.9, fast: 0.9, flat: 0.9 },
   mix: { spikeShare: 0.2, bagherShare: 0.3, setUp: 0.3, gain: 3, standingShare: 0.15 },
   highApexMargin: 0.8,
+  groundedSetShare: 0.5,
   centeredRadius: 0.6,
   fastSpeed: 10.5,
   flatAngle: (40 * Math.PI) / 180,
@@ -74,6 +77,8 @@ export interface TechniqueChoice {
   /** Probabilità del bagher usata e numero estratto in [0, 1). */
   probability: number;
   draw: number;
+  /** Palleggio con i piedi a terra (assente: in salto). */
+  grounded?: boolean;
 }
 
 /** Il fondamentale è eseguibile se il punto è raggiungibile e resta il tempo minimo di preparazione. */

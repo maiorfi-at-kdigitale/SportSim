@@ -355,6 +355,8 @@ export class Simulation {
   /** Scelta del fondamentale: modalità, generatore riproducibile e decisione della ricezione in corso. */
   techniqueMode: TechniqueMode;
   private techniqueRng: Rng;
+  private setRng: Rng;
+  private flightSetDraw: number | null = null;
   /** Numero casuale del volo corrente (null = non ancora estratto): uno solo per ricezione. */
   private flightDraw: number | null = null;
   private choice: (TechniqueChoice & { player: number }) | null = null;
@@ -406,6 +408,7 @@ export class Simulation {
     this.techniqueMode = config.technique.mode;
     this.lowRiseEnd = palleggioMachineParams(config.palleggio, config.dt, config.gravity).missHeight + 0.05;
     this.techniqueRng = mulberry32(config.technique.seed);
+    this.setRng = mulberry32(config.technique.seed + 1);
     const ids = Array.from({ length: n }, (_, i) => i + 1);
     const engine = new PhysicsEngine(mj, buildTeamXml(baseXml, ids), ids.map(athletePrefix));
     if (Math.abs(engine.timestep - config.dt) > 1e-12) {
@@ -633,6 +636,8 @@ export class Simulation {
     const n = this.team.length;
     this.rng = this.fixedRng ? this.rng : mulberry32(this.passSeed);
     this.techniqueRng = mulberry32(this.config.technique.seed);
+    this.setRng = mulberry32(this.config.technique.seed + 1);
+    this.flightSetDraw = null;
     this.techniqueCounts.palleggio = 0;
     this.techniqueCounts.bagher = 0;
     this.techniqueCounts.schiacciata = 0;
@@ -885,6 +890,7 @@ export class Simulation {
     this.choice = null;
     this.pendingDestination = null;
     this.flightDraw = null;
+    this.flightSetDraw = null;
   }
 
   /** Annulla alzata, attacco e difesa in corso. */
@@ -1259,6 +1265,11 @@ export class Simulation {
         const probability = balancedBagherProbability(choice.probability, this.techniqueCounts, cfg.technique);
         choice = { ...choice, probability, technique: this.flightDraw < probability ? 'bagher' : 'palleggio' };
       }
+      if (choice.technique === 'palleggio') {
+        this.flightSetDraw ??= this.setRng();
+        choice = { ...choice, grounded: this.flightSetDraw < cfg.technique.groundedSetShare };
+        pl.controller.groundedSet = choice.grounded!;
+      }
       this.choice = { ...choice, player: pl.id };
       pl.technique = choice.technique;
       if (choice.technique === 'bagher') {
@@ -1271,7 +1282,7 @@ export class Simulation {
         this.pendingDestination = this.planSetUp(pl, this.pendingDestination ?? pl.id);
         pl.controller.prepareBagher();
       }
-      this.recordBallEvent('technique', choice.reception, { player: pl.id, technique: choice.technique, probability: choice.probability });
+      this.recordBallEvent('technique', choice.reception, { player: pl.id, technique: choice.technique, probability: choice.probability, ...(choice.grounded !== undefined ? { grounded: choice.grounded } : {}) });
     }
     if (pl.technique === 'bagher') pl.controller.planBagher(e.time, p, v, pl.receptionYaw);
   }
@@ -1496,7 +1507,8 @@ export class Simulation {
           grip: n === 1 ? e.gripActive : e.gripActiveFor(i),
           ballFloor: contacts.ballFloor,
           releaseReady: pre[i].releaseReady,
-          timeToCatch: this.timeToCatch,
+          // Ognuno alla quota di contatto del proprio palleggio (in salto o a piedi a terra).
+          timeToCatch: ballisticTimeTo(p.z, v.z, palleggioInterceptParams(pl.controller.nextGesture, cfg.gravity).catchHeight, cfg.gravity),
           // Piano d'inseguimento del tick precedente (1 passo di ritardo): con pallone destinato a essere
           // irraggiungibile le braccia non risalgono e restano nell'oscillazione della corsa.
           catchUnreachable: pl.interceptPlan?.status === 'unreachable',
@@ -1567,6 +1579,7 @@ export class Simulation {
         this.setUp = null;
         this.choice = null;
         this.flightDraw = null;
+        this.flightSetDraw = null;
         const d = this.defence;
         if (d) {
           d.player = this.closestDefender(p, v);
@@ -1648,7 +1661,7 @@ export class Simulation {
           ? planIntercept({
               ballPosition: p,
               ballVelocity: v,
-              catchHeight: platform?.height ?? palleggioInterceptParams(pl.controller.gesture, cfg.gravity).catchHeight,
+              catchHeight: platform?.height ?? palleggioInterceptParams(pl.controller.nextGesture, cfg.gravity).catchHeight,
               gravity: cfg.gravity,
               pose: pl.motion.reference,
               idealOffset: platform?.offset ?? this.idealOffset,

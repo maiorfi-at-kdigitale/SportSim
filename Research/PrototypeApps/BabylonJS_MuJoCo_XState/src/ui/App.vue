@@ -117,7 +117,7 @@ const techniqueNow = computed(() => {
   const c = s.value?.technique;
   if (!c) return t.none;
   const who = (s.value?.playerCount ?? 1) > 1 ? `${t.playerShort(c.player)} · ` : '';
-  return `${who}${t.techniqueNames[c.technique]} (${t.receptionClasses[c.reception]})`;
+  return `${who}${c.grounded ? t.groundedSet : t.techniqueNames[c.technique]} (${t.receptionClasses[c.reception]})`;
 });
 
 const lastSpike = computed(() => {
