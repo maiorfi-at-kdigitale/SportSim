@@ -27,7 +27,7 @@ pose chiave; le fasi della statechart ne sono le tappe.
 | `cock` | arco | braccio libero teso in avanti-alto; braccio che colpisce piegato con gomito alto e mano dietro la testa, accanto all'orecchio; talloni raccolti |
 | `swing` | frustata, contatto | il braccio si distende sopra l'orecchio, sul piano in cui partirà il pallone; il braccio libero scende all'addome |
 | `hit` | contatto reale mano–pallone | impatto |
-| `finish` | accompagnamento, chiusura | braccio verso il fianco opposto, busto piegato, gambe poco avanti e quasi distese, atterraggio |
+| `finish` | accompagnamento, chiusura | braccio verso il fianco opposto; braccio libero che torna disteso lungo il corpo, un po' aperto, per l'equilibrio; busto piegato, gambe poco avanti e quasi distese, atterraggio |
 
 **Braccio e testa in volo.** Finito lo slancio, il braccio che colpisce si piega dietro la testa (0,11 s dopo lo
 stacco) e vi resta fino alla frustata: è la sua «rincorsa». La mano non scende più sotto la testa fino al contatto. La

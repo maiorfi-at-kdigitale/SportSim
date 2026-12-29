@@ -70,6 +70,20 @@ describe('schiacciata: geometria ed estrazioni', () => {
     expect(hit.elbow).toBeGreaterThan(1.5);
   });
 
+  it('in ricaduta il braccio libero è disteso lungo il corpo, un po\' aperto', () => {
+    const rng = mulberry32(5);
+    for (const def of [SPIKE, ...Array.from({ length: 200 }, () => varySpike(SPIKE, rng))]) {
+      const landing = def.params.timing.airTime / 2;
+      for (const tau of [landing, landing + def.params.timing.landDuration]) {
+        const { guide } = spikeFrame(def, tau, 0.16, 20);
+        expect(guide.elbow).toBeLessThan(0.45);
+        expect(Math.abs(guide.flex)).toBeLessThan(0.45);
+        expect(guide.abd).toBeGreaterThan(0.15);
+        expect(guide.abd).toBeLessThan(0.65);
+      }
+    }
+  });
+
   it('il braccio arriva sul pallone con una velocità della mano proporzionata a quella del pallone', () => {
     const speed = (v: number) => {
       const a = hittingHand(spikeFrame(SPIKE, -0.002, 0.15, v).hit);
