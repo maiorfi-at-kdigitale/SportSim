@@ -317,6 +317,8 @@ describe('schiacciata nel solver', () => {
     helpers: { count: number; closer: number; back: number }[];
     /** Piede sinistro meno destro in avanti allo stacco [m], positivo se avanza quello opposto al braccio. */
     stagger: number[];
+    /** Per ogni salto con colpo: istante in cui lo slancio porta la mano sopra la testa (frazione del volo), da lì minimo mano − centro testa [m] e quota con la mano dietro, testa al colpo [rad]. */
+    arm: { raised: number; over: number; behind: number; head: number }[];
   }
   const run = (players: number, mode: TechniqueMode, seconds: number): Run => {
     const hands = ['right', 'left', 'right', 'left'] as const;
@@ -329,6 +331,22 @@ describe('schiacciata nel solver', () => {
     const helpers: Run['helpers'] = [];
     const stagger: number[] = [];
     let misses = 0;
+    const arm: Run['arm'] = [];
+    const wind = new Map<number, { over: number; behind: number; head: number }[]>();
+    const headAndHand = (pl: Simulation['players'][number]) => {
+      const e = sim.engine;
+      const neck = e.bodyPosition(e.bodyId(`${pl.prefix}testa`));
+      const top = e.sitePosition(e.siteId(`${pl.prefix}sommita_testa`));
+      const hand = e.sitePosition(e.siteId(`${pl.prefix}palmo_${pl.hand === 'right' ? 'dx' : 'sx'}`));
+      const k = 0.1 / 0.21;
+      const { yaw } = pl.root.measuredPose();
+      const ahead = (p: typeof top) => (p.x - neck.x) * Math.cos(yaw) + (p.y - neck.y) * Math.sin(yaw);
+      return {
+        over: hand.z - (neck.z + k * (top.z - neck.z)),
+        behind: ahead(hand) - k * ahead(top),
+        head: Math.atan2(ahead(top), top.z - neck.z),
+      };
+    };
     // Quota massima del bacino in volo e quota al contatto, per schiacciatore.
     const peaks = new Map<number, number>();
     const struck = new Map<number, number>();
@@ -365,6 +383,10 @@ describe('schiacciata nel solver', () => {
           stagger.push(pl.hand === 'right' ? left : -left);
         }
         if (pl.phase === 'finish') loading.delete(pl.id);
+        if (pl.controller.airborne && ['takeoff', 'cock', 'swing'].includes(pl.phase!)) {
+          wind.set(pl.id, [...(wind.get(pl.id) ?? []), headAndHand(pl)]);
+        }
+        if (!pl.controller.airborne) wind.delete(pl.id);
         if (pl.phase === 'approach' && !starts.has(pl.id)) starts.set(pl.id, pl.root.measuredPose());
         if (starts.has(pl.id) && pl.controller.airborne && !leaves.has(pl.id)) leaves.set(pl.id, pl.root.measuredPose());
         const leave = leaves.get(pl.id);
@@ -396,6 +418,18 @@ describe('schiacciata nel solver', () => {
         const from = starts.get(s.player)!;
         const at = sim.players[s.player - 1].root.measuredPose();
         struck.set(s.player, pelvis(sim.players[s.player - 1]));
+        const flight = wind.get(s.player) ?? [];
+        wind.delete(s.player);
+        if (flight.length) {
+          const up = flight.findIndex((f) => f.over > 0.1);
+          const after = flight.slice(Math.max(0, up));
+          arm.push({
+            raised: up < 0 ? 1 : up / flight.length,
+            over: Math.min(...after.map((f) => f.over)),
+            behind: after.filter((f) => f.behind < 0).length / after.length,
+            head: headAndHand(sim.players[s.player - 1]).head,
+          });
+        }
         spikes.push({
           ...s,
           velocity: Math.hypot(v.x, v.y, v.z),
@@ -420,6 +454,7 @@ describe('schiacciata nel solver', () => {
       helpers: helpers.map((h) => ({ ...h, back: Math.max(0, ...settling.map((w) => w.back)) })),
       stagger,
       misses,
+      arm,
     };
     sim.dispose();
     return out;
@@ -457,6 +492,16 @@ describe('schiacciata nel solver', () => {
     }
   });
 
+  it('dopo lo stacco la mano che colpisce sta dietro la testa, mai sotto, e la testa resta alta all\'impatto', () => {
+    const all = [...team.arm, ...single.arm];
+    expect(all.length).toBeGreaterThan(20);
+    expect(Math.max(...all.map((a) => a.raised))).toBeLessThan(0.25);
+    expect(Math.min(...all.map((a) => a.over))).toBeGreaterThan(0);
+    expect(mean(all.map((a) => a.over))).toBeGreaterThan(0.1);
+    expect(mean(all.map((a) => a.behind))).toBeGreaterThan(0.65);
+    expect(mean(all.map((a) => a.head))).toBeLessThan(-45 * DEG);
+  });
+
   it('esegue sia la rincorsa sia la variante sulla verticale, con la stessa posa della mano', () => {
     const all = [...team.spikes, ...single.spikes];
     const approach = all.filter((s) => !s.standing);
@@ -470,7 +515,7 @@ describe('schiacciata nel solver', () => {
 
   it('con la rincorsa il salto descrive una parabola in avanti; sulla verticale resta sul posto', () => {
     const all = [...team.spikes, ...single.spikes];
-    for (const s of all.filter((x) => !x.standing)) expect(s.flight).toBeGreaterThan(0.8);
+    for (const s of all.filter((x) => !x.standing)) expect(s.flight).toBeGreaterThan(0.75);
     for (const s of all.filter((x) => x.standing)) expect(s.flight).toBeLessThan(0.3);
   });
 

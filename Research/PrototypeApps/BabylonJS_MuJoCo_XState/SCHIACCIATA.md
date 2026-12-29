@@ -24,10 +24,14 @@ pose chiave; le fasi della statechart ne sono le tappe.
 | --- | --- | --- |
 | `approach` | pronto, braccia tese indietro | rincorsa verso il punto di stacco |
 | `takeoff` | braccia tese: dietro il bacino → in basso → sopra la testa | ultimo passo col piede opposto al braccio che colpisce, piegata, spinta |
-| `cock` | arco | braccio libero teso in avanti-alto, gomito alto e arretrato, mano dietro la testa, talloni raccolti |
-| `swing` | frustata, contatto | il gomito avanza e il braccio si distende; il braccio libero scende all'addome |
+| `cock` | arco | braccio libero teso in avanti-alto; braccio che colpisce piegato con gomito alto e mano dietro la testa, accanto all'orecchio; talloni raccolti |
+| `swing` | frustata, contatto | il braccio si distende sopra l'orecchio, sul piano in cui partirà il pallone; il braccio libero scende all'addome |
 | `hit` | contatto reale mano–pallone | impatto |
 | `finish` | accompagnamento, chiusura | braccio verso il fianco opposto, busto piegato, gambe poco avanti e quasi distese, atterraggio |
+
+**Braccio e testa in volo.** Finito lo slancio, il braccio che colpisce si piega dietro la testa (0,11 s dopo lo
+stacco) e vi resta fino alla frustata: è la sua «rincorsa». La mano non scende più sotto la testa fino al contatto. La
+testa è tenuta inclinata all'indietro (circa 50° al colpo) invece di scattare in avanti seguendo il pallone.
 
 **Stacco.** Le due braccia, tese, ruotano insieme da dietro il bacino (−63°) a sopra la testa: sono nel punto più basso
 quando le gambe sono più piegate e si arrestano in alto allo stacco. Il piede di stacco (sinistro per i destrorsi,

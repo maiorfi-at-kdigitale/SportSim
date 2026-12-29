@@ -66,6 +66,10 @@ export interface SpikeParams {
   poses: Record<SpikeKey, SpikeArms>;
   /** Inclinazione all'indietro del tronco [rad] (negativa = in avanti) nelle stesse pose. */
   trunk: Record<SpikeKey, number>;
+  /** Inclinazione all'indietro della testa nel mondo [rad], tenuta dal caricamento alla chiusura. */
+  head: Record<'cock' | 'contact' | 'through', number>;
+  /** Il braccio che colpisce è dietro la testa questo tempo dopo lo stacco [s]. */
+  windDelay: number;
   /** Gambe in volo: talloni raccolti dietro nel caricamento, gambe avanti nella chiusura. */
   legs: Record<'cock' | 'contact' | 'through', SpikeLegs>;
   swing: {
@@ -181,6 +185,7 @@ const definition: SpikeFundamental & { source: string } = {
     'entrambe avanti-alto allo stacco, braccio libero teso alla palla, gomito alto, talloni raccolti, frustata, ' +
     'braccio libero all\'addome, chiusura a busto piegato), 1cMMmi0_Q6FnEhb0cocSTXK2M3-y4YcoF (stessa sequenza ' +
     'vista da dietro) e 17-Bmxs2TGCtlxtPKoS4n1YLw7RqNmvQS (rincorsa e salto in avanti in allenamento). ' +
+    'Braccio che colpisce piegato dietro la testa, accanto all\'orecchio, fino alla frustata (indicazione KDP-79). ' +
     'Angoli, tempi e quote sono calibrazione dell\'avatar, non misure.',
   initial: 'approach',
   sequence: ['approach', 'takeoff', 'cock', 'swing', 'hit', 'finish'],
@@ -278,11 +283,11 @@ const definition: SpikeFundamental & { source: string } = {
         guide: { abd: 0.15, flex: 2.95, rot: 0, elbow: 0.08, wristFlex: 0, add: 0 },
       },
       cock: {
-        hit: { abd: 1.5, flex: -0.3, rot: 1.7, elbow: 2.1, wristFlex: -0.4, add: -0.1 },
+        hit: { abd: 0.05, flex: 2.97, rot: 0.24, elbow: 1.4, wristFlex: -0.45, add: -0.1 },
         guide: { abd: 0.05, flex: 2.15, rot: 0, elbow: 0.08, wristFlex: 0, add: 0 },
       },
       whip: {
-        hit: { abd: 0.5, flex: 3.0, rot: -0.2, elbow: 2.35, wristFlex: -0.6, add: 0 },
+        hit: { abd: 0.02, flex: 3.0, rot: 0.23, elbow: 1.35, wristFlex: -0.55, add: -0.05 },
         guide: { abd: 0.15, flex: 1.35, rot: 0, elbow: 0.9, wristFlex: 0, add: 0.15 },
       },
       contact: {
@@ -298,7 +303,9 @@ const definition: SpikeFundamental & { source: string } = {
         guide: { abd: 0.25, flex: 0.35, rot: 0.2, elbow: 1.7, wristFlex: 0, add: 0.15 },
       },
     },
-    trunk: { ready: -0.2, backswing: -0.5, drive: -0.35, reach: 0.12, cock: 0.42, whip: 0.28, contact: -0.18, through: -0.66, finish: -0.6 },
+    trunk: { ready: -0.2, backswing: -0.5, drive: -0.35, reach: 0.12, cock: 0.42, whip: 0.28, contact: -0.06, through: -0.66, finish: -0.6 },
+    head: { cock: 0.95, contact: 1.25, through: 0.85 },
+    windDelay: 0.11,
     legs: { cock: { hip: -0.45, knee: 1.8 }, contact: { hip: -0.04, knee: -0.05 }, through: { hip: 0.32, knee: -0.25 } },
     swing: { direction: { flex: -6, elbow: -22, wristFlex: 14 }, ballToHand: 1.35, handSpeedMin: 5, handSpeedMax: 24, carriedSpeed: 5 },
     jump: { loadDepth: 0.3, descentFraction: 2 / 3, toePush: 0.4, stagger: 0.4 },
