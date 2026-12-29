@@ -75,7 +75,7 @@
       <geom name="g_bacino" class="segmento" type="capsule" fromto="0 -0.10 0 0 0.10 0" size="0.09" mass="11"/>
 
       <body name="tronco" pos="0 0 0.05">
-        <joint name="lombare_flex" axis="0 1 0" range="-0.30 0.50"/>
+        <joint name="lombare_flex" axis="0 1 0" range="-0.45 0.70"/>
         <joint name="lombare_lat" axis="1 0 0" range="-0.30 0.30"/>
         <geom name="g_tronco" class="segmento" type="capsule" fromto="0 0 0.06 0 0 0.30" size="0.13" mass="19"/>
         <geom name="g_cingolo" class="segmento" type="capsule" fromto="0 -0.15 0.40 0 0.15 0.40" size="0.06" mass="4"/>
@@ -104,7 +104,7 @@
         <body name="omero_sx" pos="0 0.19 0.45">
           <joint name="spalla_add_sx" axis="0 0 -1" range="-0.10 0.80"/>
           <joint name="spalla_abd_sx" axis="1 0 0" range="-0.50 1.60" solreflimit="0.004 1"/>
-          <joint name="spalla_flex_sx" axis="0 -1 0" range="-0.80 3.10"/>
+          <joint name="spalla_flex_sx" axis="0 -1 0" range="-1.20 3.10"/>
           <joint name="spalla_rot_sx" axis="0 0 1" range="-1.80 1.80"/>
           <geom name="g_omero_sx" class="segmento" type="capsule" fromto="0 0 0 0 0 -0.30" size="0.045" mass="2"/>
           <body name="avambraccio_sx" pos="0 0 -0.30">
@@ -129,7 +129,7 @@
         <body name="omero_dx" pos="0 -0.19 0.45">
           <joint name="spalla_add_dx" axis="0 0 1" range="-0.10 0.80"/>
           <joint name="spalla_abd_dx" axis="-1 0 0" range="-0.50 1.60" solreflimit="0.004 1"/>
-          <joint name="spalla_flex_dx" axis="0 -1 0" range="-0.80 3.10"/>
+          <joint name="spalla_flex_dx" axis="0 -1 0" range="-1.20 3.10"/>
           <joint name="spalla_rot_dx" axis="0 0 -1" range="-1.80 1.80"/>
           <geom name="g_omero_dx" class="segmento" type="capsule" fromto="0 0 0 0 0 -0.30" size="0.045" mass="2"/>
           <body name="avambraccio_dx" pos="0 0 -0.30">

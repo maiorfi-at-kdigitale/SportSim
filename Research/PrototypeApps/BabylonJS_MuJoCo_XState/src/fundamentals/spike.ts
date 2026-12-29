@@ -55,6 +55,8 @@ export interface SpikeParams {
     toePush: number;
     /** Anticipo del contatto rispetto all'apice [s]. */
     contactBeforeApex: number;
+    /** Distanza fra i piedi in avanti allo stacco: avanza quello opposto al braccio che colpisce [m]. */
+    stagger: number;
   };
   timing: {
     /** Ritorno delle braccia indietro durante la rincorsa. */
@@ -108,10 +110,20 @@ export interface SpikeParams {
     speedFlat: number;
     speedSteep: number;
     speedSigma: number;
+    /** Aumento della velocità del pallone dato dalla chiusura del busto e dallo slancio delle gambe. */
+    trunkPower: number;
     /** Deflessione orizzontale per metro di decentramento mano–palla [rad/m]. */
     offCentreGain: number;
     /** Quota a cui si mira il ricevitore (piano del bagher) [m]. */
     receiveHeight: number;
+  };
+  defence: {
+    /** Distanza minima dall'impatto a cui si avvicina un difensore [m]. */
+    minDistance: number;
+    /** Apertura fra chi aspetta il colpo e chi copre l'altro lato [rad]. */
+    coverAngle: number;
+    /** Il piano degli avambracci sta davanti al bacino di [m]. */
+    platformReach: number;
   };
 }
 
@@ -210,17 +222,18 @@ const definition: SpikeFundamental & { source: string } = {
         hit: { abd: 0.2, flex: 0.25, rot: 0, elbow: 1.3, wristFlex: 0, add: 0 },
         guide: { abd: 0.2, flex: 0.25, rot: 0, elbow: 1.3, wristFlex: 0, add: 0 },
       },
+      // Stacco: le due braccia tese ruotano insieme da dietro il bacino a sopra la testa e lì si arrestano.
       backswing: {
-        hit: { abd: 0.3, flex: -0.8, rot: 0, elbow: 0.15, wristFlex: 0, add: 0 },
-        guide: { abd: 0.3, flex: -0.8, rot: 0, elbow: 0.15, wristFlex: 0, add: 0 },
+        hit: { abd: 0.25, flex: -1.1, rot: 0, elbow: 0.05, wristFlex: 0, add: 0 },
+        guide: { abd: 0.25, flex: -1.1, rot: 0, elbow: 0.05, wristFlex: 0, add: 0 },
       },
       drive: {
-        hit: { abd: 0.2, flex: 0.9, rot: 0, elbow: 0.35, wristFlex: 0, add: 0 },
-        guide: { abd: 0.2, flex: 0.9, rot: 0, elbow: 0.35, wristFlex: 0, add: 0 },
+        hit: { abd: 0.2, flex: 0, rot: 0, elbow: 0.05, wristFlex: 0, add: 0 },
+        guide: { abd: 0.2, flex: 0, rot: 0, elbow: 0.05, wristFlex: 0, add: 0 },
       },
       reach: {
-        hit: { abd: 0.3, flex: 2.2, rot: 0, elbow: 0.8, wristFlex: 0, add: 0 },
-        guide: { abd: 0.15, flex: 2.35, rot: 0, elbow: 0.35, wristFlex: 0, add: 0 },
+        hit: { abd: 0.15, flex: 2.95, rot: 0, elbow: 0.08, wristFlex: 0, add: 0 },
+        guide: { abd: 0.15, flex: 2.95, rot: 0, elbow: 0.08, wristFlex: 0, add: 0 },
       },
       cock: {
         hit: { abd: 1.5, flex: -0.3, rot: 1.7, elbow: 2.1, wristFlex: -0.4, add: -0.1 },
@@ -243,10 +256,10 @@ const definition: SpikeFundamental & { source: string } = {
         guide: { abd: 0.25, flex: 0.35, rot: 0.2, elbow: 1.7, wristFlex: 0, add: 0.15 },
       },
     },
-    trunk: { ready: -0.2, backswing: -0.45, drive: -0.25, reach: 0.08, cock: 0.3, whip: 0.22, contact: -0.05, through: -0.45, finish: -0.45 },
-    legs: { cock: { hip: -0.25, knee: 1.55 }, contact: { hip: 0.15, knee: 0.8 }, through: { hip: 0.75, knee: 0.55 } },
-    swing: { direction: { flex: -6, elbow: -22, wristFlex: 14 }, ballToHand: 1.35, handSpeedMin: 5, handSpeedMax: 21, carriedSpeed: 4 },
-    jump: { loadDepth: 0.3, descentFraction: 2 / 3, toePush: 0.4, contactBeforeApex: 0.05 },
+    trunk: { ready: -0.2, backswing: -0.5, drive: -0.35, reach: 0.12, cock: 0.42, whip: 0.28, contact: -0.18, through: -0.66, finish: -0.6 },
+    legs: { cock: { hip: -0.45, knee: 1.8 }, contact: { hip: 0.35, knee: 0.7 }, through: { hip: 1.1, knee: 0.35 } },
+    swing: { direction: { flex: -6, elbow: -22, wristFlex: 14 }, ballToHand: 1.35, handSpeedMin: 5, handSpeedMax: 24, carriedSpeed: 5 },
+    jump: { loadDepth: 0.3, descentFraction: 2 / 3, toePush: 0.4, contactBeforeApex: 0.05, stagger: 0.4 },
     timing: {
       backswingDuration: 0.35,
       loadDuration: 0.6,
@@ -264,17 +277,19 @@ const definition: SpikeFundamental & { source: string } = {
     approach: { leapSpeed: 1.3, leapSpeedMax: 2.4, runUp: 2.2, plantDistance: 0.9, distance: 2.2, standingDistance: 0.45, standingSpeed: 1.2 },
     setUp: { apex: 8.6, minHeight: 2.75, maxHeight: 4 },
     shot: {
-      azimuthSigma: 15 * DEG,
-      azimuthMax: 45 * DEG,
+      azimuthSigma: 30 * DEG,
+      azimuthMax: 90 * DEG,
       targetArc: 60 * DEG,
       elevationSigma: 10 * DEG,
       elevationMin: -60 * DEG,
       speedFlat: 30 * KMH,
       speedSteep: 130 * KMH,
       speedSigma: 10 * KMH,
+      trunkPower: 0.15,
       offCentreGain: 1.2,
       receiveHeight: 1.0,
     },
+    defence: { minDistance: 2.2, coverAngle: 45 * DEG, platformReach: 0.6 },
   },
 };
 
