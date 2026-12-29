@@ -294,13 +294,14 @@ const definition: SpikeFundamental & { source: string } = {
         hit: { abd: 0.05, flex: 2.7, rot: 0, elbow: 0.3, wristFlex: 0.1, add: 0 },
         guide: { abd: 0.25, flex: 0.6, rot: 0.2, elbow: 1.85, wristFlex: 0.2, add: 0.2 },
       },
+      // Dopo l'impatto il braccio libero si distende lungo il fianco, un po' aperto, per l'equilibrio in ricaduta.
       through: {
         hit: { abd: -0.05, flex: 1.5, rot: 0.2, elbow: 0.15, wristFlex: 0.8, add: 0.35 },
-        guide: { abd: 0.2, flex: 0.45, rot: 0.3, elbow: 2.0, wristFlex: 0.2, add: 0.25 },
+        guide: { abd: 0.35, flex: 0.4, rot: 0.15, elbow: 1.0, wristFlex: 0.1, add: 0.1 },
       },
       finish: {
         hit: { abd: -0.1, flex: 0.4, rot: 0.3, elbow: 0.35, wristFlex: 0.5, add: 0.6 },
-        guide: { abd: 0.25, flex: 0.35, rot: 0.2, elbow: 1.7, wristFlex: 0, add: 0.15 },
+        guide: { abd: 0.4, flex: 0.1, rot: 0, elbow: 0.1, wristFlex: 0, add: 0 },
       },
     },
     trunk: { ready: -0.2, backswing: -0.5, drive: -0.35, reach: 0.12, cock: 0.42, whip: 0.28, contact: -0.06, through: -0.66, finish: -0.6 },

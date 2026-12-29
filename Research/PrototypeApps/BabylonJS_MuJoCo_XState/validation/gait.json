@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-29T12:10:06.058Z",
+  "generatedAt": "2026-12-29T15:10:16.757Z",
   "definition": "Slittamento = spostamento orizzontale, tra due tick consecutivi con il piede in contatto col pavimento, del vertice più basso della suola (perno del piede; il cambio di perno, cioè il rullare, è escluso). Velocità in m/s; scorrimento per appoggio = somma degli spostamenti in un contatto continuo (m).",
   "gaitConfig": {
     "walkRunThreshold": 1.1111111111111112,
