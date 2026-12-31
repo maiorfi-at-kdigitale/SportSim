@@ -508,6 +508,8 @@ export interface SpikePlan {
   /** Uscita voluta nel mondo [m/s]. */
   outgoing: Vec3;
   target: number | null;
+  /** Scostamento pallone–bacino, se diverso da quello nominale del gesto. */
+  offset?: PlanarVector;
 }
 
 /** Posizione del bacino che porta la mano sul pallone. */

@@ -11,7 +11,7 @@ import { strokeAt } from './platform';
 /** Spalla abduzione, flessione, rotazione, gomito, polso flessione, spalla adduzione, polso deviazione. */
 export type PalmArm = [number, number, number, number, number, number, number];
 
-const JOINTS = ['spalla_abd', 'spalla_flex', 'spalla_rot', 'gomito', 'polso_flex', 'spalla_add', 'polso_dev'] as const;
+export const PALM_JOINTS = ['spalla_abd', 'spalla_flex', 'spalla_rot', 'gomito', 'polso_flex', 'spalla_add', 'polso_dev'] as const;
 const LIMITS: readonly (readonly [number, number])[] = [
   [-0.45, 1.55],
   [-1.15, 3.05],
@@ -121,6 +121,24 @@ const SEEDS: Record<'volley' | 'spike', PalmArm> = {
   spike: [-0.15, 2.5, -0.1, 0.55, -0.05, 0.02, 0.27],
 };
 
+/** Posa comoda di riferimento della schiacciata: palmo rispetto alla spalla (braccio sinistro) [m]. */
+const SPIKE_PALM: V3 = [0.24, -0.12, 0.62];
+/** Pallone rispetto alla spalla a cui corrisponde lo scostamento nominale del gesto (misurato) [m]. */
+const SPIKE_NOMINAL: V3 = [0.45, -0.24, 0.64];
+
+/**
+ * Di quanto spostare il pallone rispetto al corpo (riferimento del corpo, piano orizzontale) perché il braccio
+ * arrivi con il palmo orientato come `normal` (mondo), a corpo orientato `yaw`.
+ */
+export function spikeOffsetShift(normal: V3, yaw: number, hand: Hand): { x: number; y: number } {
+  const sgn = hand === 'sx' ? 1 : -1;
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  const n: V3 = [c * normal[0] + s * normal[1], sgn * (c * normal[1] - s * normal[0]), normal[2]];
+  const { p } = palmPose(solvePalm(SPIKE_PALM, n, SEEDS.spike, 30));
+  return { x: p[0] + n[0] * PALM_REACH - SPIKE_NOMINAL[0], y: sgn * (p[1] + n[1] * PALM_REACH - SPIKE_NOMINAL[1]) };
+}
+
 const smooth = (u: number) => {
   const x = clamp(u, 0, 1);
   return x * x * (3 - 2 * x);
@@ -134,11 +152,18 @@ export interface PalmBody {
   shoulderVelocity: Record<Hand, Vec3>;
   /** Normali misurate dei palmi nel mondo (senso del colpo). */
   palms: Record<Hand, V3>;
+  /** Angoli misurati delle braccia: se presenti, l'inseguimento della traiettoria è chiuso in anello. */
+  joints?: Record<Hand, PalmArm>;
 }
 
 /** Costante di tempo e limite della correzione dell'orientamento misurato. */
 const TRIM_TIME = 0.07;
 const TRIM_MAX = 0.45;
+/** Schiacciata (anello chiuso sugli angoli): correzione più pronta, ritardo compensato e anteprima. */
+const SPIKE_TRIM_TIME = 0.035;
+const LAG_TIME = 0.015;
+const LAG_MAX = 0.45;
+const PREVIEW = 0.02;
 
 /** Fine dell'accompagnamento dopo il contatto [s]. */
 export const PALM_RELEASE = 0.4;
@@ -148,10 +173,13 @@ export class PalmStroke {
   private last: Partial<Record<Hand, PalmArm>> = {};
   /** Correzione integrale della normale per mano: compensa ciò che braccio e polso non realizzano. */
   private trim: Partial<Record<Hand, V3>> = {};
+  /** Correzione integrale degli angoli: compensa il ritardo del braccio sul riferimento. */
+  private lag: Partial<Record<Hand, number[]>> = {};
 
   reset(): void {
     this.last = {};
     this.trim = {};
+    this.lag = {};
   }
 
   /** Sovrascrive (con raccordo) i riferimenti delle braccia del colpo in `targets`. */
@@ -181,7 +209,7 @@ export class PalmStroke {
       };
       const trim = (this.trim[hand] ??= [0, 0, 0]);
       if (w > 0.95 && t < 0) {
-        for (let i = 0; i < 3; i++) trim[i] = clamp(trim[i] + ((n[i] - body.palms[hand][i]) * dt) / TRIM_TIME, -TRIM_MAX, TRIM_MAX);
+        for (let i = 0; i < 3; i++) trim[i] = clamp(trim[i] + ((n[i] - body.palms[hand][i]) * dt) / (body.joints ? SPIKE_TRIM_TIME : TRIM_TIME), -TRIM_MAX, TRIM_MAX);
       }
       const aimed: V3 = [n[0] + trim[0], n[1] + trim[1], n[2] + trim[2]];
       const am = Math.hypot(...aimed);
@@ -189,12 +217,19 @@ export class PalmStroke {
       const normal: V3 = [nb[0], sgn * nb[1], nb[2]];
       const prev = this.last[hand];
       const q = solvePalm(at(0), normal, prev ?? SEEDS[s.hands.length > 1 ? 'volley' : 'spike'], prev ? 2 : 40);
-      const next = solvePalm(at(H), normal, q, 2);
+      const preview = body.joints ? PREVIEW : 0;
+      const ahead = preview ? solvePalm(at(preview), normal, q, 4) : q;
+      const next = solvePalm(at(preview + H), normal, ahead, 2);
       this.last[hand] = q;
-      JOINTS.forEach((name, j) => {
+      const lag = (this.lag[hand] ??= [0, 0, 0, 0, 0, 0, 0]);
+      const measured = body.joints?.[hand];
+      if (measured && w > 0.5 && t < 0) {
+        for (let j = 0; j < 7; j++) lag[j] = clamp(lag[j] + ((q[j] - measured[j]) * dt) / LAG_TIME, -LAG_MAX, LAG_MAX);
+      }
+      PALM_JOINTS.forEach((name, j) => {
         const key = `a_${name}_${hand}`;
-        const rate = clamp((next[j] - q[j]) / H, -30, 30);
-        const goal = q[j] + (ff[key] ?? 0) * rate;
+        const rate = clamp((next[j] - ahead[j]) / H, -30, 30);
+        const goal = ahead[j] + lag[j] + (ff[key] ?? 0) * rate;
         targets[key] = (targets[key] ?? q[j]) * (1 - w) + goal * w;
       });
     }

@@ -9,6 +9,7 @@ import {
   launchOverNet,
   launchToApex,
   launchToCatch,
+  readAttack,
   sideSlots,
   touchesAntenna,
 } from '../src/sim/court';
@@ -103,5 +104,49 @@ describe('traiettorie', () => {
     expect(touchesAntenna({ x: 0, y: -4.42, z: 1.5 }, 2.4)).toBe(true);
     expect(touchesAntenna({ x: 0, y: 0, z: 3 }, 2.4)).toBe(false);
     expect(touchesAntenna({ x: 0, y: 4.5, z: 3.4 }, 2.4)).toBe(false);
+  });
+});
+
+describe('lettura della rincorsa', () => {
+  const homes = [
+    { x: 6, y: -2.25 },
+    { x: 6, y: 2.25 },
+  ];
+  const contact = { x: -1, y: 0 };
+
+  it('i difensori si spostano dalla parte verso cui è girato il busto, a profondità diverse', () => {
+    const left = readAttack(contact, 0.4, 1, homes);
+    const right = readAttack(contact, -0.4, 1, homes);
+    expect(left[0].y).toBeGreaterThan(right[0].y);
+    expect(left[1].y).toBeGreaterThan(right[1].y);
+    expect(left[0].x).not.toBeCloseTo(left[1].x);
+    for (const p of [...left, ...right]) {
+      expect(insideCourt(p)).toBe(true);
+      expect(p.x).toBeGreaterThan(COURT.attackLine);
+      expect(p.yaw).toBeCloseTo(Math.atan2(contact.y - p.y, contact.x - p.x));
+    }
+  });
+
+  it('non si incrociano e le due metà campo sono simmetriche per rotazione', () => {
+    const a = readAttack({ x: -1, y: 2 }, 0.2, 1, homes);
+    const b = readAttack({ x: 1, y: -2 }, 0.2, 0, homes.map((p) => ({ x: -p.x, y: -p.y })));
+    expect(a[0].y).toBeLessThan(a[1].y);
+    b.forEach((p, i) => {
+      expect(p.x).toBeCloseTo(-a[i].x);
+      expect(p.y).toBeCloseTo(-a[i].y);
+    });
+  });
+});
+
+describe('tiri che il braccio sa eseguire', () => {
+  it('il bersaglio della schiacciata resta profondo, entro l’angolo e lontano dalle linee', () => {
+    const rng = mulberry32(3);
+    const from = { x: -1, y: 1, z: 3.5 };
+    for (let i = 0; i < 100; i++) {
+      const t = chooseAttackTarget(from, 1, [{ x: 6, y: 0 }], 2.4, 9.81, 12, rng, { minDepth: 3.5, sideMargin: 1.5, maxAngle: 0.65, margin: 0.3 });
+      expect(t.x).toBeGreaterThanOrEqual(3.5);
+      expect(Math.abs(t.y)).toBeLessThanOrEqual(COURT.halfWidth - 1.5);
+      expect(Math.abs(Math.atan2(t.y - from.y, t.x - from.x))).toBeLessThanOrEqual(0.65);
+    }
   });
 });

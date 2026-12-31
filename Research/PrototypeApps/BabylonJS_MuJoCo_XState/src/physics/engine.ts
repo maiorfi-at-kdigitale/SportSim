@@ -549,6 +549,13 @@ export class PhysicsEngine {
     return [-m[o], -m[o + 3], -m[o + 6]];
   }
 
+  /** Angoli delle articolazioni `names` dell'atleta `who`. */
+  jointAngles(who: number, names: readonly string[]): number[] {
+    const qpos = this.dv.f64('qpos');
+    const adr = this.mv.i32('jnt_qposadr');
+    return names.map((n) => qpos[adr[this.requireId(this.mj.mjtObj.mjOBJ_JOINT.value, `${this.athletes[who].prefix}${n}`)]]);
+  }
+
   /** Forza esterna (mondo) sul centro di massa del pallone: contatto di palleggio o rete. */
   setBallExternalForce(f: Vec3): void {
     const x = this.dv.f64('xfrc_applied');

@@ -1434,7 +1434,7 @@ export class Simulation {
     const attack = this.attack?.spiker === pl.id ? this.attack.plan : null;
     if (stage === 'air' && !pl.leap && attack && isSpikePhase(phase)) {
       const contact = spikeContactPoint(attack.def, this.config.athlete.touchdownKnee, this.config.gravity, pl.hand);
-      const body = spikeBodyTarget(attack.contact, attack.yaw, contact.offset);
+      const body = spikeBodyTarget(attack.contact, attack.yaw, attack.offset ?? contact.offset);
       const ref = pl.motion.reference;
       const left = Math.max(0.2, attack.time - this.engineRef.time);
       const speed = attack.standing ? 0 : Math.min(SPIKE.params.approach.leapSpeedMax, Math.hypot(body.x - ref.x, body.y - ref.y) / left);

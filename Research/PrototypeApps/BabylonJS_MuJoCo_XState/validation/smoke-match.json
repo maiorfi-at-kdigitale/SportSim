@@ -1,6 +1,6 @@
 {
   "url": "http://127.0.0.1:4178/",
-  "startedAt": "2026-12-31T12:32:06.044Z",
+  "startedAt": "2026-12-31T18:43:58.831Z",
   "checks": {
     "matchByDefault": true,
     "defaults": true,
@@ -21,20 +21,20 @@
   "consoleErrors": [],
   "pageErrors": [],
   "stats": {
-    "time": 12.181999999998688,
+    "time": 13.250999999998095,
     "hits": [
-      "1:p4:1:palleggio",
-      "1:p5:2:palleggio",
-      "1:p4:3:body",
-      "2:p5:1:bagher",
-      "2:p1:1:bagher",
-      "2:p2:2:palleggio"
+      "1:p3:1:bagher",
+      "1:p1:2:palleggio",
+      "2:p2:1:bagher",
+      "3:p5:1:bagher",
+      "3:p4:2:palleggio",
+      "3:p6:3:spike"
     ],
     "score": [
-      1,
-      1
+      0,
+      2
     ],
-    "spikes": 0
+    "spikes": 1
   },
   "deflection": 0.09181539679423559,
   "ok": true

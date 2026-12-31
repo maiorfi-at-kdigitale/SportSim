@@ -1,6 +1,6 @@
 import type { MainModule } from '@mujoco/mujoco';
 import type { Actor } from 'xstate';
-import { PALM_RELEASE, PalmStroke, solvePalmImpact, type PalmStrike } from '../controller/palmStrike';
+import { PALM_JOINTS, PALM_RELEASE, PalmStroke, solvePalmImpact, spikeOffsetShift, type PalmArm, type PalmStrike } from '../controller/palmStrike';
 import { descendingRootTime } from '../controller/intercept';
 import { gaussian, spikeBodyTarget, spikeContactDelay, spikeContactLift, spikeContactPoint, spikeHandSpeed, isStandingSpike, varySpike, type SpikePlan } from '../controller/spike';
 import { bagherLeads, isBagherPhase } from '../fundamentals/bagher';
@@ -36,6 +36,7 @@ import {
   launchToCatch,
   normalizeSetting,
   otherSide,
+  readAttack,
   sideOfX,
   sideSign,
   sideSlots,
@@ -148,6 +149,14 @@ const CONTACT_END = 0.02;
 /** Il terzo tocco e i rinvii scavalcano la rete con questa velocità orizzontale massima [m/s]. */
 const SPIKE_SPEED = { min: 9, max: 15 } as const;
 const SPIKE_SAG = 0.04;
+/** Tiri che il braccio sa eseguire: profondi, entro un angolo dalla fronte e con franco sul nastro. */
+const SPIKE_SHAPE = { minDepth: 3.5, sideMargin: 1.5, maxAngle: 0.65, margin: 0.3 } as const;
+/** Rotazione massima del busto verso la spinta, rispetto alla fronte alla rete [rad]. */
+const SPIKE_TURN = 0.4;
+/** Il palmo rende meno velocità di quella calcolata: si chiede di più al braccio. */
+const SPIKE_DRIVE = 1.2;
+/** Volo tipico della schiacciata fino al bagher [s]. */
+const DIG_DELAY = 0.4;
 /** Scarto massimo dal punto di stacco (a terra) o d'impatto (in volo) per tentare la schiacciata [m]. */
 const SPIKE_REACH = 0.8;
 /** Margini dell'alzata mirata da rete e linee laterali: l'urto reale non è mai esatto [m]. */
@@ -193,6 +202,9 @@ export class MatchSimulation extends Simulation {
   private lastSide: Side | null = null;
   private play: Play | null = null;
   private combo: Combination | null = null;
+  /** Posti di difesa letti dalla rincorsa avversaria; restano mentre la schiacciata è in volo. */
+  private readonly reads = new Map<number, PlanarPose>();
+  private digging = false;
   private previousBall: Vec3 = { x: 0, y: 0, z: 0 };
   private phaseSince = 0;
   private lastEventTime = 0;
@@ -285,6 +297,8 @@ export class MatchSimulation extends Simulation {
     this.needsPlan = true;
     this.combo = null;
     this.attack = null;
+    this.reads.clear();
+    this.digging = false;
     this.previousBall = { ...from };
     this.lastEventTime = this.engineRef.time;
     this.touching.clear();
@@ -449,8 +463,10 @@ export class MatchSimulation extends Simulation {
     const side = otherSide(play.side);
     const defenders = this.teamOf(side).map((q) => q.motion.reference);
     const speed = play.kind === 'spike' ? SPIKE_SPEED.min + (SPIKE_SPEED.max - SPIKE_SPEED.min) * rng() : 7;
-    const target = chooseAttackTarget(from, side, defenders, this.net.height, g, speed, rng);
-    const v = launchOverNet(from, target, this.net.height, g, speed, play.kind === 'spike' ? 0 : 1.5).v;
+    const spike = play.kind === 'spike';
+    const shape = spike ? SPIKE_SHAPE : {};
+    const target = chooseAttackTarget(from, side, defenders, this.net.height, g, speed, rng, shape);
+    const v = launchOverNet(from, target, this.net.height, g, speed, spike ? 0 : 1.5, spike ? SPIKE_SHAPE.margin : undefined).v;
     return { v, apex: apexOf(v), aim: target, height: BALL_RADIUS };
   }
 
@@ -575,6 +591,23 @@ export class MatchSimulation extends Simulation {
     return { ...SPIKE, params: { ...SPIKE.params, timing: { ...SPIKE.params.timing, loadDuration: 0.4, airTime: Math.sqrt((8 * lift) / g) } } };
   }
 
+  /**
+   * I difensori leggono la rincorsa: punto in cui scende l'alzata e busto dello schiacciatore, non il
+   * bersaglio che ha scelto. L'alzatore di ruolo resta a rete.
+   */
+  private readRunUp(yaws: readonly number[]): void {
+    if (this.matchPhase !== 'play' || (!this.attack && !this.digging)) return this.reads.clear();
+    if (!this.attack) return;
+    const { plan, spiker } = this.attack;
+    const attacking = this.sideOf(spiker);
+    const mates = this.teamOf(otherSide(attacking));
+    const defenders = mates.length >= 3 ? mates.slice(1) : mates;
+    const turn = clampValue(wrapAngle(yaws[spiker - 1] - (attacking === 0 ? 0 : Math.PI)), -SPIKE_TURN, SPIKE_TURN);
+    const spots = readAttack(plan.contact, turn, otherSide(attacking), defenders.map((q) => this.slots[q.index]));
+    this.reads.clear();
+    defenders.forEach((q, i) => this.reads.set(q.id, spots[i]));
+  }
+
   /** Terzo tocco in schiacciata: istante e punto d'impatto dal pallone reale. */
   private planSpikeContact(p: Vec3, v: Vec3): boolean {
     const a = this.attack!;
@@ -610,6 +643,18 @@ export class MatchSimulation extends Simulation {
     this.destinationId = null;
     const d = this.desired(this.play, a.plan.contact);
     const incoming = { x: v.x, y: v.y, z: v.z - g * at.time };
+    const impact = solvePalmImpact(incoming, d.v);
+    // Busto rivolto verso la spinta e corpo dove il braccio arriva al pallone con quel palmo.
+    const toNet = c.side === 0 ? 0 : Math.PI;
+    const turn = clampValue(wrapAngle(Math.atan2(impact.normal[1], impact.normal[0]) - toNet), -SPIKE_TURN, SPIKE_TURN);
+    const yaw = pl.controller.airborne ? a.plan.yaw : wrapAngle(toNet + turn);
+    const shift = spikeOffsetShift(impact.normal, yaw, pl.hand === 'right' ? 'dx' : 'sx');
+    const offset = { x: contact.offset.x + shift.x, y: contact.offset.y + shift.y };
+    const spot = this.clampSide(spikeBodyTarget(at, yaw, offset), c.side);
+    a.plan.yaw = this.play.yaw = yaw;
+    a.plan.offset = this.play.offset = offset;
+    this.play.spot = spot;
+    if (!pl.controller.airborne) a.plan.takeoff = this.takeoffPoint(spot, a.plan.standing, a.plan.def);
     a.plan.outgoing = d.v;
     a.plan.shot = {
       azimuth: wrapAngle(a.plan.yaw - Math.atan2(d.v.y, d.v.x)),
@@ -617,7 +662,7 @@ export class MatchSimulation extends Simulation {
       speed: Math.hypot(d.v.x, d.v.y, d.v.z),
     };
     this.strokes.set(pl.id, {
-      strike: { time: a.plan.time, ball: a.plan.contact, ...solvePalmImpact(incoming, d.v), hands: [pl.hand === 'right' ? 'dx' : 'sx'], accel: 0.12, lead: 0.3 },
+      strike: { time: a.plan.time, ball: a.plan.contact, normal: impact.normal, speed: impact.speed * SPIKE_DRIVE, hands: [pl.hand === 'right' ? 'dx' : 'sx'], accel: 0.12, lead: 0.3 },
       arms: this.strokes.get(pl.id)?.arms ?? new PalmStroke(),
       jump: 0,
     });
@@ -648,6 +693,7 @@ export class MatchSimulation extends Simulation {
     // `platform`: il pallone ha toccato avambracci uniti o palmi; altrimenti è un tocco col corpo.
     const kind: HitKind = !platform ? 'body' : spiking ? 'spike' : (play?.kind ?? 'bagher');
     const double = this.lastContact.player === pl.id;
+    this.digging = false;
     this.touches = side === this.possession ? this.touches + 1 : 1;
     this.possession = side;
     this.lastToucher = pl.id;
@@ -688,6 +734,7 @@ export class MatchSimulation extends Simulation {
       });
       this.attack = null;
       pl.controller.spikePlan = null;
+      this.digging = true;
     }
     if (hit.kind === 'spike' || this.touches >= 3) this.combo = null;
     this.previousBall = p;
@@ -739,7 +786,12 @@ export class MatchSimulation extends Simulation {
       shoulders: { sx: shoulderL, dx: shoulderR },
       shoulderVelocity: { sx: rate(shoulderL, before[0]), dx: rate(shoulderR, before[1]) },
       palms: { sx: this.engineRef.palmNormal(pl.index, 0), dx: this.engineRef.palmNormal(pl.index, 1) },
+      joints: st.strike.hands.length > 1 ? undefined : { sx: this.armAngles(pl, 'sx'), dx: this.armAngles(pl, 'dx') },
     }, dt);
+  }
+
+  private armAngles(pl: Player, hand: 'sx' | 'dx'): PalmArm {
+    return this.engineRef.jointAngles(pl.index, PALM_JOINTS.map((n) => `${n}_${hand}`)) as PalmArm;
   }
 
   private endRally(reason: PointReason, p: Vec3): void {
@@ -754,6 +806,7 @@ export class MatchSimulation extends Simulation {
     this.play = null;
     this.combo = null;
     this.clearAttack();
+    this.digging = false;
     this.interceptorId = null;
     this.destinationId = null;
     for (const q of this.team) if (!isSpikePhase(q.phase)) this.release(q);
@@ -799,6 +852,8 @@ export class MatchSimulation extends Simulation {
 
   private move(pl: Player, phase: JugglePhase): { intent: MotionIntent; run: boolean } {
     const now = this.engineRef.time;
+    const read = this.play?.player === pl.id ? undefined : this.reads.get(pl.id);
+    if (read) return this.travel(pl, read, Math.max(0, (this.attack?.plan.time ?? now) - now), 0.1);
     const attack = this.attack?.spiker === pl.id ? this.attack.plan : null;
     if (attack && (isSpikePhase(phase) || attack.time - now <= spikeContactDelay(attack.def) + 0.6)) {
       return { intent: this.runUp(pl, attack, phase), run: false };
@@ -863,7 +918,7 @@ export class MatchSimulation extends Simulation {
 
     const play = this.play;
     const attack = this.attack;
-    const incoming = attack && this.matchPhase === 'play' ? this.sideOf(attack.spiker) : null;
+    this.readRunUp(poses.map((pose) => pose.yaw));
     const timeToCatch = play ? play.time - e.time : Infinity;
     this.timeToCatch = timeToCatch;
     const phaseBefore = team.map((pl) => pl.phase ?? 'raising');
@@ -873,16 +928,17 @@ export class MatchSimulation extends Simulation {
       if (pl.armSolver) pl.armSolver.bodyYaw = poses[i].yaw;
       return pl.controller.compute(pl.input(phaseBefore[i], { p, v }, mine ? { ...contacts, handBall: true } : contacts, poses[i], frames[i]));
     });
-    team.forEach((pl, i) => {
+    team.forEach((pl) => {
       const mine = this.touching.get(pl.id)?.hit ?? null;
       const role = play?.player === pl.id ? play : null;
       const spiking = attack?.spiker === pl.id;
-      // La squadra che subisce l'attacco unisce le mani in anticipo.
-      const defending = incoming !== null && this.sideOf(pl.id) !== incoming;
+      // Chi difende unisce le mani in anticipo, al posto che ha letto.
+      const read = this.reads.get(pl.id);
+      const defending = !!read;
       if (defending && !role) {
         if (pl.technique !== 'bagher') {
           pl.technique = 'bagher';
-          pl.receptionYaw = this.slots[i].yaw;
+          pl.receptionYaw = read.yaw;
           pl.controller.prepareBagher();
         }
       } else if (!role && !spiking && !mine && pl.technique !== 'palleggio') this.release(pl);
@@ -893,15 +949,16 @@ export class MatchSimulation extends Simulation {
           pl.controller.planBagher(e.time, p, v, role.yaw);
           const left = role.time - e.time;
           if (this.distanceTo(pl, role.spot) <= ON_SPOT || isBagherPhase(pl.phase) || left <= bagherLeads(cfg.bagher).strike + 0.15) timeToPlatform = left;
-        } else if (defending) {
-          const a = attack!.plan;
-          const to = bodyPointToWorld(this.slots[i], { x: 0.5, y: 0 });
-          const shot = a.outgoing.z > -4 || role ? launchOverNet(a.contact, to, this.net.height, cfg.gravity, 14).v : a.outgoing;
+        } else if (read && attack) {
+          const a = attack.plan;
+          pl.receptionYaw = read.yaw;
+          const shot = launchOverNet(a.contact, read, this.net.height, cfg.gravity, 14).v;
           pl.controller.throwTarget = { x: sideSign(this.sideOf(pl.id)) * 2, y: 0 };
           pl.controller.throwSetUp = { apex: 5, height: VOLLEY_HEIGHT };
-          pl.controller.planBagher(a.time, a.contact, shot, pl.receptionYaw);
-          timeToPlatform = a.time + 0.4 - e.time;
-        }
+          pl.controller.planBagher(a.time, a.contact, shot, read.yaw);
+          const left = a.time + DIG_DELAY - e.time;
+          if (this.distanceTo(pl, read) <= ON_SPOT || isBagherPhase(pl.phase) || left <= bagherLeads(cfg.bagher).strike + 0.15) timeToPlatform = left;
+        } else if (read) timeToPlatform = 0.2;
       }
       const active = !!role || !!mine || spiking || defending;
       const bagher = pl.technique === 'bagher' || mine?.kind === 'bagher';
@@ -936,7 +993,9 @@ export class MatchSimulation extends Simulation {
       if (pl.mode === 'manual') intent = pl.manualIntent;
       pl.intentKind = pl.mode === 'manual' ? 'manual' : play?.player === pl.id || attack?.spiker === pl.id ? 'intercept' : 'formation';
       if (run && !pl.controller.airborne && !isBagherPhase(phase) && !isSpikePhase(phase)) pl.posture = 'run';
-      const policy: MotionPolicy = pl.mode === 'manual' ? { ...cfg.locomotion.policies[pl.posture], limits: cfg.locomotion.manual } : cfg.locomotion.policies[pl.posture];
+      let policy: MotionPolicy = pl.mode === 'manual' ? { ...cfg.locomotion.policies[pl.posture], limits: cfg.locomotion.manual } : cfg.locomotion.policies[pl.posture];
+      // Con la schiacciata in volo ci si allunga sul pallone anche a braccia già unite.
+      if (this.digging && play?.player === pl.id && pl.mode !== 'manual') policy = { ...policy, limits: MATCH_RUN };
       const ref = pl.motion.reference;
       const vRef = pl.motion.velocity;
       const flight = this.leapMotion(pl, phase);

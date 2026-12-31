@@ -47,20 +47,37 @@ polsi su quella traiettoria, correggendo l'orientamento misurato. Il risultato p
 I tocchi sono contati dai contatti reali. Doppio tocco dello stesso uomo e quarto tocco danno il punto
 all'altra squadra. Un urto col busto o le gambe è un tocco a tutti gli effetti.
 
+## Precisione della schiacciata
+
+* Il braccio è inseguito in anello chiuso sugli angoli misurati (ritardo compensato e 20 ms di
+  anteprima), con correzione più pronta dell'orientamento del palmo.
+* Busto (fino a 0,4 rad) e corpo si dispongono secondo la spinta richiesta, così il palmo arriva
+  centrato sul pallone; la velocità chiesta al palmo è il 120% di quella calcolata.
+* L'attaccante sceglie solo tiri che sa eseguire: caduta oltre 3,5 m dalla rete, a 1,5 m dalle linee
+  laterali, entro 0,65 rad dalla fronte, con 30 cm di franco sul nastro.
+
+## Difesa della schiacciata
+
+Durante la rincorsa i difensori non conoscono il bersaglio scelto: usano il punto in cui scende
+l'alzata e la rotazione del busto dello schiacciatore (`readAttack`, coefficienti ricavati dalle
+schiacciate simulate), si dispongono affiancati a profondità diverse e uniscono le mani. L'alzatore
+resta a rete. Partito il colpo, chi va sul pallone si allunga alla velocità di corsa anche a braccia
+unite.
+
 ## Misure sulle partite simulate
 
-16 partite 3 contro 3 da 40 s (255 colpi, 115 scambi):
+32 partite 3 contro 3 da 40 s (537 colpi, 201 scambi):
 
-* errore mediano di velocità d'uscita per componente: palleggio 0,3–0,5 m/s, bagher 0,2–0,6 m/s,
-  schiacciata 2,5–4,4 m/s;
-* quota d'impatto della schiacciata 3,40–3,62 m (mediana 3,50); apice mediano delle alzate 5,3 m;
-* 19 schiacciate: 5 punti, 14 errori (7 fuori, 4 nella propria metà, 2 fuori dalle antenne, 1 sotto la
-  rete), nessuna difesa riuscita.
+* 55 schiacciate: 23 punti, 9 toccate dalla difesa (6 col corpo, 3 in bagher), 21 errori, 2 senza
+  esito a fine partita;
+* errore di velocità d'uscita della schiacciata (vettore): mediana 3,6 m/s (prima 7,0 su 46
+  schiacciate, con 15 punti e 1 difesa).
 
 ## Limiti
 
 * Il muro non è ancora un fondamentale.
-* La schiacciata è il colpo meno preciso, e la difesa della schiacciata riesce molto di rado.
+* La schiacciata resta il colpo meno preciso: circa due su cinque finiscono in errore.
+* La difesa tocca il pallone più spesso, ma di rado lo tiene giocabile.
 * Molti scambi finiscono per errore d'esecuzione (palla fuori o fuori dalle antenne).
 * Il root dei giocatori resta assistito (salto fino a circa 1,4 m), come in allenamento.
 * La superficie del palmo è un piatto di 15 × 19 cm senza attrito: il pallone non prende effetto.
