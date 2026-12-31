@@ -27,76 +27,84 @@ altezze regolamentari sono 243 cm maschile e 224 cm femminile). Riferimento graf
   toccata per ultimo), tocca un'antenna, passa fuori dalle antenne o sotto la rete.
 * A ogni nuovo lancio i giocatori tornano ai posti. Con almeno 3 uomini il primo è l'alzatore (a 1 m
   dalla rete, spalle alla rete); gli altri coprono in modo uniforme la seconda linea (3–9 m dalla rete).
-* Ricezione in bagher, in palleggio se la palla scende quasi in verticale; alzata alta con apice mirato
-  gaussiano fra 5 e 6 m (media 5,5); schiacciata con impatto attorno a 3,5 m.
-* Attacca il compagno più vicino al punto di alzata; se l'alzata reale è fuori dalla sua portata
-  subentra un altro, altrimenti il pallone si gioca in bagher o palleggio.
+* Toccare la rete con testa, busto, braccia o mani è fallo (punto all'avversario).
 
-## Fisica dei colpi
+## Fondamentali: gli stessi dell'allenamento
 
-Il codice imprime una velocità al pallone soltanto al lancio di sistema (e per sbloccare un pallone
-fermo in alto). Ogni altra uscita è prodotta dal solver MuJoCo dall'urto con il corpo: avambracci uniti
-(bagher), superfici dei palmi (`g_palmo_*`, palleggio e schiacciata) o qualunque altro segmento. Massa,
-inerzia di braccia e polsi e cedimento delle articolazioni entrano nella risposta. Nessuna presa e
-nessuna forza di assistenza sul pallone.
+La partita usa il ciclo di simulazione dell'allenamento (`Simulation.tick`): stesse statechart, stessi
+anticipi sull'impatto, stessa presa del palleggio, stesso piano del bagher, stessa legge d'impatto della
+schiacciata e stessa difesa assistita. Cambiano solo regole, rete, bersagli e decisioni. I modelli delle
+mani sono quelli del commit `1b88f23` (nessuna superficie del palmo).
 
-Il coordinatore decide solo come muovere il corpo: dall'uscita voluta ricava normale e velocità del
-palmo (`solvePalmImpact`), e la cinematica inversa (`src/controller/palmStrike.ts`) porta braccia e
-polsi su quella traiettoria, correggendo l'orientamento misurato. Il risultato può differire dal voluto.
+Questo sostituisce la richiesta precedente di colpi senza assistenza: come in allenamento, il palleggio
+usa la presa, la schiacciata assegna l'uscita al contatto della mano e la sua difesa è assistita.
 
-I tocchi sono contati dai contatti reali. Doppio tocco dello stesso uomo e quarto tocco danno il punto
-all'altra squadra. Un urto col busto o le gambe è un tocco a tutti gli effetti.
+La schiacciata (in entrambe le modalità) trasferisce al pallone anche la velocità orizzontale del corpo.
 
-## Precisione della schiacciata
+## Alzata e rincorsa
 
-* Il braccio è inseguito in anello chiuso sugli angoli misurati (ritardo compensato e 20 ms di
-  anteprima), con correzione più pronta dell'orientamento del palmo.
-* Busto (fino a 0,4 rad) e corpo si dispongono secondo la spinta richiesta, così il palmo arriva
-  centrato sul pallone; la velocità chiesta al palmo è il 120% di quella calcolata.
-* L'attaccante sceglie solo tiri che sa eseguire: caduta oltre 3,5 m dalla rete, a 1,5 m dalle linee
-  laterali, entro 0,65 rad dalla fronte, con 30 cm di franco sul nastro.
+* L'alzata è una campana con apice gaussiano (media 3,5 m, fra 3,35 e 3,75) la cui verticale cade entro
+  i 3 m dalla rete nel campo di chi schiaccia, davanti allo schiacciatore di una distanza gaussiana
+  (media 1,5 m, fra 0 e 3) presa rispetto a dove si trova quando l'alzata viene decisa. La mira si ferma a
+  2,6 m dalla rete e la spinta orizzontale a 3,8 m/s (oltre, la presa del palleggio perde il pallone).
+* L'impatto è a circa 3,1 m: il salto è quello dell'allenamento (il contatto a 3,5 m chiesto in
+  precedenza coinciderebbe con l'apice medio dell'alzata).
+* Un'alzata così dura circa 0,8 s, meno dell'anticipo dello stacco (1,07 s). La rincorsa parte quindi
+  sull'alzata prevista, mentre il passaggio è ancora in volo, con gli anticipi dell'allenamento.
+* Staccato il salto, lo schiacciatore adatta il punto d'impatto al pallone reale.
+* In volo il corpo si ferma prima della rete.
+* Se nessuno può arrivare ad attaccare, l'alzatore manda il pallone di là.
 
-## Difesa della schiacciata
+## Come decide un giocatore (`src/sim/volley/`)
 
-Durante la rincorsa i difensori non conoscono il bersaglio scelto: usano il punto in cui scende
-l'alzata e la rotazione del busto dello schiacciatore (`readAttack`, coefficienti ricavati dalle
-schiacciate simulate), si dispongono affiancati a profondità diverse e uniscono le mani. L'alzatore
-resta a rete. Partito il colpo, chi va sul pallone si allunga alla velocità di corsa anche a braccia
-unite.
+| Livello | File | Contenuto |
+| --- | --- | --- |
+| Percezione | `perception.ts` | compagni e avversari (posizione, velocità, in volo), pallone (apice, quota, caduta), rete (passa, tocca e rimbalza, passa sotto, fuori dalle antenne), possesso e tocchi |
+| Decisioni | `tactics.ts` | fase di squadra (ricezione, alzata, attacco, difesa, copertura) e scelte: chi riceve, chi alza, chi attacca, dove alzare, dove difendere e coprire |
+| Azioni | `matchSimulation.ts` | ogni uomo ha un'azione (`receive`, `set`, `attack`, `freeBall`, `defend`, `cover`, `base`) eseguita con i fondamentali |
+
+Un pallone avversario che cadrebbe oltre le linee si lascia cadere. Durante la rincorsa i difensori non
+conoscono il bersaglio: leggono dove scende l'alzata e come è girato il busto.
+
+Corsa per difendere, coprire e inseguire: 5,5 m/s e 11 m/s². La rincorsa della schiacciata resta a
+2,5 m/s come in allenamento.
 
 ## Misure sulle partite simulate
 
-32 partite 3 contro 3 da 40 s (537 colpi, 201 scambi):
+16 partite 3 contro 3 da 40 s (98 scambi, 257 tocchi). Valori: 5°, 50° e 95° percentile al rilascio
+dell'alzata.
 
-* 55 schiacciate: 23 punti, 9 toccate dalla difesa (6 col corpo, 3 in bagher), 21 errori, 2 senza
-  esito a fine partita;
-* errore di velocità d'uscita della schiacciata (vettore): mediana 3,6 m/s (prima 7,0 su 46
-  schiacciate, con 15 punti e 1 difesa).
+| Grandezza | 5° | mediana | 95° |
+| --- | --- | --- | --- |
+| Apice dell'alzata [m] | 3,33 | 3,50 | 3,70 |
+| Distanza dell'apice dalla rete [m] | 1,58 | 2,61 | 2,82 |
+| Apice davanti allo schiacciatore, al rilascio [m] | 0,63 | 1,65 | 2,24 |
+| Quota d'impatto della schiacciata [m] | 3,05 | 3,16 | 3,21 |
+
+* 77 alzate, 47 schiacciate: 35 a punto diretto, 11 toccate dalla difesa (10 col corpo, 1 in bagher).
+* 21 attacchi mancati (la mano non arriva sul pallone) e nessun fallo di rete.
+* Calcolo in Node a 3+3: 0,7 ms per 1 ms simulato.
 
 ## Limiti
 
 * Il muro non è ancora un fondamentale.
-* La schiacciata resta il colpo meno preciso: circa due su cinque finiscono in errore.
-* La difesa tocca il pallone più spesso, ma di rado lo tiene giocabile.
-* Molti scambi finiscono per errore d'esecuzione (palla fuori o fuori dalle antenne).
 * Il root dei giocatori resta assistito (salto fino a circa 1,4 m), come in allenamento.
-* La superficie del palmo è un piatto di 15 × 19 cm senza attrito: il pallone non prende effetto.
 * **Rete.** Griglia di 96 × 11 nodi che si spostano solo perpendicolarmente alla rete, uniti dalla
   tensione dei fili; cavi superiore e inferiore 4 volte più tesi. Contatto morbido con il pallone,
   con smorzamento. Pali e tiranti sono solo disegnati.
-* Corsa in partita: 5,5 m/s, accelerazione 11 m/s² (allenamento 2,5 m/s).
-* Prestazioni in Node (un tick = 1 ms simulato): 0,32 ms con 1+1, 0,73 ms con 3+3, 1,35 ms con 6+6:
-  a 6 contro 6 la simulazione va più lenta del tempo reale.
+* Circa un attacco su tre va a vuoto: l'alzata dura poco e lo stacco precede il tocco dell'alzatore.
+* La difesa della schiacciata di rado tiene il pallone giocabile.
+* La previsione del rimbalzo in rete è approssimata (25% della velocità orizzontale).
 
 ## Verifiche
 
-`tests/court.test.ts`, `tests/net.test.ts`, `tests/match.test.ts` (solver reale: 1-1, 2-2, 3-3, 1-4,
-6-6) e `npm run smoke:match` (Chromium, `validation/smoke-match.json` e screenshot).
+`tests/volley.test.ts` (percezione e decisioni), `tests/court.test.ts`, `tests/net.test.ts`,
+`tests/match.test.ts` (solver reale: 1-1, 2-2, 3-3, 1-4, 6-6, anticipi e alzate) e
+`npm run smoke:match` (Chromium, `validation/smoke-match.json` e screenshot).
 
-Codice: `src/controller/palmStrike.ts`, `src/sim/court.ts`, `src/sim/net.ts`, `src/sim/matchSimulation.ts`, `src/view/courtView.ts`,
-`src/ui/MatchPanel.vue`.
+Codice: `src/sim/matchSimulation.ts`, `src/sim/volley/`, `src/sim/court.ts`, `src/sim/net.ts`,
+`src/view/courtView.ts`, `src/ui/MatchPanel.vue`.
 
 **Smoke generale (`npm run smoke`).** Il controllo `jumpArmsExtendedAfterPushShot` (modalità a un
 uomo) può fallire secondo il salto che lo smoke cattura: la flessione del gomito in preparazione varia
-fra 1,22 e 1,36 rad e la soglia richiede circa 1,30. La fisica dell'allenamento è identica, bit per
-bit, a quella precedente la partita.
+fra 1,22 e 1,36 rad e la soglia richiede circa 1,30.

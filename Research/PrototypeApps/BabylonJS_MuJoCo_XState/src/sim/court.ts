@@ -1,6 +1,5 @@
 import { wrapAngle, type PlanarPose, type PlanarVector } from '../locomotion/planarMotion';
 import type { Vec3 } from '../physics/engine';
-import { gaussian } from '../controller/spike';
 import type { Rng } from './passing';
 
 /**
@@ -60,31 +59,6 @@ export function sideSlots(n: number, side: Side): PlanarPose[] {
   const out: PlanarPose[] = setter ? [{ x: s * SETTER_DEPTH, y: 0, yaw: wrapAngle(toNet + Math.PI) }] : [];
   for (const [depth, y] of BACK_ROW[setter ? n - 1 : n]) out.push({ x: s * depth, y, yaw: toNet });
   return out;
-}
-
-export const SET_APEX = { mean: 5.5, sigma: 0.25, min: 5, max: 6 } as const;
-/** Quota d'impatto della schiacciata alla massima elevazione [m]. */
-export const SPIKE_CONTACT_HEIGHT = 3.5;
-export const SET_DEPTH = { mean: 2, sigma: 2 / 3, min: 0, max: 4 } as const;
-/** Distanza minima dalla rete del punto di alzata (il pallone non deve toccarla). */
-const SET_MIN_X = 0.45;
-
-export interface SetPlan {
-  /** Proiezione a terra del punto più alto dell'alzata. */
-  x: number;
-  y: number;
-  apex: number;
-  /** Profondità del rettangolo estratta [m]. */
-  depth: number;
-}
-
-/** Alzata: apice gaussiano alto (`SET_APEX`) sopra un punto del rettangolo rete × profondità gaussiana × linee laterali. */
-export function drawSet(side: Side, rng: Rng): SetPlan {
-  const depth = clampValue(SET_DEPTH.mean + SET_DEPTH.sigma * gaussian(rng), SET_DEPTH.min, SET_DEPTH.max);
-  const apex = clampValue(SET_APEX.mean + SET_APEX.sigma * gaussian(rng), SET_APEX.min, SET_APEX.max);
-  const x = sideSign(side) * Math.max(SET_MIN_X, rng() * depth);
-  const y = (2 * rng() - 1) * (COURT.halfWidth - 0.25);
-  return { x, y, apex, depth };
 }
 
 /** Velocità da `from` che porta il punto più alto del volo sopra `to`, alla quota `apex`. */
@@ -161,37 +135,6 @@ export function chooseAttackTarget(
   scored.sort((a, b) => b.score - a.score);
   const pick = scored[Math.floor((scored.length / 3) * rng() ** 1.5)];
   return { x: pick.x, y: pick.y };
-}
-
-/**
- * Lettura della rincorsa. Il pallone passa in media a `bias + side·y + turn·rotazione` di lato (regressione
- * sulle schiacciate simulate); i difensori si dispongono a `gap` l'uno dall'altro attorno a quel punto, a
- * profondità alterne [m].
- */
-export const DEFENCE_READ = { bias: 1.2, side: 0.5, turn: 4.2, depthShift: 0.3, gap: 2.4, depth: 4, deep: 5.2 } as const;
-
-/**
- * Dove aspettare una schiacciata prima che parta, con ciò che si vede: il punto in cui scende l'alzata
- * (`contact`) e la rotazione del busto dello schiacciatore rispetto alla fronte alla rete (`turn`).
- * Ognuno guarda il punto d'impatto e tiene l'ordine laterale che ha già (`homes`), per non incrociarsi.
- */
-export function readAttack(contact: PlanarVector, turn: number, side: Side, homes: readonly PlanarVector[]): PlanarPose[] {
-  const s = sideSign(side);
-  const r = DEFENCE_READ;
-  // Riferimento del difensore: ruotando il campo di 180° la previsione resta la stessa.
-  const centre = s * (r.bias + r.side * s * contact.y + r.depthShift * s * contact.x + r.turn * turn);
-  const n = homes.length;
-  const half = (r.gap * (n - 1)) / 2;
-  const limit = COURT.halfWidth - 0.5;
-  const middle = clampValue(centre, -Math.max(0, limit - half), Math.max(0, limit - half));
-  const order = homes.map((_, i) => i).sort((a, b) => s * (homes[a].y - homes[b].y));
-  const out: PlanarPose[] = new Array(n);
-  order.forEach((i, k) => {
-    const depth = k % 2 === 1 ? r.deep : r.depth;
-    const at = { x: s * depth, y: clampValue(middle + s * (k * r.gap - half), -limit, limit) };
-    out[i] = { ...at, yaw: wrapAngle(Math.atan2(contact.y - at.y, contact.x - at.x)) };
-  });
-  return out;
 }
 
 /** Il punto a terra è dentro il campo (la linea è dentro). */

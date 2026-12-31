@@ -246,7 +246,7 @@ export class JuggleController {
    * Alzata per una schiacciata: apice richiesto e quota a cui la palla sarà colpita; il rilancio punta a
    * `throwTarget` a quella quota invece che alla quota del palleggio. null = rilancio normale.
    */
-  throwSetUp: { apex: number; height: number } | null = null;
+  throwSetUp: { apex: number; height: number; exact?: boolean } | null = null;
   /** Schiacciata in preparazione o in corso (dal coordinatore). */
   spikePlan: SpikePlan | null = null;
   /** Mano con cui l'uomo schiaccia: fissata alla creazione (dal coordinatore). */
@@ -651,7 +651,8 @@ export class JuggleController {
     // oltre `maxPassSpeed` il rilancio viene alzato (al più fino a `maxPassApex`) per allungare il volo;
     // se nemmeno così basta, la velocità è limitata e il pallone ricade prima del destinatario.
     let scale = 1;
-    if (pass) {
+    // `exact`: l'apice è voluto (alzata di partita) e non va alzato per allungare il volo.
+    if (pass && !setUp?.exact) {
       const t = cfg_team(this.cfg);
       const d = Math.hypot(aim.x - x0, aim.y - y0);
       if (d / tNext > t.maxPassSpeed && t.maxPassApex > target) {

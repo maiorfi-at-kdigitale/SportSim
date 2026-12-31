@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import loadMujoco, { type MainModule } from '@mujoco/mujoco';
+import { spikeLeads } from '../src/controller/spike';
+import { SPIKE } from '../src/fundamentals/spike';
 import { MatchSimulation, type MatchOptions } from '../src/sim/matchSimulation';
 
 const xml = readFileSync(new URL('../src/model/athlete.xml', import.meta.url), 'utf8');
@@ -28,16 +30,8 @@ describe.each([
   [6, 6],
 ])('partita %i contro %i', (sideA, sideB) => {
   let sim: MatchSimulation;
-  let strikes = 0;
   beforeAll(() => {
     sim = create({ sideA, sideB });
-    const engine = sim.engine;
-    const strike = engine.strikeBall.bind(engine);
-    engine.strikeBall = (v, platforms) => {
-      strikes++;
-      strike(v, platforms);
-    };
-    strikes = 0;
     run(sim, 40);
   }, 400_000);
   afterAll(() => sim.dispose());
@@ -50,11 +44,11 @@ describe.each([
     expect(sim.score[0] + sim.score[1]).toBeGreaterThan(0);
   });
 
-  it('il pallone non è mai comandato dopo il lancio: l’uscita di ogni colpo viene dall’urto', () => {
-    // Una velocità imposta per ogni nuovo lancio (più l'eventuale sblocco di un pallone fermo in alto).
-    expect(strikes).toBeLessThanOrEqual(sim.rally - 1 + 1);
-    expect(sim.assistedImpacts).toBe(0);
-    expect(sim.engine.gripActive).toBe(false);
+  it('nessuna violazione delle assistenze fuori dal gesto: sono quelle dell’allenamento', () => {
+    expect(sim.flightAssistViolations).toBe(0);
+    expect(sim.lostBallForceViolations).toBe(0);
+    expect(sim.exclusivityViolations).toBe(0);
+    expect(sim.gripRefusals).toBe(0);
   });
 
   it('oltre tre tocchi o due consecutivi dello stesso uomo sono fallo', () => {
@@ -66,36 +60,73 @@ describe.each([
     });
   });
 
-  it('le alzate di palleggio sono parabole alte', () => {
-    const apex = sim.hits
-      .filter((h) => h.touch === 2 && h.kind === 'palleggio')
-      .map((h) => h.from.z + Math.max(0, h.velocity.z) ** 2 / (2 * G))
-      .sort((a, b) => a - b);
-    if (Math.max(sideA, sideB) === 1) return expect(apex).toHaveLength(0);
-    if (apex.length < 3) return;
-    expect(apex[apex.length >> 1]).toBeGreaterThan(4.3);
-    expect(apex[apex.length >> 1]).toBeLessThan(6.5);
-  });
-
-  it('la schiacciata colpisce attorno a 3,5 m', () => {
-    for (const h of sim.hits.filter((x) => x.kind === 'spike')) {
-      expect(h.from.z).toBeGreaterThan(3.1);
-      expect(h.from.z).toBeLessThan(3.9);
+  it('le alzate decise hanno l’apice a circa 3,5 m entro i 3 m del campo di chi schiaccia', () => {
+    for (const set of sim.setPlans) {
+      expect(set.apex.z).toBeGreaterThanOrEqual(3.35);
+      expect(set.apex.z).toBeLessThanOrEqual(3.75);
+      expect(Math.sign(set.apex.x)).toBe(set.side === 0 ? -1 : 1);
+      expect(Math.abs(set.apex.x)).toBeLessThanOrEqual(3);
+      expect(set.side).toBe(sim.sideOf(set.attacker));
     }
+    if (Math.max(sideA, sideB) === 1) expect(sim.setPlans).toHaveLength(0);
   });
 });
 
-describe('schiacciata', () => {
-  it('in più partite si attacca in salto col palmo', () => {
-    let spikes = 0;
+describe('fondamentali come in allenamento', () => {
+  let sim: MatchSimulation;
+  const log: { player: number; from: string; to: string; lead: number }[] = [];
+  const releases: { planned: number; real: number }[] = [];
+  let spikes = 0;
+  let sets = 0;
+  beforeAll(() => {
     for (const seed of [1, 2, 3, 4]) {
-      const sim = create({ sideA: 3, sideB: 3, seed });
-      run(sim, 30);
+      sim = create({ sideA: 3, sideB: 3, seed });
+      const phases = sim.players.map((p) => p.phase);
+      let seen = 0;
+      const pending: { rally: number; apex: number; side: number }[] = [];
+      for (let i = 0; i < 40_000; i++) {
+        sim.tick();
+        const attack = (sim as unknown as { attack: { spiker: number; plan: { time: number } } | null }).attack;
+        sim.players.forEach((p, k) => {
+          if (p.phase !== phases[k]) {
+            if (attack?.spiker === p.id) log.push({ player: p.id, from: phases[k]!, to: p.phase!, lead: attack.plan.time - sim.engine.time });
+            phases[k] = p.phase;
+          }
+        });
+        while (seen < sim.setPlans.length) {
+          const s = sim.setPlans[seen++];
+          pending.push({ rally: s.rally, apex: s.apex.z, side: s.side });
+        }
+        const hit = sim.hits.at(-1);
+        if (pending.length && hit?.touch === 2 && hit.rally === pending[0].rally && !(sim as unknown as { handling: unknown }).handling) {
+          const v = sim.engine.ballVelocity();
+          releases.push({ planned: pending.shift()!.apex, real: sim.engine.ballPosition().z + Math.max(0, v.z) ** 2 / (2 * G) });
+        }
+      }
       spikes += sim.hits.filter((h) => h.kind === 'spike').length;
+      sets += sim.setPlans.length;
       sim.dispose();
     }
-    expect(spikes).toBeGreaterThan(0);
-  }, 400_000);
+  }, 600_000);
+
+  it('la rincorsa parte e stacca con gli anticipi sull’impatto dell’allenamento', () => {
+    const leads = spikeLeads(SPIKE);
+    const of = (to: string) => log.filter((x) => x.to === to).map((x) => x.lead);
+    expect(of('approach').length).toBeGreaterThan(5);
+    for (const lead of of('approach')) expect(lead).toBeLessThanOrEqual(leads.approach + 0.05);
+    for (const lead of of('takeoff')) expect(Math.abs(lead - leads.takeoff)).toBeLessThan(0.1);
+  });
+
+  it('l’alzata esce a campana attorno a 3,5 m', () => {
+    expect(releases.length).toBeGreaterThan(5);
+    const real = releases.map((r) => r.real).sort((a, b) => a - b);
+    expect(real[real.length >> 1]).toBeGreaterThan(3.3);
+    expect(real[real.length >> 1]).toBeLessThan(3.75);
+  });
+
+  it('la maggior parte delle alzate diventa una schiacciata, colpita a circa 3,1 m', () => {
+    expect(spikes).toBeGreaterThan(0.5 * sets);
+  });
 });
 
 describe('rete, antenne e configurazione', () => {

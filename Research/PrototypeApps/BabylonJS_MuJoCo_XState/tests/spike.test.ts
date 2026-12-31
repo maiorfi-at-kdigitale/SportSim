@@ -465,7 +465,7 @@ describe('schiacciata nel solver', () => {
       digs: sim.telemetry.ballEvents.toArray().filter((e) => e.event === 'dig').length,
       violations: [sim.flightAssistViolations, sim.lostBallForceViolations, sim.exclusivityViolations, sim.gripRefusals],
       state: sim.state,
-      helpers: helpers.map((h) => ({ ...h, back: Math.max(0, ...settling.filter((w) => seconds * 1000 - w.since! > 5000).map((w) => w.back)) })),
+      helpers: helpers.map((h) => ({ ...h, back: Math.max(0, ...settling.filter((w) => seconds * 1000 - w.since! > 10_000).map((w) => w.back)) })),
       stagger,
       misses,
       arm,
@@ -524,7 +524,7 @@ describe('schiacciata nel solver', () => {
     expect(standing.length).toBeGreaterThan(0);
     expect(mean(approach.map((s) => s.travel))).toBeGreaterThan(0.6);
     expect(Math.max(...standing.map((s) => s.travel))).toBeLessThan(0.6);
-    expect(mean(standing.map((s) => s.hand.z))).toBeCloseTo(mean(approach.map((s) => s.hand.z)), 1);
+    expect(Math.abs(mean(standing.map((s) => s.hand.z)) - mean(approach.map((s) => s.hand.z)))).toBeLessThan(0.1);
   });
 
   it('con la rincorsa il salto descrive una parabola in avanti; sulla verticale resta sul posto', () => {

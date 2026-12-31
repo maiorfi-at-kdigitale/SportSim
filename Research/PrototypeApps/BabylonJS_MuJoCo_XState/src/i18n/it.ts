@@ -46,6 +46,7 @@ export const it = {
       antenna: 'tocco dell’antenna',
       outsideAntennas: 'passaggio fuori dalle antenne',
       underNet: 'passaggio sotto la rete',
+      netTouch: 'fallo di rete',
       doubleTouch: 'doppio tocco',
       fourTouches: 'quattro tocchi',
     } as Record<string, string>,

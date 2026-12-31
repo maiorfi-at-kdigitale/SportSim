@@ -4,12 +4,10 @@ import {
   COURT,
   NET,
   chooseAttackTarget,
-  drawSet,
   insideCourt,
   launchOverNet,
   launchToApex,
   launchToCatch,
-  readAttack,
   sideSlots,
   touchesAntenna,
 } from '../src/sim/court';
@@ -53,26 +51,6 @@ describe('campo e schieramento', () => {
 });
 
 describe('traiettorie', () => {
-  it('alzata: apice alto fra 5 e 6 m (media 5,5) dentro il rettangolo della propria metà campo', () => {
-    const rng = mulberry32(1);
-    let apex = 0;
-    let depth = 0;
-    for (let i = 0; i < 4000; i++) {
-      const s = drawSet(0, rng);
-      expect(s.apex).toBeGreaterThanOrEqual(5);
-      expect(s.apex).toBeLessThanOrEqual(6);
-      expect(s.depth).toBeGreaterThanOrEqual(0);
-      expect(s.depth).toBeLessThanOrEqual(4);
-      expect(s.x).toBeLessThan(0);
-      expect(-s.x).toBeLessThanOrEqual(Math.max(0.45, s.depth));
-      expect(Math.abs(s.y)).toBeLessThanOrEqual(COURT.halfWidth);
-      apex += s.apex / 4000;
-      depth += s.depth / 4000;
-    }
-    expect(apex).toBeCloseTo(5.5, 1);
-    expect(depth).toBeCloseTo(2, 1);
-  });
-
   it('il lancio raggiunge l’apice richiesto sopra il punto, o la quota di ricezione dopo l’apice', () => {
     const from = { x: -1, y: 0, z: 2 };
     const v = launchToApex(from, { x: -2, y: 1 }, 3.5, G);
@@ -104,37 +82,6 @@ describe('traiettorie', () => {
     expect(touchesAntenna({ x: 0, y: -4.42, z: 1.5 }, 2.4)).toBe(true);
     expect(touchesAntenna({ x: 0, y: 0, z: 3 }, 2.4)).toBe(false);
     expect(touchesAntenna({ x: 0, y: 4.5, z: 3.4 }, 2.4)).toBe(false);
-  });
-});
-
-describe('lettura della rincorsa', () => {
-  const homes = [
-    { x: 6, y: -2.25 },
-    { x: 6, y: 2.25 },
-  ];
-  const contact = { x: -1, y: 0 };
-
-  it('i difensori si spostano dalla parte verso cui è girato il busto, a profondità diverse', () => {
-    const left = readAttack(contact, 0.4, 1, homes);
-    const right = readAttack(contact, -0.4, 1, homes);
-    expect(left[0].y).toBeGreaterThan(right[0].y);
-    expect(left[1].y).toBeGreaterThan(right[1].y);
-    expect(left[0].x).not.toBeCloseTo(left[1].x);
-    for (const p of [...left, ...right]) {
-      expect(insideCourt(p)).toBe(true);
-      expect(p.x).toBeGreaterThan(COURT.attackLine);
-      expect(p.yaw).toBeCloseTo(Math.atan2(contact.y - p.y, contact.x - p.x));
-    }
-  });
-
-  it('non si incrociano e le due metà campo sono simmetriche per rotazione', () => {
-    const a = readAttack({ x: -1, y: 2 }, 0.2, 1, homes);
-    const b = readAttack({ x: 1, y: -2 }, 0.2, 0, homes.map((p) => ({ x: -p.x, y: -p.y })));
-    expect(a[0].y).toBeLessThan(a[1].y);
-    b.forEach((p, i) => {
-      expect(p.x).toBeCloseTo(-a[i].x);
-      expect(p.y).toBeCloseTo(-a[i].y);
-    });
   });
 });
 

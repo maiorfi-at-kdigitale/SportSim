@@ -64,8 +64,6 @@ export interface AthleteBinding {
   grip: { eqId: number; tendonId: number };
   /** Piani degli avambracci (sinistro, destro) attivi solo nel bagher. */
   platformGeomIds: readonly number[];
-  /** Superfici dei palmi (sinistro, destro), attive solo durante un colpo di partita. */
-  palmGeomIds: readonly number[];
   headTopSiteId: number;
   rootBodyId: number;
 }
@@ -188,15 +186,13 @@ export class PhysicsEngine {
       for (let b = 1; b < m.nbody; b++) for (let a = b; a > 0; a = parent[a]) if (a === rootBodyId) this.bodyAthlete[b] = index;
       const hands = [this.requireId(MJOBJ_GEOM, `${prefix}g_mano_sx`), this.requireId(MJOBJ_GEOM, `${prefix}g_mano_dx`)];
       const platforms = [this.requireId(MJOBJ_GEOM, `${prefix}g_piano_sx`), this.requireId(MJOBJ_GEOM, `${prefix}g_piano_dx`)];
-      const palms = [this.requireId(MJOBJ_GEOM, `${prefix}g_palmo_sx`), this.requireId(MJOBJ_GEOM, `${prefix}g_palmo_dx`)];
       for (const h of hands) this.handAthlete.set(h, index);
-      for (const h of [...platforms, ...palms]) this.platformAthlete.set(h, index);
+      for (const h of platforms) this.platformAthlete.set(h, index);
       return {
         index,
         prefix,
         handGeomIds: new Set(hands),
         platformGeomIds: platforms,
-        palmGeomIds: palms,
         grip: { eqId: this.requireId(MJOBJ_EQUALITY, `${prefix}presa`), tendonId: this.requireId(MJOBJ_TENDON, `${prefix}t_presa`) },
         headTopSiteId: this.requireId(MJOBJ_SITE, `${prefix}sommita_testa`),
         rootBodyId,
@@ -298,10 +294,7 @@ export class PhysicsEngine {
     for (const s of this.groundSlots) gravcomp[s.bodyId] = 1;
     this.groundActive = [];
     this.setBallLoose(false);
-    this.athletes?.forEach((_, i) => {
-      this.setPlatform(false, i);
-      this.setPalm(false, false, i);
-    });
+    this.athletes?.forEach((_, i) => this.setPlatform(false, i));
     if (ballHeight !== undefined) this.dv.f64('qpos')[this.ballQposAdr + 2] = ballHeight;
     if (ballX !== undefined) this.dv.f64('qpos')[this.ballQposAdr] = ballX;
     if (ballY !== undefined) this.dv.f64('qpos')[this.ballQposAdr + 1] = ballY;
@@ -532,28 +525,6 @@ export class PhysicsEngine {
     qvel.set([v.x, v.y, v.z, 0, 0, 0], this.ballDofAdr);
     // `platforms`: i piani del bagher restano attivi (una schiacciata li raggiunge in poche decine di ms).
     this.mv.i32('geom_conaffinity')[this.ballGeomId] = platforms ? PLATFORM_CONTYPE : 0;
-  }
-
-  /** Attiva le superfici dei palmi (sinistro, destro) dell'atleta `who`. */
-  setPalm(left: boolean, right: boolean, who = 0): void {
-    const contype = this.mv.i32('geom_contype');
-    const [l, r] = this.athletes[who].palmGeomIds;
-    contype[l] = left ? PLATFORM_CONTYPE : 0;
-    contype[r] = right ? PLATFORM_CONTYPE : 0;
-  }
-
-  /** Normale della superficie del palmo (0 sinistro, 1 destro) nel mondo: asse −x del geom. */
-  palmNormal(who: number, hand: 0 | 1): [number, number, number] {
-    const m = this.dv.f64('geom_xmat');
-    const o = this.athletes[who].palmGeomIds[hand] * 9;
-    return [-m[o], -m[o + 3], -m[o + 6]];
-  }
-
-  /** Angoli delle articolazioni `names` dell'atleta `who`. */
-  jointAngles(who: number, names: readonly string[]): number[] {
-    const qpos = this.dv.f64('qpos');
-    const adr = this.mv.i32('jnt_qposadr');
-    return names.map((n) => qpos[adr[this.requireId(this.mj.mjtObj.mjOBJ_JOINT.value, `${this.athletes[who].prefix}${n}`)]]);
   }
 
   /** Forza esterna (mondo) sul centro di massa del pallone: contatto di palleggio o rete. */
