@@ -1,0 +1,41 @@
+{
+  "url": "http://127.0.0.1:4178/",
+  "startedAt": "2026-12-31T09:43:30.973Z",
+  "checks": {
+    "matchByDefault": true,
+    "defaults": true,
+    "sideA": true,
+    "sideClamped": true,
+    "sideB": true,
+    "players": true,
+    "netHeight": true,
+    "netClamped": true,
+    "tension": true,
+    "running": true,
+    "score": true,
+    "netDeforms": true,
+    "training": true,
+    "backToMatch": true,
+    "noErrors": true
+  },
+  "consoleErrors": [],
+  "pageErrors": [],
+  "stats": {
+    "time": 11.435999999999101,
+    "hits": [
+      "1:p2:1:bagher",
+      "1:p1:2:palleggio",
+      "1:p2:3:spike",
+      "2:p6:1:bagher",
+      "2:p4:2:palleggio",
+      "2:p6:3:bagher"
+    ],
+    "score": [
+      2,
+      0
+    ],
+    "spikes": 1
+  },
+  "deflection": 0.09181539679423559,
+  "ok": true
+}

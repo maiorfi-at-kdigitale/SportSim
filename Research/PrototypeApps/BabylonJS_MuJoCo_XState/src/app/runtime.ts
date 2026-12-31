@@ -5,13 +5,33 @@ import type { simMachine } from '../machine/simMachine';
 import { FixedStepAccumulator } from '../sim/fixedStep';
 import { createSimActor, Simulation, STABILIZATION_MODE, type LocomotionMode, type SimulationStatus } from '../sim/simulation';
 import type { TechniqueMode } from '../sim/technique';
+import { MatchSimulation, type MatchStatus } from '../sim/matchSimulation';
+import { NET_HEIGHT_CM, NET_TENSION, SIDE_PLAYERS, normalizeSetting } from '../sim/court';
 import type { MotionIntent } from '../locomotion/planarMotion';
 import { percentiles } from '../telemetry/telemetry';
 import { DEFAULT_GRAPHICS, GRAPHICS_KEYS, normalizeGraphics, type GraphicsSettings } from '../view/graphicsSettings';
 import { FrameLimiter, QualityGovernor, TARGET_FPS } from '../view/renderPolicy';
 import { SceneView, WebGLUnavailableError, type RenderStats, type SceneReferences } from '../view/sceneView';
 
+export type AppMode = 'match' | 'training';
+
+export interface MatchSettings {
+  sideA: number;
+  sideB: number;
+  netHeightCm: number;
+  netTension: number;
+}
+
+export const DEFAULT_MATCH: MatchSettings = {
+  sideA: SIDE_PLAYERS.default,
+  sideB: SIDE_PLAYERS.default,
+  netHeightCm: NET_HEIGHT_CM.default,
+  netTension: NET_TENSION.default,
+};
+
 export interface RuntimeStatus extends Partial<SimulationStatus> {
+  mode: AppMode;
+  match?: MatchStatus;
   state: SimulationStatus['state'];
   loadingMessage: string | null;
   error: string | null;
@@ -54,7 +74,9 @@ const browserScheduler: FrameScheduler = {
 export class AppRuntime {
   sim: Simulation | null = null;
   view: SceneView | null = null;
-  readonly actor: Actor<typeof simMachine>;
+  actor!: Actor<typeof simMachine>;
+  private matchSettings: MatchSettings = DEFAULT_MATCH;
+  private solver: { mj: MainModule; xml: string } | null = null;
   private readonly acc: FixedStepAccumulator;
   private frameHandle: number | null = null;
   private lastFrame: number | null = null;
@@ -98,9 +120,14 @@ export class AppRuntime {
     private readonly onStatus: (s: RuntimeStatus) => void,
     readonly config: SimulationConfig = DEFAULT_CONFIG,
     private readonly scheduler: FrameScheduler = browserScheduler,
+    private mode: AppMode = 'training',
   ) {
-    this.actor = createSimActor(config);
     this.acc = new FixedStepAccumulator(config.dt, config.maxSubstepsPerFrame, config.maxFrameDelta);
+    this.bindActor();
+  }
+
+  private bindActor(): void {
+    this.actor = createSimActor(this.config);
     this.actor.subscribe((snap) => {
       const state = typeof snap.value === 'string' ? snap.value : Object.keys(snap.value)[0];
       if (state === this.lastState && this.frameHandle !== null) {
@@ -129,8 +156,8 @@ export class AppRuntime {
       mj = await loadSolver();
       this.loadingMessage = 'Compilazione del modello MJCF…';
       this.publish(true);
-      // Mani estratte a ogni caricamento: nei test il seme resta fisso.
-      this.sim = new Simulation(mj, xml, this.config, this.actor, { handSeed: Math.floor(Math.random() * 2 ** 32) });
+      this.solver = { mj, xml };
+      this.sim = this.createSimulation();
     } catch (e) {
       this.loadingMessage = null;
       this.actor.send({ type: 'LOAD_FAILED', message: `Impossibile caricare MuJoCo WASM o il modello: ${errMsg(e)}` });
@@ -148,6 +175,70 @@ export class AppRuntime {
     this.publish(true);
   }
 
+  private createSimulation(): Simulation {
+    const { mj, xml } = this.solver!;
+    // Mani (e, in partita, lanci e scelte) estratte a ogni creazione: nei test il seme resta fisso.
+    const handSeed = Math.floor(Math.random() * 2 ** 32);
+    if (this.mode === 'training') return new Simulation(mj, xml, this.config, this.actor, { handSeed });
+    const seed = Math.floor(Math.random() * 2 ** 32);
+    return new MatchSimulation(mj, xml, this.config, this.actor, { ...this.matchSettings, handSeed, seed });
+  }
+
+  /** Passa fra partita e allenamento (nuova simulazione, da avviare). */
+  setMode(mode: AppMode): void {
+    if (mode === this.mode) return;
+    this.mode = mode;
+    this.rebuild();
+  }
+
+  /**
+   * Impostazioni della partita (valori qualsiasi dall'interfaccia, normalizzati): altezza e tensione
+   * della rete si applicano subito, il numero di uomini per lato avvia una nuova partita.
+   */
+  setMatch(patch: Partial<Record<keyof MatchSettings, unknown>>): MatchSettings {
+    const old = this.matchSettings;
+    const next: MatchSettings = {
+      sideA: normalizeSetting(patch.sideA, SIDE_PLAYERS, old.sideA),
+      sideB: normalizeSetting(patch.sideB, SIDE_PLAYERS, old.sideB),
+      netHeightCm: normalizeSetting(patch.netHeightCm, NET_HEIGHT_CM, old.netHeightCm),
+      netTension: normalizeSetting(patch.netTension, NET_TENSION, old.netTension),
+    };
+    this.matchSettings = next;
+    if (this.sim instanceof MatchSimulation) {
+      if (next.sideA !== old.sideA || next.sideB !== old.sideB) this.rebuild();
+      else this.sim.setNet({ heightCm: next.netHeightCm, tension: next.netTension });
+    }
+    this.requestPublish();
+    return next;
+  }
+
+  private rebuild(): void {
+    if (!this.solver || !this.sim) return;
+    this.sim.dispose();
+    this.sim = null;
+    this.acc.reset();
+    this.tickStatsAt = -Infinity;
+    this.lastState = null;
+    this.bindActor();
+    this.sim = this.createSimulation();
+    if (this.view) {
+      this.view.setEngine(this.sim.engine);
+      this.showCourt(this.view, this.sim);
+      if (this.mode === 'training') {
+        this.view.followAthlete = true;
+        this.view.frameFormation(this.sim.status().formationRadius);
+        this.view.resetFollow();
+      }
+    }
+    this.requestPublish();
+  }
+
+  private showCourt(view: SceneView, sim: Simulation): void {
+    if (!(sim instanceof MatchSimulation)) return view.setCourt(null);
+    const [a] = sim.sidePlayers;
+    view.setCourt(sim.net, (id) => ({ color: id <= a ? '#7fb2ff' : '#ff8a8a', number: id <= a ? id : id - a }));
+  }
+
   private createView(host: HTMLElement, sim: Simulation): SceneView {
     const refs: SceneReferences = {
       nominalTargetZ: sim.nominalTargetZ,
@@ -155,7 +246,9 @@ export class AppRuntime {
       headReferenceZ: sim.headReferenceZ,
       axis: sim.axis,
     };
-    return new SceneView(host, sim.engine, refs, this.settings);
+    const view = new SceneView(host, sim.engine, refs, this.settings);
+    if (sim instanceof MatchSimulation) this.showCourt(view, sim);
+    return view;
   }
 
   /** Impostazioni grafiche in uso. */
@@ -395,6 +488,7 @@ export class AppRuntime {
     }
     this.onStatus({
       ...(st ?? {}),
+      mode: this.mode,
       state: st?.state ?? (typeof snap.value === 'string' ? (snap.value as SimulationStatus['state']) : 'loading'),
       loadingMessage: this.loadingMessage,
       error: this.fatalError ?? snap.context.errorMessage,

@@ -29,7 +29,7 @@ const EXTRA = arg('extra', null);
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const RENDERER = pkg.dependencies['@babylonjs/core'] ? 'babylon' : 'three';
 const PORT = RENDERER === 'babylon' ? 4184 : 4183;
-const URL_APP = `http://127.0.0.1:${PORT}/`;
+const URL_APP = `http://127.0.0.1:${PORT}/?modo=allenamento`;
 const OUT = new URL('../validation/', import.meta.url);
 mkdirSync(OUT, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

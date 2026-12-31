@@ -6,7 +6,7 @@ import { chromium } from 'playwright';
 
 const OUT = new URL('../validation/', import.meta.url);
 mkdirSync(OUT, { recursive: true });
-const URL_APP = 'http://127.0.0.1:4174/';
+const URL_APP = 'http://127.0.0.1:4174/?modo=allenamento';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // vite lanciato direttamente (non via npx): così server.kill() termina davvero il server e non resta

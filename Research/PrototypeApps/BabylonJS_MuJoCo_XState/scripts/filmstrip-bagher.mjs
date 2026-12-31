@@ -9,7 +9,7 @@ import { chromium } from 'playwright';
 const OUT = new URL('../validation/', import.meta.url);
 mkdirSync(OUT, { recursive: true });
 const PORT = 4176;
-const URL_APP = `http://127.0.0.1:${PORT}/`;
+const URL_APP = `http://127.0.0.1:${PORT}/?modo=allenamento`;
 const FRAMES = 12;
 const STEP_MS = 80;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

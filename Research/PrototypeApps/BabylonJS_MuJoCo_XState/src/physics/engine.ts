@@ -525,7 +525,12 @@ export class PhysicsEngine {
     this.mv.i32('geom_conaffinity')[this.ballGeomId] = platforms ? PLATFORM_CONTYPE : 0;
   }
 
-  /** Forza esterna (mondo) sul centro di massa del pallone; usata SOLO durante il contatto. */
+  /** Partita: il pallone non urta i corpi degli atleti, i colpi sono impatti assistiti. */
+  muteBallContacts(): void {
+    this.mv.i32('geom_conaffinity')[this.ballGeomId] = 0;
+  }
+
+  /** Forza esterna (mondo) sul centro di massa del pallone: contatto di palleggio o rete. */
   setBallExternalForce(f: Vec3): void {
     const x = this.dv.f64('xfrc_applied');
     const o = this.ballBodyId * 6;

@@ -9,7 +9,7 @@ const NAME = process.argv[2] ?? 'dopo';
 // --qualita-piena: disattiva la riduzione automatica della qualità (confronto a parità di immagine).
 const FULL = process.argv.includes('--qualita-piena');
 const PORT = 4187;
-const URL_APP = `http://127.0.0.1:${PORT}/`;
+const URL_APP = `http://127.0.0.1:${PORT}/?modo=allenamento`;
 const SECONDS = 8;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const server = spawn(new URL('../node_modules/.bin/vite', import.meta.url).pathname, ['preview', '--port', String(PORT), '--strictPort'], {

@@ -10,7 +10,7 @@ import { chromium } from 'playwright';
 const OUT = new URL('../validation/', import.meta.url);
 mkdirSync(OUT, { recursive: true });
 const PORT = 4175;
-const URL_APP = `http://127.0.0.1:${PORT}/`;
+const URL_APP = `http://127.0.0.1:${PORT}/?modo=allenamento`;
 const SPEED = Number(process.env.FILMSTRIP_SPEED ?? 2.5);
 const FRAMES = Number(process.env.FILMSTRIP_FRAMES ?? 12);
 const STEP_MS = Number(process.env.FILMSTRIP_STEP_MS ?? 33);

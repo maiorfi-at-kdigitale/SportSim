@@ -14,7 +14,7 @@
  * - per ogni uomo sono replicati esclusioni di contatto, coppia mano-mano, tendine e vincolo di presa
  *   (palmi dell'uomo + centro del pallone condiviso) e attuatori;
  * - le guide orizzontali del root hanno un'escursione ampia (il cerchio supera i ±5,5 m del singolo);
- * - pavimento e memoria del solver crescono con N.
+ * - pavimento e memoria del solver crescono con N (la memoria fino a 6 uomini, sufficiente anche per 12).
  * Gli atleti collidono tra loro con gli stessi filtri dei segmenti del corpo (nessuna compenetrazione).
  */
 
@@ -124,5 +124,5 @@ export function buildTeamXml(baseXml: string, ids: readonly number[]): string {
   for (const [s, e, text] of pieces) out = out.slice(0, s) + text + out.slice(e);
   return out
     .replace(/(<geom name="pavimento" type="plane" size=")6 6( 0\.1")/, `$1${floor} ${floor}$2`)
-    .replace(/<size memory="(\d+)M"\/>/, (_, m: string) => `<size memory="${Number(m) * n}M"/>`);
+    .replace(/<size memory="(\d+)M"\/>/, (_, m: string) => `<size memory="${Number(m) * Math.min(n, 6)}M"/>`);
 }

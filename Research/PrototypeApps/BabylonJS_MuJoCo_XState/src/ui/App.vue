@@ -3,7 +3,8 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch 
 import loadMujoco from '@mujoco/mujoco';
 import wasmUrl from '@mujoco/mujoco/mujoco.wasm?url';
 import modelXml from '../model/athlete.xml?raw';
-import { AppRuntime, type RuntimeStatus } from '../app/runtime';
+import { AppRuntime, type AppMode, type MatchSettings, type RuntimeStatus } from '../app/runtime';
+import MatchPanel from './MatchPanel.vue';
 import { stateTree } from '../machine/simMachine';
 import { it as t } from '../i18n/it';
 import GraphicsPanel from './GraphicsPanel.vue';
@@ -19,7 +20,8 @@ const status = shallowRef<RuntimeStatus | null>(null);
 const runtime = shallowRef<AppRuntime | null>(null);
 
 onMounted(async () => {
-  const rt = new AppRuntime((s) => (status.value = s));
+  const mode: AppMode = new URLSearchParams(location.search).get('modo') === 'allenamento' ? 'training' : 'match';
+  const rt = new AppRuntime((s) => (status.value = s), undefined, undefined, mode);
   runtime.value = rt;
   rt.setGraphics(loadGraphics());
   // Esposto per gli smoke test automatici (sola lettura dello stato, nessun controllo nascosto).
@@ -127,6 +129,10 @@ const lastSpike = computed(() => {
   return t.spikeSummary(Math.round(k.shot.speed * 3.6), -deg(k.shot.elevation), deg(k.shot.azimuth), k.standing);
 });
 
+// --- Partita ---
+const isMatch = computed(() => s.value?.mode === 'match');
+const applyMatch = (patch: Partial<Record<keyof MatchSettings, unknown>>) => runtime.value?.setMatch(patch);
+
 /** Cambia le impostazioni grafiche dal pannello e le ricorda per la prossima visita. */
 function onGraphics(patch: Partial<GraphicsSettings>) {
   if (runtime.value) saveGraphics(runtime.value.setGraphics(patch));
@@ -219,7 +225,7 @@ function exportJson() {
           <label><input type="radio" name="speed" value="1" :checked="s?.speed === 1" @change="onSpeed" /> 1×</label>
           <small>{{ t.speedHint }}</small>
         </fieldset>
-        <label class="select">
+        <label v-if="!isMatch" class="select">
           <span>{{ t.technique }}</span>
           <select data-testid="technique-mode" :value="s?.techniqueMode ?? 'auto'" :disabled="!runtime?.sim" aria-describedby="technique-hint" @change="onTechnique">
             <option v-for="mode in TECHNIQUE_MODES" :key="mode" :value="mode">{{ t.techniqueModes[mode] }}</option>
@@ -232,9 +238,18 @@ function exportJson() {
         <button type="button" class="secondary" :disabled="!runtime?.sim" @click="exportJson">{{ t.export }}</button>
       </section>
 
+      <MatchPanel
+        v-if="s"
+        :mode="s.mode"
+        :match="s.match"
+        :disabled="!runtime?.sim"
+        @mode="runtime?.setMode($event)"
+        @change="applyMatch"
+      />
+
       <section aria-labelledby="team-title" class="team">
         <h2 id="team-title">{{ t.team }}</h2>
-        <div class="count">
+        <div v-if="!isMatch" class="count">
           <label for="player-count">{{ t.playerCount }}</label>
           <div class="count-row">
             <button type="button" class="secondary" data-testid="btn-fewer" :aria-label="t.fewer" :disabled="!runtime?.sim || (s?.playerCount ?? 1) <= MIN_PLAYERS" @click="stepCount(-1)">−</button>
@@ -266,10 +281,10 @@ function exportJson() {
           </select>
           <small id="selected-hint">{{ t.selectedPlayerHint }}</small>
         </label>
-        <p v-if="(s?.playerCount ?? 1) > 1" class="hint">{{ t.teamLegend }}</p>
+        <p v-if="!isMatch && (s?.playerCount ?? 1) > 1" class="hint">{{ t.teamLegend }}</p>
       </section>
 
-      <section v-if="(s?.playerCount ?? 1) > 1" aria-labelledby="team-hud-title" class="hud team-hud">
+      <section v-if="!isMatch && (s?.playerCount ?? 1) > 1" aria-labelledby="team-hud-title" class="hud team-hud">
         <h2 id="team-hud-title">{{ t.teamHud }}</h2>
         <dl aria-live="off">
           <dt>{{ t.formationRadius }}</dt>
@@ -342,10 +357,10 @@ function exportJson() {
           </label>
           <button type="button" class="secondary" data-testid="loco-stop" @click="stopManual">{{ t.stop }}</button>
         </div>
-        <button type="button" class="secondary" data-testid="btn-force-unreachable" :disabled="s?.state !== 'running' && s?.state !== 'paused'" :aria-describedby="'force-hint'" @click="runtime?.forceUnreachable()">
+        <button v-if="!isMatch" type="button" class="secondary" data-testid="btn-force-unreachable" :disabled="s?.state !== 'running' && s?.state !== 'paused'" :aria-describedby="'force-hint'" @click="runtime?.forceUnreachable()">
           {{ t.forceUnreachable }}<span v-if="s?.forcedThrowsPending"> ({{ t.forcePending }})</span>
         </button>
-        <small id="force-hint">{{ t.forceUnreachableHint }}</small>
+        <small v-if="!isMatch" id="force-hint">{{ t.forceUnreachableHint }}</small>
         <label class="check">
           <input type="checkbox" data-testid="chk-follow" :checked="s?.followCamera" @change="runtime?.setFollowCamera(($event.target as HTMLInputElement).checked)" /> {{ t.followCamera }}
         </label>

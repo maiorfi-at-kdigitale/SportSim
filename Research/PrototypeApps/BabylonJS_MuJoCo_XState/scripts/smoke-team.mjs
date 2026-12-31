@@ -9,7 +9,7 @@ import { chromium } from 'playwright';
 const OUT = new URL('../validation/', import.meta.url);
 mkdirSync(OUT, { recursive: true });
 const PORT = 4175;
-const URL_APP = `http://127.0.0.1:${PORT}/`;
+const URL_APP = `http://127.0.0.1:${PORT}/?modo=allenamento`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const server = spawn(new URL('../node_modules/.bin/vite', import.meta.url).pathname, ['preview', '--port', String(PORT), '--strictPort'], {

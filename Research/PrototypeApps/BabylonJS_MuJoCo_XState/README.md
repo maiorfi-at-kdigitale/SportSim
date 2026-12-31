@@ -1,5 +1,10 @@
 # Prototipo: corsa, inseguimento, palleggio, bagher e passaggi in squadra (Babylon.js + MuJoCo + XState)
 
+> **Partita (KDP-80/81)**: all'avvio l'app mostra il campo completo con rete elastica e due squadre
+> (1–6 uomini per lato), con al massimo tre tocchi, alzata e schiacciata, altezza e tensione della
+> rete regolabili. L'allenamento descritto qui sotto resta disponibile come seconda modalità.
+> Dettagli e limiti: [`PARTITA.md`](PARTITA.md).
+
 > **Squadra in cerchio e passaggi casuali (KDP-67/68)**: il numero di uomini si cambia
 > dall'interfaccia (1–6, anche durante l'esecuzione). Gli uomini stanno su un cerchio di
 > circonferenza ≈ 5 m × N rivolti verso il centro e si passano **un solo pallone fisico**: a ogni
@@ -73,6 +78,7 @@ npm run dev            # http://127.0.0.1:5174
 | `npm run smoke:gait` | smoke del passo in Chromium reale: attesa reattiva, camminata laterale a 4 km/h, ri-orientamento, corsa con volo, frenata e ritorno in attesa (HUD e screenshot laterali) → `validation/smoke-gait.json` + `screenshot-attesa-reattiva.png`, `screenshot-camminata-laterale.png`, `screenshot-riorientamento.png`, `screenshot-corsa-volo.png`, `screenshot-frenata.png`, `screenshot-ritorno-attesa.png` |
 | `npm run filmstrip` | 12 fotogrammi laterali (33 ms) della corsa a regime nell'app reale, da confrontare con il video di riferimento → `validation/filmstrip-corsa.png` (+ `.json`; opzioni `FILMSTRIP_SPEED`, `FILMSTRIP_FRAMES`, `FILMSTRIP_STEP_MS`, `FILMSTRIP_NAME`) |
 | `npm run smoke:team` | smoke test della squadra in Chromium reale (porta 4175): numero di uomini da tastiera e pulsanti, valori non validi, uomo selezionato, cambi di N in esecuzione e in pausa, passaggi nel MuJoCo del browser, reset → `validation/smoke-team.json` + screenshot `screenshot-squadra-*.png` |
+| `npm run smoke:match` | smoke della partita in Chromium reale (porta 4178) → `validation/smoke-match.json` + `screenshot-partita-*.png` |
 | `npm run gpu-load` | fotogrammi, draw call, pixel e tempo del processo GPU a scena ferma e in corsa → `validation/gpu-load-dopo.json` (prima `npm run build`) |
 | `npm run profile` | profilazione del frame (fisica, HUD, render, draw call) in Chromium → `validation/profile-swiftshader.json`; analisi in [`../PROFILAZIONE_FRAME_RATE.md`](../PROFILAZIONE_FRAME_RATE.md) |
 

@@ -107,3 +107,9 @@ select:focus-visible { outline: 3px solid #f08c00; outline-offset: 2px; }
 .graphics .field select:disabled { color: #6c757d; background: #e9ecef; }
 .graphics .field input[type='color'] { width: 4rem; height: 2.25rem; padding: 0.1rem; border: 1px solid #868e96; border-radius: 6px; background: #fff; }
 .graphics .field:has(> input:disabled, > select:disabled, > label > input:disabled) > label { color: #6c757d; }
+.match fieldset label { display: block; margin-right: 0; }
+.match .field { display: block; margin-top: 0.5rem; }
+.match .field span { display: block; font-weight: 600; font-size: 0.88rem; }
+.match .field input { width: 100%; font: inherit; }
+.match > small { display: block; color: #495057; font-size: 0.8rem; margin-bottom: 0.3rem; }
+.match dl { margin-top: 0.5rem; }

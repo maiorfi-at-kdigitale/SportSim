@@ -31,6 +31,8 @@ import '@babylonjs/core/Engines/AbstractEngine/abstractEngine.timeQuery';
 import '@babylonjs/core/Engines/Extensions/engine.query';
 import type { PhysicsEngine } from '../physics/engine';
 import { AthleteMesh } from './athleteMesh';
+import { CourtView } from './courtView';
+import type { ElasticNet } from '../sim/net';
 import { playerColor } from './playerColors';
 import { DEFAULT_GRAPHICS, type GraphicsKey, type GraphicsSettings } from './graphicsSettings';
 import { PostEffects } from './postEffects';
@@ -195,6 +197,9 @@ export class SceneView {
   private floor!: Mesh;
   private floorMaterial!: StandardMaterial;
   private courtLines!: Mesh;
+  /** Campo di gara con rete: presente solo nella partita. */
+  private court: CourtView | null = null;
+  private kit: (id: number) => { color: string; number: number } = (id) => ({ color: playerColor(id), number: id });
   private readonly athletes: AthleteMesh[] = [];
   /** Palloni (attivo e a terra): posa copiata dal geom corrispondente. */
   private readonly ballMeshes: { id: number; mesh: Mesh }[] = [];
@@ -340,9 +345,7 @@ export class SceneView {
     this.camera.fov = (g.cameraFov * Math.PI) / 180;
     this.camera.maxZ = g.viewDistance;
     this.floor.setEnabled(g.showFloor);
-    this.courtLines.setEnabled(g.showCourtLines);
-    for (const mesh of this.fixedGuides) mesh.setEnabled(g.showGuides);
-    this.targetRings.setEnabled(g.showTargetRings);
+    this.applyCourtVisibility();
     this.ballMarker.setEnabled(g.showBallMarker);
     for (const a of this.athletes) a.mesh.setEnabled(g.showPlayers);
 
@@ -539,6 +542,37 @@ export class SceneView {
     this.setSkeletonVisible(this.skeletonVisible);
   }
 
+  /**
+   * Passa alla vista di partita (campo, rete, maglie per squadra, inquadratura laterale) o torna a quella
+   * di allenamento. `kit` definisce colore e numero di maglia di ogni uomo.
+   */
+  setCourt(net: ElasticNet | null, kit?: (id: number) => { color: string; number: number }): void {
+    this.court?.dispose();
+    this.court = net ? new CourtView(this.scene, this.root, net) : null;
+    this.kit = kit ?? ((id) => ({ color: playerColor(id), number: id }));
+    this.rebuildBodies();
+    this.applyMaterials();
+    this.applyShadows();
+    for (const a of this.athletes) a.mesh.setEnabled(this.graphics.showPlayers);
+    this.applyCourtVisibility();
+    if (net) this.frameCourt();
+    this.invalidate();
+  }
+
+  /** In partita le guide dell'allenamento (asse, anelli, righe parziali) non servono. */
+  private applyCourtVisibility(): void {
+    const g = this.graphics;
+    this.courtLines.setEnabled(g.showCourtLines && !this.court);
+    for (const mesh of this.fixedGuides) mesh.setEnabled(g.showGuides && !this.court);
+    this.targetRings.setEnabled(g.showTargetRings && !this.court);
+  }
+
+  /** Vista di lato dell'intero campo. */
+  frameCourt(): void {
+    this.followAthlete = false;
+    this.setCameraView({ x: 5, y: -19, z: 9.5 }, { x: 0, y: 0, z: 1.4 });
+  }
+
   /** Solver attualmente disegnato. */
   get drawnEngine(): PhysicsEngine {
     return this.engine;
@@ -583,7 +617,7 @@ export class SceneView {
   private buildBodies(): void {
     this.engine.athletes.forEach((a, i) => {
       const id = Number(/^u(\d+)_/.exec(a.prefix)?.[1] ?? 1);
-      const athlete = new AthleteMesh(this.scene, this.root, this.engine, i, { color: playerColor(id), number: id }, this.graphics);
+      const athlete = new AthleteMesh(this.scene, this.root, this.engine, i, this.kit(id), this.graphics);
       this.athletes.push(athlete);
     });
     const m = this.engine.model;
@@ -968,6 +1002,7 @@ export class SceneView {
     const xpos = dv.f64('geom_xpos');
     const xmat = dv.f64('geom_xmat');
     for (const a of this.athletes) a.update(xpos, xmat);
+    this.court?.update();
     this.updateBlobs();
     for (const { id, mesh } of this.ballMeshes) {
       mesh.position.set(xpos[id * 3], xpos[id * 3 + 1], xpos[id * 3 + 2]);

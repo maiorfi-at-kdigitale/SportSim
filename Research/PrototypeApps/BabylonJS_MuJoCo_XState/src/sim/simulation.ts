@@ -284,6 +284,7 @@ const HANDLING: readonly (JugglePhase | null)[] = ['contact', 'push', 'release',
 export interface SimulationOptions {
   /** Numero iniziale di uomini (normalizzato, default 1 = modalità singola). */
   players?: number;
+  totalPlayers?: number;
   /** Seme con cui si estrae la mano di ogni uomo creato. */
   handSeed?: number;
   /** Mani imposte per identità (test e dimostrazioni). */
@@ -308,7 +309,7 @@ export interface SimulationOptions {
  * - la presa è esclusiva: un solo vincolo di presa attivo alla volta, solo per chi gestisce la palla.
  */
 export class Simulation {
-  private engineRef!: PhysicsEngine;
+  protected engineRef!: PhysicsEngine;
   readonly telemetry: Telemetry;
   readonly headReferenceZ: number;
   readonly headReference: Vec3;
@@ -317,11 +318,11 @@ export class Simulation {
   readonly idealOffset: PlanarVector;
   readonly lastContacts: ContactSample[] = [];
   /** Uomini in ordine d'identità (1…N). */
-  private team: Player[] = [];
-  private selected = 0;
-  private timeToCatch = Infinity;
-  private cycle: CycleInProgress | null = null;
-  private lastCycle: CycleMetrics | null = null;
+  protected team: Player[] = [];
+  protected selected = 0;
+  protected timeToCatch = Infinity;
+  protected cycle: CycleInProgress | null = null;
+  protected lastCycle: CycleMetrics | null = null;
   /** Tick in cui la presa o forze esterne risultano attive fuori da contact/push (deve restare 0). */
   flightAssistViolations = 0;
   /** Rilasci forzati per superamento del limite di forza di presa. */
@@ -331,22 +332,22 @@ export class Simulation {
   /** Squadra: tick con più di un uomo in gestione della palla o richieste di presa rifiutate (devono restare 0). */
   exclusivityViolations = 0;
   gripRefusals = 0;
-  private suspendedTicks = 0;
+  protected suspendedTicks = 0;
   /** Tick residui di sospensione del contatto dopo un impatto assistito. */
-  private strikeHold = 0;
+  protected strikeHold = 0;
   /** Generazione (identità) della palla attiva: cresce a ogni nuova palla. */
-  private generation = 1;
-  private lostGeneration = 0;
-  private lastDrift: PlanarVector | null = null;
+  protected generation = 1;
+  protected lostGeneration = 0;
+  protected lastDrift: PlanarVector | null = null;
   /** Generazione per cui è già stato registrato l'arrivo a terra (un evento per palla persa). */
-  private regionsGroundedLogged = 0;
-  private rng: Rng;
-  private readonly fixedRng: boolean;
-  private readonly passSeed: number;
-  private interceptorId: number | null = null;
-  private destinationId: number | null = null;
-  private throwerId: number | null = null;
-  private landing: PlanarVector | null = null;
+  protected regionsGroundedLogged = 0;
+  protected rng: Rng;
+  protected readonly fixedRng: boolean;
+  protected readonly passSeed: number;
+  protected interceptorId: number | null = null;
+  protected destinationId: number | null = null;
+  protected throwerId: number | null = null;
+  protected landing: PlanarVector | null = null;
   passes = 0;
   passesToOthers = 0;
   receivedByDestination = 0;
@@ -354,37 +355,37 @@ export class Simulation {
   readonly receptions: { thrower: number; destination: number | null; receiver: number; tick: number }[] = [];
   /** Scelta del fondamentale: modalità, generatore riproducibile e decisione della ricezione in corso. */
   techniqueMode: TechniqueMode;
-  private techniqueRng: Rng;
-  private setRng: Rng;
-  private flightSetDraw: number | null = null;
+  protected techniqueRng: Rng;
+  protected setRng: Rng;
+  protected flightSetDraw: number | null = null;
   /** Numero casuale del volo corrente (null = non ancora estratto): uno solo per ricezione. */
-  private flightDraw: number | null = null;
-  private choice: (TechniqueChoice & { player: number }) | null = null;
+  protected flightDraw: number | null = null;
+  protected choice: (TechniqueChoice & { player: number }) | null = null;
   /** Destinatario del rilancio in bagher, estratto alla scelta: il piano si orienta prima dell'impatto. */
-  private pendingDestination: number | null = null;
+  protected pendingDestination: number | null = null;
   /** Il pallone sale da un bagher ed è ancora sotto la quota minima del palleggio. */
-  private lowRise = false;
-  private readonly lowRiseEnd: number;
+  protected lowRise = false;
+  protected readonly lowRiseEnd: number;
   readonly techniqueCounts: Record<Technique, number> = { palleggio: 0, bagher: 0, schiacciata: 0 };
-  private spikeRng: Rng = mulberry32(SPIKE_SEED);
+  protected spikeRng: Rng = mulberry32(SPIKE_SEED);
   /** Estrazioni della variabilità del gesto, separate da quelle di alzata e colpo. */
-  private styleRng: Rng = mulberry32(SPIKE_SEED + 1);
-  private handRng: Rng = mulberry32(HAND_SEED);
-  private hands: readonly Handedness[] = [];
+  protected styleRng: Rng = mulberry32(SPIKE_SEED + 1);
+  protected handRng: Rng = mulberry32(HAND_SEED);
+  protected hands: readonly Handedness[] = [];
   /** Alzata in volo (o in esecuzione) destinata alla schiacciata di `spiker`. */
-  private setUp: { spiker: number; def: SpikeDefinition } | null = null;
+  protected setUp: { spiker: number; def: SpikeDefinition } | null = null;
   /** Alzata già decisa da chi sta per giocare in bagher: vale dal suo contatto. */
-  private nextSetUp: { spiker: number; def: SpikeDefinition } | null = null;
+  protected nextSetUp: { spiker: number; def: SpikeDefinition } | null = null;
   /** Schiacciata in preparazione. */
-  private attack: { spiker: number; plan: SpikePlan } | null = null;
+  protected attack: { spiker: number; plan: SpikePlan } | null = null;
   /**
    * Difesa della schiacciata: i due uomini di fronte si avvicinano ai posti `spots`; `player` è il ricevitore
    * designato, `struck` dopo il colpo.
    */
-  private defence: { player: number; struck: boolean; spots: Map<number, PlanarPose> } | null = null;
+  protected defence: { player: number; struck: boolean; spots: Map<number, PlanarPose> } | null = null;
   /** Avvicinamento dei due di fronte, dall'alzata fino a quando il colpo è deciso. */
-  private screen: { spiker: number; spots: Map<number, PlanarPose> } | null = null;
-  private throwerBeforeDig: number | null = null;
+  protected screen: { spiker: number; spots: Map<number, PlanarPose> } | null = null;
+  protected throwerBeforeDig: number | null = null;
   readonly spikes: SpikeRecord[] = [];
   /** Impatti assistiti (colpi di schiacciata e difese) dall'ultimo reset. */
   assistedImpacts = 0;
@@ -392,14 +393,15 @@ export class Simulation {
   rebuilds = 0;
 
   constructor(
-    private readonly mj: MainModule,
+    protected readonly mj: MainModule,
     /** Modello MJCF del singolo atleta (`athlete.xml`): quello di squadra è generato da qui. */
-    private readonly baseXml: string,
+    protected readonly baseXml: string,
     readonly config: SimulationConfig = DEFAULT_CONFIG,
     actor?: Actor<typeof simMachine>,
     options: SimulationOptions = {},
   ) {
-    const n = normalizePlayerCount(options.players ?? 1);
+    // `totalPlayers`: numero esatto già validato dal chiamante (partita: due squadre).
+    const n = options.totalPlayers ?? normalizePlayerCount(options.players ?? 1);
     this.handRng = mulberry32(options.handSeed ?? HAND_SEED);
     this.hands = options.hands ?? [];
     this.passSeed = options.passSeed ?? PASS_SEED;
@@ -429,7 +431,7 @@ export class Simulation {
     for (const p of this.team) p.send({ type: 'LOADED' });
   }
 
-  private createPlayer(
+  protected createPlayer(
     engine: PhysicsEngine,
     id: number,
     actor: Actor<typeof simMachine> | undefined,
@@ -467,7 +469,7 @@ export class Simulation {
     return this.team.length;
   }
 
-  private get sel(): Player {
+  protected get sel(): Player {
     return this.team[this.selected] ?? this.team[0];
   }
 
@@ -581,11 +583,11 @@ export class Simulation {
   }
 
   /** Quota nominale del centro del pallone all'impatto in bagher (piano orizzontale) [m]. */
-  private get bagherHeight(): number {
+  protected get bagherHeight(): number {
     return bagherContactHeight(this.config);
   }
 
-  private byId(id: number | null): Player | undefined {
+  protected byId(id: number | null): Player | undefined {
     return id === null ? undefined : this.team.find((p) => p.id === id);
   }
 
@@ -596,7 +598,7 @@ export class Simulation {
     return v > 0 && v <= stroke.maxReleaseSpeed;
   }
 
-  private sendAll(e: Parameters<Player['send']>[0]): void {
+  protected sendAll(e: Parameters<Player['send']>[0]): void {
     for (const p of this.team) p.send(e);
   }
 
@@ -619,7 +621,7 @@ export class Simulation {
   }
 
   /** Giunti del root e braccia a riposo per collocare gli uomini nelle pose `poses` (modello di squadra). */
-  private placementJoints(players: readonly Player[], poses: readonly PlanarPose[]): Record<string, number> {
+  protected placementJoints(players: readonly Player[], poses: readonly PlanarPose[]): Record<string, number> {
     const out: Record<string, number> = {};
     players.forEach((p, i) => {
       const pr = p.prefix;
@@ -631,7 +633,7 @@ export class Simulation {
     return out;
   }
 
-  private resetPhysics(): void {
+  protected resetPhysics(): void {
     const e = this.engineRef;
     const n = this.team.length;
     this.rng = this.fixedRng ? this.rng : mulberry32(this.passSeed);
@@ -771,7 +773,7 @@ export class Simulation {
     return n;
   }
 
-  private recordBallEvent(event: BallEvent['event'], reason?: string, extra: Partial<BallEvent> = {}): void {
+  protected recordBallEvent(event: BallEvent['event'], reason?: string, extra: Partial<BallEvent> = {}): void {
     this.telemetry.ballEvents.push({
       tick: this.engineRef.tick,
       time: this.engineRef.time,
@@ -784,7 +786,7 @@ export class Simulation {
   }
 
   /** Palla persa (una volta per generazione): presa e forze disattivate, ciclo in corso abbandonato. */
-  private onBallLost(reason: LossReason): void {
+  protected onBallLost(reason: LossReason): void {
     const e = this.engineRef;
     e.setGrip(false);
     e.setBallExternalForce({ x: 0, y: 0, z: 0 });
@@ -803,7 +805,7 @@ export class Simulation {
   }
 
   /** Palla persa per un uomo: il suo controllore abbandona piano di presa e riferimenti del ciclo. */
-  private onPlayerLost(p: Player): void {
+  protected onPlayerLost(p: Player): void {
     p.controller.abandonBall();
     if (p.armSolver) p.armSolver.gripLoad = { x: 0, y: 0, z: 0 };
     p.graspDisturbance = { x: 0, y: 0, z: 0 };
@@ -819,7 +821,7 @@ export class Simulation {
    * dura `respawnFallTime`. Modalità singola: sopra il punto ideale corrente dell'atleta; squadra: sopra
    * il punto di ricezione in formazione di un destinatario estratto. Atleti, tempo globale e storico non cambiano.
    */
-  private respawnBall(): void {
+  protected respawnBall(): void {
     // Caduta di `respawnFallTime` fino alla quota di contatto (in salto: più alta della presa da fermi).
     const t = this.config.ball.respawnFallTime;
     const z = palleggioContactHeight(this.config.palleggio, this.config.gravity) + 0.5 * this.config.gravity * t * t;
@@ -853,7 +855,7 @@ export class Simulation {
   }
 
   /** Indice dell'uomo che gestisce la palla (fasi contact/push/release), -1 se nessuno. */
-  private handlerIndex(): number {
+  protected handlerIndex(): number {
     const e = this.engineRef;
     const holder = e.gripHolder;
     if (holder >= 0) return holder;
@@ -874,7 +876,7 @@ export class Simulation {
   }
 
   /** Annulla la scelta in corso senza perdere il numero casuale del volo (es. cambio di ricevitore). */
-  private releaseChoice(): void {
+  protected releaseChoice(): void {
     const pl = this.byId(this.choice?.player ?? null);
     if (pl) {
       pl.technique = 'palleggio';
@@ -885,7 +887,7 @@ export class Simulation {
   }
 
   /** Fine della ricezione (contatto, palla persa o nuova): il prossimo volo avrà una nuova estrazione. */
-  private clearChoice(): void {
+  protected clearChoice(): void {
     for (const p of this.team) p.technique = 'palleggio';
     this.choice = null;
     this.pendingDestination = null;
@@ -894,7 +896,7 @@ export class Simulation {
   }
 
   /** Annulla alzata, attacco e difesa in corso. */
-  private clearAttack(): void {
+  protected clearAttack(): void {
     const attacker = this.byId(this.attack?.spiker ?? null);
     if (attacker) {
       attacker.controller.spikePlan = null;
@@ -908,7 +910,7 @@ export class Simulation {
   }
 
   /** Fine del tentativo di difesa (riuscito o no): chi si era avvicinato torna al proprio posto. */
-  private releaseDefence(): void {
+  protected releaseDefence(): void {
     for (const id of (this.defence?.spots ?? this.screen?.spots)?.keys() ?? []) {
       const pl = this.byId(id);
       if (!pl) continue;
@@ -925,7 +927,7 @@ export class Simulation {
    * L'alzata è partita: i due uomini di fronte a chi schiaccerà si avvicinano, ai due lati del suo sguardo,
    * senza aspettare il colpo.
    */
-  private approachSpiker(spiker: Player): void {
+  protected approachSpiker(spiker: Player): void {
     const cfg = this.config;
     const home = this.attackHome(spiker);
     const others = this.team.filter((q) => q !== spiker).map((q) => ({ id: q.id, ...this.attackHome(q) }));
@@ -944,7 +946,7 @@ export class Simulation {
    * Posa da cui parte la rincorsa: il posto in formazione o, da soli, un punto fisso appena dietro il
    * centro del campo (senza, ogni schiacciata porterebbe il giocatore più avanti, fino al bordo).
    */
-  private attackHome(pl: Player): PlanarPose {
+  protected attackHome(pl: Player): PlanarPose {
     if (this.team.length > 1) return formationSlots(this.team.length)[this.team.indexOf(pl)];
     return SINGLE_ATTACK_HOME;
   }
@@ -954,7 +956,7 @@ export class Simulation {
    * di rado, sulla verticale di chi alza) con un apice che lascia il tempo di rincorsa e salto. Imposta
    * bersaglio e quota del rilancio del controllore di `setter`; restituisce il destinatario.
    */
-  private planSetUp(setter: Player, destination: number): number {
+  protected planSetUp(setter: Player, destination: number): number {
     setter.controller.throwSetUp = null;
     const cfg = this.config;
     if (this.techniqueMode === 'palleggio' || this.techniqueMode === 'bagher') return destination;
@@ -974,13 +976,13 @@ export class Simulation {
   }
 
   /** Distanza a cui l'alzata colloca la palla: con due uomini il cerchio non lascia tutta la rincorsa. */
-  private attackAhead(): number {
+  protected attackAhead(): number {
     const full = SPIKE.params.approach.distance;
     return this.team.length > 1 ? Math.min(full, 2 * formationRadius(this.team.length) - 1.5) : full;
   }
 
   /** Punto di stacco: arretrato rispetto all'impatto di quanto si avanza in volo. */
-  private takeoffPoint(body: PlanarPose, standing: boolean, def: SpikeDefinition): PlanarVector {
+  protected takeoffPoint(body: PlanarPose, standing: boolean, def: SpikeDefinition): PlanarVector {
     const back = standing ? 0 : def.params.approach.leapSpeed * (def.params.timing.airTime / 2);
     const course = body.yaw + def.params.style.approachAngle;
     return { x: body.x - back * Math.cos(course), y: body.y - back * Math.sin(course) };
@@ -990,7 +992,7 @@ export class Simulation {
    * Limiti della rincorsa: si corre solo verso dove si guarda (o quasi); per arretrare o spostarsi di lato
    * si cammina senza voltarsi, altrimenti allo stacco il corpo sarebbe ancora girato.
    */
-  private attackLimits(from: PlanarPose, to: PlanarPose) {
+  protected attackLimits(from: PlanarPose, to: PlanarPose) {
     const { run, receive } = this.config.locomotion.policies;
     const d = Math.hypot(to.x - from.x, to.y - from.y);
     const off = Math.abs(wrapAngle(Math.atan2(to.y - from.y, to.x - from.x) - to.yaw));
@@ -1001,7 +1003,7 @@ export class Simulation {
    * Il destinatario dell'alzata prepara la schiacciata se la palla arriva alla quota d'impatto lasciando
    * il tempo di rincorsa, piegata e salita; altrimenti la ricezione torna ordinaria.
    */
-  private tryAttack(pl: Player, p: Vec3, v: Vec3): boolean {
+  protected tryAttack(pl: Player, p: Vec3, v: Vec3): boolean {
     const cfg = this.config;
     const g = cfg.gravity;
     const def = this.setUp!.def;
@@ -1059,7 +1061,7 @@ export class Simulation {
    * I due uomini di fronte vedono l'attacco: si avvicinano (il primo sulla direzione del colpo, l'altro a
    * coprire) e preparano il bagher sulla traiettoria attesa.
    */
-  private prepareDefence(receivers: readonly { id: number; x: number; y: number }[], plan: SpikePlan): void {
+  protected prepareDefence(receivers: readonly { id: number; x: number; y: number }[], plan: SpikePlan): void {
     // Riceve chi dei due ha meno strada fino al punto in cui il colpo è atteso; l'altro copre.
     const expected = defenceSpots(plan.contact, plan.yaw, plan.shot, receivers, this.config.gravity, SPIKE)[0];
     const way = (id: number) => {
@@ -1087,7 +1089,7 @@ export class Simulation {
    * Il difensore atteso si posiziona con la geometria reale del suo piano: il pallone, dopo il colpo, vola
    * troppo poco per correggersi.
    */
-  private aimDefender(plan: SpikePlan): void {
+  protected aimDefender(plan: SpikePlan): void {
     const d = this.defence!;
     const pl = this.byId(d.player)!;
     const platform = pl.controller.bagherPlan;
@@ -1104,7 +1106,7 @@ export class Simulation {
   }
 
   /** A colpo partito riceve chi, dei due, è più vicino a dove il pallone scende davvero al piano del bagher. */
-  private closestDefender(p: Vec3, v: Vec3): number {
+  protected closestDefender(p: Vec3, v: Vec3): number {
     const d = this.defence!;
     const t = descendingRootTime(p.z, v.z, this.bagherHeight, this.config.gravity);
     if (!Number.isFinite(t)) return d.player;
@@ -1120,7 +1122,7 @@ export class Simulation {
    * verso `to.yaw`; correndo bisogna prima voltarsi e poi riorientarsi. Si corre solo se camminando non si
    * arriva in tempo e la corsa, rotazioni comprese, è davvero più rapida.
    */
-  private travel(pl: Player, to: PlanarPose, time: number, arriveRadius = this.config.locomotion.arriveRadius): { intent: MotionIntent; run: boolean } {
+  protected travel(pl: Player, to: PlanarPose, time: number, arriveRadius = this.config.locomotion.arriveRadius): { intent: MotionIntent; run: boolean } {
     const { run, receive } = this.config.locomotion.policies;
     const ref = pl.motion.reference;
     const d = Math.hypot(to.x - ref.x, to.y - ref.y);
@@ -1137,7 +1139,7 @@ export class Simulation {
   }
 
   /** Aggiorna istante e punto d'impatto dell'attacco dal pallone reale, fino all'inizio del colpo. */
-  private updateAttack(p: Vec3, v: Vec3): void {
+  protected updateAttack(p: Vec3, v: Vec3): void {
     const a = this.attack;
     if (!a) return;
     const e = this.engineRef;
@@ -1168,7 +1170,7 @@ export class Simulation {
    * Tempo all'impatto per la statechart. A braccio caricato è aumentato della differenza fra il colpo più
    * lento e quello estratto: un braccio più veloce parte più tardi e arriva nello stesso istante.
    */
-  private timeToSpike(phase: JugglePhase): number {
+  protected timeToSpike(phase: JugglePhase): number {
     const { plan } = this.attack!;
     const t = plan.time - this.engineRef.time;
     // Le soglie della statechart sono quelle di riferimento: si compensano le differenze di questa esecuzione.
@@ -1180,7 +1182,7 @@ export class Simulation {
   }
 
   /** Contatto reale della mano: la legge d'impatto assegna l'uscita (impatto assistito). */
-  private strikeSpike(pl: Player, p: Vec3): void {
+  protected strikeSpike(pl: Player, p: Vec3): void {
     const a = this.attack;
     if (!a) return;
     const e = this.engineRef;
@@ -1220,7 +1222,7 @@ export class Simulation {
     this.recordBallEvent('spike', plan.standing ? 'standing' : 'approach', { player: pl.id, destination: plan.target ?? undefined });
   }
 
-  private lastHand: { player: number; time: number; p: Vec3 } | null = null;
+  protected lastHand: { player: number; time: number; p: Vec3 } | null = null;
 
   /** Imposta la modalità di scelta del fondamentale (dalla ricezione successiva). */
   setTechniqueMode(mode: TechniqueMode): void {
@@ -1232,7 +1234,7 @@ export class Simulation {
    * è noto. Se il ricevitore cambia prima di prepararsi si rivaluta la traiettoria per il nuovo uomo con lo
    * stesso numero casuale. Aggiorna poi il piano degli avambracci finché il colpo non è partito.
    */
-  private updateTechnique(p: Vec3, v: Vec3, poses: PlanarPose[], receiver: number, handler: number): void {
+  protected updateTechnique(p: Vec3, v: Vec3, poses: PlanarPose[], receiver: number, handler: number): void {
     const cfg = this.config;
     const e = this.engineRef;
     if (handler >= 0 || receiver < 0 || this.lostGeneration === this.generation) return;
@@ -1288,7 +1290,7 @@ export class Simulation {
   }
 
   /** Traiettoria ed eseguibilità dei due fondamentali per il ricevitore (con i limiti della corsa). */
-  private receptionFeatures(pl: Player, p: Vec3, v: Vec3, pose: PlanarPose) {
+  protected receptionFeatures(pl: Player, p: Vec3, v: Vec3, pose: PlanarPose) {
     const cfg = this.config;
     const g = cfg.gravity;
     const height = palleggioContactHeight(cfg.palleggio, g);
@@ -1322,7 +1324,7 @@ export class Simulation {
   }
 
   /** Tempo all'impatto sul piano se il corpo può arrivarci camminando a braccia unite; altrimenti Infinity. */
-  private timeToPlatform(pl: Player): number {
+  protected timeToPlatform(pl: Player): number {
     const plan = pl.technique === 'bagher' ? pl.controller.bagherPlan : null;
     if (!plan) return Infinity;
     const t = plan.time - this.engineRef.time;
@@ -1347,7 +1349,7 @@ export class Simulation {
    * spareggio deterministico e isteresi; non cambia più quando il ricevitore corrente ha già le
    * braccia in ricezione. Con la palla in mano il ricevitore è chi la gestisce.
    */
-  private updateInterceptor(p: Vec3, v: Vec3, handler: number): void {
+  protected updateInterceptor(p: Vec3, v: Vec3, handler: number): void {
     const cfg = this.config;
     if (this.lostGeneration === this.generation) {
       this.interceptorId = null;
@@ -1384,7 +1386,7 @@ export class Simulation {
    * Rincorsa: si attende (arretrando se serve) e poi si corre in modo da passare sul punto di stacco,
    * ancora in velocità, quando il salto deve partire.
    */
-  private runUp(pl: Player, plan: SpikePlan, phase: JugglePhase): MotionIntent {
+  protected runUp(pl: Player, plan: SpikePlan, phase: JugglePhase): MotionIntent {
     const cfg = this.config;
     const t = plan.def.params.timing;
     const at = plan.takeoff;
@@ -1426,7 +1428,7 @@ export class Simulation {
    * Parabola del salto: in volo il bacino avanza a velocità costante verso il punto d'impatto e oltre, e
    * all'atterraggio frena. Resta valida anche se l'attacco viene annullato a mezz'aria.
    */
-  private leapMotion(pl: Player, phase: JugglePhase): { intent: MotionIntent; limits: MotionLimits } | null {
+  protected leapMotion(pl: Player, phase: JugglePhase): { intent: MotionIntent; limits: MotionLimits } | null {
     const c = pl.controller;
     const stage = c.jumpStage;
     const attack = this.attack?.spiker === pl.id ? this.attack.plan : null;
@@ -1835,7 +1837,7 @@ export class Simulation {
     return this.state === 'running';
   }
 
-  private finishTickTiming(t0: number): void {
+  protected finishTickTiming(t0: number): void {
     this.telemetry.tickDurationsMs.push(now() - t0);
   }
 
@@ -1843,7 +1845,7 @@ export class Simulation {
    * Metriche del ciclo «contatto → volo → contatto successivo» (di chiunque). Nella modalità singola
    * lanciatore, ricevitore e uomo che gestisce la palla coincidono.
    */
-  private trackCycle(
+  protected trackCycle(
     phases: JugglePhase[],
     catcher: number,
     grip: boolean,
@@ -1928,7 +1930,7 @@ export class Simulation {
     }
   }
 
-  private closeCycle(endTick: number, lost: boolean, horizontalError?: number, pose?: PlanarPose, receiver?: number): void {
+  protected closeCycle(endTick: number, lost: boolean, horizontalError?: number, pose?: PlanarPose, receiver?: number): void {
     const c = this.cycle;
     if (!c || !Number.isFinite(c.apex)) return;
     const dt = this.config.dt;
