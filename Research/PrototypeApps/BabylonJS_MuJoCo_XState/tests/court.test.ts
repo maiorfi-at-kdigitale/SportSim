@@ -22,43 +22,44 @@ describe('campo e schieramento', () => {
     expect([NET.width, NET.depth, NET.mesh, NET.antennaLength, NET.antennaAbove, NET.stripe]).toEqual([9.5, 1, 0.1, 1.8, 0.8, 0.1]);
   });
 
-  it.each([1, 2, 3, 4, 5, 6])('%i uomini per lato nella propria metà, sul cerchio del raggio estratto', (n) => {
+  it.each([1, 2, 3, 4, 5, 6])('%i uomini per lato: seconda linea (3–9 m) coperta in modo uniforme', (n) => {
     for (const side of [0, 1] as const) {
-      const slots = sideSlots(n, side, 5.5);
+      const slots = sideSlots(n, side);
       expect(slots).toHaveLength(n);
       const sign = side === 0 ? -1 : 1;
-      for (const p of slots) {
-        expect(sign * p.x).toBeGreaterThan(0);
+      const back = n >= 3 ? slots.slice(1) : slots;
+      for (const p of back) {
+        expect(sign * p.x).toBeGreaterThanOrEqual(3);
+        expect(sign * p.x).toBeLessThanOrEqual(9);
         expect(Math.abs(p.y)).toBeLessThanOrEqual(COURT.halfWidth);
+        // rivolti alla rete
+        expect(Math.cos(p.yaw)).toBeCloseTo(-sign, 9);
       }
-      const arc = n >= 3 ? slots.slice(1) : slots;
-      for (const p of arc) {
-        expect(Math.hypot(p.x, p.y)).toBeCloseTo(5.5, 9);
-        // rivolti al centro del campo
-        expect(Math.cos(p.yaw - Math.atan2(-p.y, -p.x))).toBeCloseTo(1, 9);
-      }
+      // baricentro al centro della seconda linea (entro 1 m) e simmetria laterale
+      expect(Math.abs(back.reduce((a, p) => a + Math.abs(p.x), 0) / back.length - 6)).toBeLessThanOrEqual(1);
+      expect(back.reduce((a, p) => a + p.y, 0)).toBeCloseTo(0, 9);
     }
   });
 
   it('con almeno 3 uomini uno alza a 1 m dalla rete, spalle alla rete', () => {
-    const [a] = sideSlots(3, 0, 5);
-    const [b] = sideSlots(3, 1, 6);
+    const [a] = sideSlots(3, 0);
+    const [b] = sideSlots(3, 1);
     expect([a.x, a.y, b.x, b.y]).toEqual([-1, 0, 1, 0]);
     expect(Math.cos(a.yaw)).toBeCloseTo(-1);
     expect(Math.cos(b.yaw)).toBeCloseTo(1);
-    expect(Math.abs(sideSlots(2, 0, 5)[0].x)).toBeGreaterThan(2);
+    expect(Math.abs(sideSlots(2, 0)[0].x)).toBeGreaterThan(2);
   });
 });
 
 describe('traiettorie', () => {
-  it('alzata: apice fra 3 e 4 m (media 3,5) dentro il rettangolo della propria metà campo', () => {
+  it('alzata: apice alto fra 5 e 6 m (media 5,5) dentro il rettangolo della propria metà campo', () => {
     const rng = mulberry32(1);
     let apex = 0;
     let depth = 0;
     for (let i = 0; i < 4000; i++) {
       const s = drawSet(0, rng);
-      expect(s.apex).toBeGreaterThanOrEqual(3);
-      expect(s.apex).toBeLessThanOrEqual(4);
+      expect(s.apex).toBeGreaterThanOrEqual(5);
+      expect(s.apex).toBeLessThanOrEqual(6);
       expect(s.depth).toBeGreaterThanOrEqual(0);
       expect(s.depth).toBeLessThanOrEqual(4);
       expect(s.x).toBeLessThan(0);
@@ -67,7 +68,7 @@ describe('traiettorie', () => {
       apex += s.apex / 4000;
       depth += s.depth / 4000;
     }
-    expect(apex).toBeCloseTo(3.5, 1);
+    expect(apex).toBeCloseTo(5.5, 1);
     expect(depth).toBeCloseTo(2, 1);
   });
 

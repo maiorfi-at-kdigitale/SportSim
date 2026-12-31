@@ -44,6 +44,8 @@ export interface ContactObservation {
   handBallBy?: number[];
   /** Contatti tra il piano degli avambracci (bagher) e il pallone, per atleta. */
   platformBallBy?: number[];
+  /** Contatti di una qualunque parte del corpo (mani, palmi, avambracci, busto…) con il pallone, per atleta. */
+  bodyBallBy?: number[];
   ballFloor: boolean;
   /** Forza totale (mondo) esercitata dalle mani sul pallone [N]. */
   handForceOnBall: Vec3;
@@ -62,6 +64,8 @@ export interface AthleteBinding {
   grip: { eqId: number; tendonId: number };
   /** Piani degli avambracci (sinistro, destro) attivi solo nel bagher. */
   platformGeomIds: readonly number[];
+  /** Superfici dei palmi (sinistro, destro), attive solo durante un colpo di partita. */
+  palmGeomIds: readonly number[];
   headTopSiteId: number;
   rootBodyId: number;
 }
@@ -184,13 +188,15 @@ export class PhysicsEngine {
       for (let b = 1; b < m.nbody; b++) for (let a = b; a > 0; a = parent[a]) if (a === rootBodyId) this.bodyAthlete[b] = index;
       const hands = [this.requireId(MJOBJ_GEOM, `${prefix}g_mano_sx`), this.requireId(MJOBJ_GEOM, `${prefix}g_mano_dx`)];
       const platforms = [this.requireId(MJOBJ_GEOM, `${prefix}g_piano_sx`), this.requireId(MJOBJ_GEOM, `${prefix}g_piano_dx`)];
+      const palms = [this.requireId(MJOBJ_GEOM, `${prefix}g_palmo_sx`), this.requireId(MJOBJ_GEOM, `${prefix}g_palmo_dx`)];
       for (const h of hands) this.handAthlete.set(h, index);
-      for (const h of platforms) this.platformAthlete.set(h, index);
+      for (const h of [...platforms, ...palms]) this.platformAthlete.set(h, index);
       return {
         index,
         prefix,
         handGeomIds: new Set(hands),
         platformGeomIds: platforms,
+        palmGeomIds: palms,
         grip: { eqId: this.requireId(MJOBJ_EQUALITY, `${prefix}presa`), tendonId: this.requireId(MJOBJ_TENDON, `${prefix}t_presa`) },
         headTopSiteId: this.requireId(MJOBJ_SITE, `${prefix}sommita_testa`),
         rootBodyId,
@@ -292,7 +298,10 @@ export class PhysicsEngine {
     for (const s of this.groundSlots) gravcomp[s.bodyId] = 1;
     this.groundActive = [];
     this.setBallLoose(false);
-    this.athletes?.forEach((_, i) => this.setPlatform(false, i));
+    this.athletes?.forEach((_, i) => {
+      this.setPlatform(false, i);
+      this.setPalm(false, false, i);
+    });
     if (ballHeight !== undefined) this.dv.f64('qpos')[this.ballQposAdr + 2] = ballHeight;
     if (ballX !== undefined) this.dv.f64('qpos')[this.ballQposAdr] = ballX;
     if (ballY !== undefined) this.dv.f64('qpos')[this.ballQposAdr + 1] = ballY;
@@ -525,9 +534,19 @@ export class PhysicsEngine {
     this.mv.i32('geom_conaffinity')[this.ballGeomId] = platforms ? PLATFORM_CONTYPE : 0;
   }
 
-  /** Partita: il pallone non urta i corpi degli atleti, i colpi sono impatti assistiti. */
-  muteBallContacts(): void {
-    this.mv.i32('geom_conaffinity')[this.ballGeomId] = 0;
+  /** Attiva le superfici dei palmi (sinistro, destro) dell'atleta `who`. */
+  setPalm(left: boolean, right: boolean, who = 0): void {
+    const contype = this.mv.i32('geom_contype');
+    const [l, r] = this.athletes[who].palmGeomIds;
+    contype[l] = left ? PLATFORM_CONTYPE : 0;
+    contype[r] = right ? PLATFORM_CONTYPE : 0;
+  }
+
+  /** Normale della superficie del palmo (0 sinistro, 1 destro) nel mondo: asse −x del geom. */
+  palmNormal(who: number, hand: 0 | 1): [number, number, number] {
+    const m = this.dv.f64('geom_xmat');
+    const o = this.athletes[who].palmGeomIds[hand] * 9;
+    return [-m[o], -m[o + 3], -m[o + 6]];
   }
 
   /** Forza esterna (mondo) sul centro di massa del pallone: contatto di palleggio o rete. */
@@ -717,6 +736,7 @@ export class PhysicsEngine {
       samples: [],
       handBallBy: this.athletes.map(() => 0),
       platformBallBy: this.athletes.map(() => 0),
+      bodyBallBy: this.athletes.map(() => 0),
     };
     if (d.ncon === 0) return obs;
     const contacts = d.contact;
@@ -739,6 +759,8 @@ export class PhysicsEngine {
         }
         if (!ballIdx) continue;
         const other = ballIdx === 1 ? g2 : g1;
+        const owner = this.bodyAthlete[geomBody[other]];
+        if (owner >= 0) obs.bodyBallBy![owner]++;
         if (other === this.floorGeomId) {
           obs.ballFloor = true;
         } else if (this.platformAthlete.has(other)) {

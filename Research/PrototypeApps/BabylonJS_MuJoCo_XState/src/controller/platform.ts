@@ -217,7 +217,7 @@ export function strikeSpeeds(rebound: Rebound, def: BagherDefinition): StrikeSpe
 }
 
 /** Spazio percorso dal profilo a velocità finale unitaria: accelerazione costante, mantenimento, frenata. */
-function strokeAt(t: number, accel: number, hold: number, brake: number): number {
+export function strokeAt(t: number, accel: number, hold: number, brake: number): number {
   if (t <= -accel) return -accel / 2;
   if (t <= 0) return ((t + accel) * (t + accel)) / (2 * accel) - accel / 2;
   if (t <= hold) return t;

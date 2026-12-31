@@ -301,6 +301,10 @@ export class JuggleController {
     this.grounded = on;
   }
 
+  get groundedSet(): boolean {
+    return this.grounded;
+  }
+
   /** Storyboard della prossima ricezione (quota di contatto per previsione e inseguimento). */
   get nextGesture(): PalleggioDefinition {
     return this.grounded ? this.groundedGesture : this.jumpGesture;

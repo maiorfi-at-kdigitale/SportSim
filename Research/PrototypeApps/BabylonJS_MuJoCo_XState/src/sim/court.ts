@@ -36,31 +36,35 @@ export function normalizeSetting(value: unknown, range: { min: number; max: numb
   return typeof n === 'number' && Number.isFinite(n) ? clampValue(Math.round(n), range.min, range.max) : fallback;
 }
 
-/** Raggio iniziale del cerchio di schieramento, estratto a ogni nuovo lancio [m]. */
-export const drawRadius = (rng: Rng) => 5 + rng();
-
-/** Semiapertura dell'arco di ogni squadra attorno all'asse lungo del campo [rad]. */
-const ARC = (50 * Math.PI) / 180;
 export const SETTER_DEPTH = 1;
 
+/** Posti di seconda linea (distanza dalla rete, ascissa laterale) che coprono in modo uniforme 3–9 m × 9 m. */
+const BACK_ROW: readonly (readonly (readonly [number, number])[])[] = [
+  [],
+  [[6, 0]],
+  [[6, -2.25], [6, 2.25]],
+  [[4.5, -2.25], [4.5, 2.25], [7.5, 0]],
+  [[4.5, -2.25], [4.5, 2.25], [7.5, -2.25], [7.5, 2.25]],
+  [[4.5, -3], [4.5, 0], [4.5, 3], [7.5, -2.25], [7.5, 2.25]],
+  [[4.5, -3], [4.5, 0], [4.5, 3], [7.5, -3], [7.5, 0], [7.5, 3]],
+];
+
 /**
- * Posti di una squadra sul cerchio centrato al centro del campo. Con almeno 3 uomini il primo è
- * l'alzatore: vicino al centro, a 1 m dalla rete, spalle alla rete.
+ * Posti di una squadra, rivolti verso la rete. Con almeno 3 uomini il primo è l'alzatore: vicino al
+ * centro, a 1 m dalla rete, spalle alla rete. Gli altri si dividono la seconda linea.
  */
-export function sideSlots(n: number, side: Side, radius: number): PlanarPose[] {
+export function sideSlots(n: number, side: Side): PlanarPose[] {
   const s = sideSign(side);
-  const axis = side === 0 ? Math.PI : 0;
+  const toNet = side === 0 ? 0 : Math.PI;
   const setter = n >= 3;
-  const onArc = setter ? n - 1 : n;
-  const out: PlanarPose[] = setter ? [{ x: s * SETTER_DEPTH, y: 0, yaw: axis }] : [];
-  for (let i = 0; i < onArc; i++) {
-    const theta = axis + (onArc === 1 ? 0 : ARC * ((2 * i) / (onArc - 1) - 1));
-    out.push({ x: radius * Math.cos(theta), y: radius * Math.sin(theta), yaw: wrapAngle(theta + Math.PI) });
-  }
+  const out: PlanarPose[] = setter ? [{ x: s * SETTER_DEPTH, y: 0, yaw: wrapAngle(toNet + Math.PI) }] : [];
+  for (const [depth, y] of BACK_ROW[setter ? n - 1 : n]) out.push({ x: s * depth, y, yaw: toNet });
   return out;
 }
 
-export const SET_APEX = { mean: 3.5, sigma: 1 / 6, min: 3, max: 4 } as const;
+export const SET_APEX = { mean: 5.5, sigma: 0.25, min: 5, max: 6 } as const;
+/** Quota d'impatto della schiacciata alla massima elevazione [m]. */
+export const SPIKE_CONTACT_HEIGHT = 3.5;
 export const SET_DEPTH = { mean: 2, sigma: 2 / 3, min: 0, max: 4 } as const;
 /** Distanza minima dalla rete del punto di alzata (il pallone non deve toccarla). */
 const SET_MIN_X = 0.45;
@@ -74,7 +78,7 @@ export interface SetPlan {
   depth: number;
 }
 
-/** Alzata: apice gaussiano in [3, 4] m sopra un punto del rettangolo rete × profondità gaussiana × linee laterali. */
+/** Alzata: apice gaussiano alto (`SET_APEX`) sopra un punto del rettangolo rete × profondità gaussiana × linee laterali. */
 export function drawSet(side: Side, rng: Rng): SetPlan {
   const depth = clampValue(SET_DEPTH.mean + SET_DEPTH.sigma * gaussian(rng), SET_DEPTH.min, SET_DEPTH.max);
   const apex = clampValue(SET_APEX.mean + SET_APEX.sigma * gaussian(rng), SET_APEX.min, SET_APEX.max);
@@ -117,16 +121,6 @@ export function launchOverNet(from: Vec3, target: PlanarVector, netHeight: numbe
   return { v: { x: dx / time, y: dy / time, z: (BALL_RADIUS - from.z) / time + (g * time) / 2 }, time };
 }
 
-/** Errore di esecuzione della schiacciata: angoli (orizzontale e verticale) e modulo gaussiani. */
-export const SPIKE_ERROR = { azimuth: (2 * Math.PI) / 180, elevation: (2.5 * Math.PI) / 180, speed: 0.04 } as const;
-
-export function perturb(v: Vec3, rng: Rng): Vec3 {
-  const az = Math.atan2(v.y, v.x) + SPIKE_ERROR.azimuth * gaussian(rng);
-  const el = Math.atan2(v.z, Math.hypot(v.x, v.y)) + SPIKE_ERROR.elevation * gaussian(rng);
-  const s = Math.hypot(v.x, v.y, v.z) * (1 + SPIKE_ERROR.speed * gaussian(rng));
-  return { x: s * Math.cos(el) * Math.cos(az), y: s * Math.cos(el) * Math.sin(az), z: s * Math.sin(el) };
-}
-
 /**
  * Bersaglio a terra nella metà campo `side` più difficile da difendere: lontano dai difensori e
  * raggiunto presto. Si estrae fra il terzo migliore dei punti, con preferenza per i primi: la
@@ -143,7 +137,8 @@ export function chooseAttackTarget(
 ): PlanarVector {
   const scored: { x: number; y: number; score: number }[] = [];
   for (let depth = 1; depth <= COURT.halfLength - 0.6; depth += 0.7) {
-    for (let y = -COURT.halfWidth + 0.5; y <= COURT.halfWidth - 0.5; y += 0.8) {
+    // Un metro dalle linee laterali: l'urto reale non è mai esatto.
+    for (let y = -COURT.halfWidth + 1; y <= COURT.halfWidth - 1; y += 0.8) {
       const target = { x: sideSign(side) * depth, y };
       const { time } = launchOverNet(from, target, netHeight, g, maxSpeed);
       const free = Math.min(6, ...defenders.map((p) => Math.hypot(p.x - target.x, p.y - target.y)));

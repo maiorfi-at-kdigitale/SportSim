@@ -120,6 +120,9 @@
               <geom name="g_dita_sx" class="segmento" type="capsule" fromto="0 0 0 0 -0.070 -0.05" size="0.022" mass="0.2"/>
               <geom name="g_mano_sx" type="sphere" pos="0 -0.090 -0.065" size="0.045" mass="0.3"
                     contype="24" conaffinity="16" solref="0.01 1" solimp="0.9 0.99 0.001"/>
+              <!-- Superficie del palmo (partita): attiva solo durante il colpo (`setPalm`), senza massa. -->
+              <geom name="g_palmo_sx" type="box" pos="-0.0311 -0.090 -0.1042" quat="0.90045 0 -0.43497 0" size="0.006 0.075 0.095" mass="0" contype="32" conaffinity="0"
+                    priority="2" condim="1" solref="-250000 -220" solimp="0.95 0.99 0.001"/>
               <site name="palmo_sx" pos="0 -0.090 -0.065" size="0.01"/>
             </body>
           </body>
@@ -145,6 +148,9 @@
               <geom name="g_dita_dx" class="segmento" type="capsule" fromto="0 0 0 0 0.070 -0.05" size="0.022" mass="0.2"/>
               <geom name="g_mano_dx" type="sphere" pos="0 0.090 -0.065" size="0.045" mass="0.3"
                     contype="24" conaffinity="16" solref="0.01 1" solimp="0.9 0.99 0.001"/>
+              <!-- Superficie del palmo (partita): attiva solo durante il colpo (`setPalm`), senza massa. -->
+              <geom name="g_palmo_dx" type="box" pos="-0.0311 0.090 -0.1042" quat="0.90045 0 -0.43497 0" size="0.006 0.075 0.095" mass="0" contype="32" conaffinity="0"
+                    priority="2" condim="1" solref="-250000 -220" solimp="0.95 0.99 0.001"/>
               <site name="palmo_dx" pos="0 0.090 -0.065" size="0.01"/>
             </body>
           </body>

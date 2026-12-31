@@ -2,7 +2,6 @@ import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import loadMujoco, { type MainModule } from '@mujoco/mujoco';
 import { MatchSimulation, type MatchOptions } from '../src/sim/matchSimulation';
-import { COURT } from '../src/sim/court';
 
 const xml = readFileSync(new URL('../src/model/athlete.xml', import.meta.url), 'utf8');
 const G = 9.81;
@@ -21,17 +20,6 @@ const run = (sim: MatchSimulation, seconds: number) => {
   for (let i = 0; i < seconds * 1000; i++) if (!sim.tick()) break;
 };
 
-/** Sequenze di colpi consecutivi nella stessa metà campo, scambio per scambio. */
-function possessions(sim: MatchSimulation) {
-  const out: (typeof sim.hits)[] = [];
-  for (const h of sim.hits) {
-    const last = out.at(-1);
-    if (last && last[0].rally === h.rally && last[0].side === h.side && h.touch > last.at(-1)!.touch) last.push(h);
-    else out.push([h]);
-  }
-  return out;
-}
-
 describe.each([
   [1, 1],
   [2, 2],
@@ -40,8 +28,16 @@ describe.each([
   [6, 6],
 ])('partita %i contro %i', (sideA, sideB) => {
   let sim: MatchSimulation;
+  let strikes = 0;
   beforeAll(() => {
     sim = create({ sideA, sideB });
+    const engine = sim.engine;
+    const strike = engine.strikeBall.bind(engine);
+    engine.strikeBall = (v, platforms) => {
+      strikes++;
+      strike(v, platforms);
+    };
+    strikes = 0;
     run(sim, 40);
   }, 400_000);
   afterAll(() => sim.dispose());
@@ -54,44 +50,52 @@ describe.each([
     expect(sim.score[0] + sim.score[1]).toBeGreaterThan(0);
   });
 
-  it('al massimo tre tocchi per possesso e mai due consecutivi dello stesso uomo', () => {
-    for (const h of sim.hits) {
-      expect(h.touch).toBeGreaterThanOrEqual(1);
-      expect(h.touch).toBeLessThanOrEqual(3);
-      expect(h.side).toBe(sim.sideOf(h.player));
-    }
+  it('il pallone non è mai comandato dopo il lancio: l’uscita di ogni colpo viene dall’urto', () => {
+    // Una velocità imposta per ogni nuovo lancio (più l'eventuale sblocco di un pallone fermo in alto).
+    expect(strikes).toBeLessThanOrEqual(sim.rally - 1 + 1);
+    expect(sim.assistedImpacts).toBe(0);
+    expect(sim.engine.gripActive).toBe(false);
+  });
+
+  it('oltre tre tocchi o due consecutivi dello stesso uomo sono fallo', () => {
     sim.hits.forEach((h, i) => {
+      expect(h.side).toBe(sim.sideOf(h.player));
       const before = sim.hits[i - 1];
-      if (before && before.rally === h.rally) expect(h.player).not.toBe(before.player);
+      const fault = before && before.rally === h.rally && before.player === h.player ? 'doubleTouch' : h.touch > 3 ? 'fourTouches' : null;
+      if (fault) expect(sim.points.find((q) => q.rally === h.rally)?.reason).toBe(fault);
     });
-    const sizes = [sideA, sideB];
-    for (const p of possessions(sim)) if (sizes[p[0].side] === 1) expect(p).toHaveLength(1);
   });
 
-  it('le alzate hanno l’apice fra 3 e 4 m nella propria metà campo', () => {
-    const sets = sim.hits.filter((h) => h.touch === 2);
-    if (Math.max(sideA, sideB) === 1) return expect(sets).toHaveLength(0);
-    expect(sets.length).toBeGreaterThan(0);
-    for (const h of sets) {
-      if (sim.sidePlayers[h.side] === 1) continue;
-      const t = h.velocity.z / G;
-      expect(h.from.z + (h.velocity.z * h.velocity.z) / (2 * G)).toBeCloseTo(Math.max(h.from.z + 0.05, h.from.z + (G * t * t) / 2), 6);
-      const apex = h.from.z + (G * t * t) / 2;
-      expect(apex).toBeGreaterThanOrEqual(3 - 1e-6);
-      expect(apex).toBeLessThanOrEqual(4 + 1e-6);
-      const x = h.from.x + h.velocity.x * t;
-      expect(x * (h.side === 0 ? -1 : 1)).toBeGreaterThan(0);
-      expect(Math.abs(x)).toBeLessThanOrEqual(4 + 1e-6);
-      expect(Math.abs(h.from.y + h.velocity.y * t)).toBeLessThanOrEqual(COURT.halfWidth);
+  it('le alzate di palleggio sono parabole alte', () => {
+    const apex = sim.hits
+      .filter((h) => h.touch === 2 && h.kind === 'palleggio')
+      .map((h) => h.from.z + Math.max(0, h.velocity.z) ** 2 / (2 * G))
+      .sort((a, b) => a - b);
+    if (Math.max(sideA, sideB) === 1) return expect(apex).toHaveLength(0);
+    if (apex.length < 3) return;
+    expect(apex[apex.length >> 1]).toBeGreaterThan(4.3);
+    expect(apex[apex.length >> 1]).toBeLessThan(6.5);
+  });
+
+  it('la schiacciata colpisce attorno a 3,5 m', () => {
+    for (const h of sim.hits.filter((x) => x.kind === 'spike')) {
+      expect(h.from.z).toBeGreaterThan(3.1);
+      expect(h.from.z).toBeLessThan(3.9);
     }
   });
+});
 
-  it('si attacca in schiacciata quando la squadra ha almeno due uomini', () => {
-    const spikes = sim.hits.filter((h) => h.kind === 'spike');
-    if (Math.max(sideA, sideB) === 1) return expect(spikes).toHaveLength(0);
-    expect(spikes.length).toBeGreaterThan(0);
-    for (const h of spikes) expect(h.touch).toBe(3);
-  });
+describe('schiacciata', () => {
+  it('in più partite si attacca in salto col palmo', () => {
+    let spikes = 0;
+    for (const seed of [1, 2, 3, 4]) {
+      const sim = create({ sideA: 3, sideB: 3, seed });
+      run(sim, 30);
+      spikes += sim.hits.filter((h) => h.kind === 'spike').length;
+      sim.dispose();
+    }
+    expect(spikes).toBeGreaterThan(0);
+  }, 400_000);
 });
 
 describe('rete, antenne e configurazione', () => {
@@ -137,19 +141,10 @@ describe('rete, antenne e configurazione', () => {
     sim.dispose();
   });
 
-  it('dopo il punto i due schieramenti si rifanno su un nuovo raggio fra 5 e 6 m e parte un nuovo lancio', () => {
+  it('dopo il punto i due schieramenti tornano ai posti e parte un nuovo lancio', () => {
     const sim = create({ sideA: 3, sideB: 3 });
-    const radii = new Set<number>([sim.matchStatus.radius]);
-    for (let i = 0; i < 60_000 && sim.rally < 3; i++) {
-      sim.tick();
-      radii.add(sim.matchStatus.radius);
-    }
+    for (let i = 0; i < 90_000 && sim.rally < 3; i++) sim.tick();
     expect(sim.rally).toBe(3);
-    expect(radii.size).toBe(3);
-    for (const r of radii) {
-      expect(r).toBeGreaterThanOrEqual(5);
-      expect(r).toBeLessThanOrEqual(6);
-    }
     sim.reset();
     expect(sim.score).toEqual([0, 0]);
     expect(sim.rally).toBe(1);

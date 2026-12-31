@@ -1,10 +1,10 @@
 import type { MainModule } from '@mujoco/mujoco';
 import type { Actor } from 'xstate';
+import { PALM_RELEASE, PalmStroke, solvePalmImpact, type PalmStrike } from '../controller/palmStrike';
 import { descendingRootTime } from '../controller/intercept';
-import { gaussian, spikeBodyTarget, spikeContactDelay, spikeContactPoint, spikeHandSpeed, isStandingSpike, varySpike, type SpikePlan } from '../controller/spike';
+import { gaussian, spikeBodyTarget, spikeContactDelay, spikeContactLift, spikeContactPoint, spikeHandSpeed, isStandingSpike, varySpike, type SpikePlan } from '../controller/spike';
 import { bagherLeads, isBagherPhase } from '../fundamentals/bagher';
-import { SPIKE, isSpikePhase } from '../fundamentals/spike';
-import { palleggioContactHeight, palleggioInterceptParams } from '../fundamentals/adapters';
+import { SPIKE, isSpikePhase, type SpikeDefinition } from '../fundamentals/spike';
 import {
   bodyPointToWorld,
   minTravelTime,
@@ -26,9 +26,9 @@ import {
   NET_TENSION,
   SETTER_DEPTH,
   SIDE_PLAYERS,
+  SPIKE_CONTACT_HEIGHT,
   chooseAttackTarget,
   clampValue,
-  drawRadius,
   drawSet,
   insideCourt,
   launchOverNet,
@@ -36,7 +36,6 @@ import {
   launchToCatch,
   normalizeSetting,
   otherSide,
-  perturb,
   sideOfX,
   sideSign,
   sideSlots,
@@ -46,13 +45,14 @@ import {
 } from './court';
 import { ElasticNet } from './net';
 import { mulberry32, type Rng } from './passing';
-import type { Player } from './player';
+import { athleteFeedforward, type Player } from './player';
 import { bagherContactHeight, postureFor, Simulation, type SimulationStatus } from './simulation';
 
 export const MATCH_SEED = 20261231;
 
-export type HitKind = 'bagher' | 'palleggio' | 'spike';
-export type PointReason = 'in' | 'out' | 'antenna' | 'outsideAntennas' | 'underNet';
+/** `body`: tocco involontario di una parte del corpo. */
+export type HitKind = 'bagher' | 'palleggio' | 'spike' | 'body';
+export type PointReason = 'in' | 'out' | 'antenna' | 'outsideAntennas' | 'underNet' | 'doubleTouch' | 'fourTouches';
 
 export interface HitRecord {
   time: number;
@@ -65,6 +65,7 @@ export interface HitRecord {
   /** Palleggio con i piedi a terra (assente o false: in salto). */
   grounded?: boolean;
   from: Vec3;
+  /** Velocità del pallone alla fine del contatto: la produce l'urto nel solver. */
   velocity: Vec3;
 }
 
@@ -78,7 +79,6 @@ export interface MatchStatus {
   lastPoint: { side: Side | null; reason: PointReason } | null;
   netHeightCm: number;
   netTension: number;
-  radius: number;
   netTouches: number;
   spikes: number;
   sets: number;
@@ -105,6 +105,13 @@ interface Play {
   spot: PlanarPose;
 }
 
+/** Colpo di palmo in esecuzione e salto che lo accompagna. */
+interface Stroke {
+  strike: PalmStrike;
+  arms: PalmStroke;
+  jump: number;
+}
+
 /** Azione a due e tre tocchi decisa alla ricezione: chi alza, dove, e chi attacca. */
 interface Combination {
   side: Side;
@@ -115,21 +122,37 @@ interface Combination {
 }
 
 /** Apice del passaggio all'alzatore, estratto in questo intervallo [m]. */
-const PASS_APEX = { min: 4.4, max: 6.4 } as const;
+const PASS_APEX = { min: 4.4, max: 6 } as const;
 /** Sotto questo apice del passaggio l'alzatore palleggia con i piedi a terra, sopra in salto [m]. */
 const JUMP_SET_APEX = 5.2;
 /** Spostamento massimo chiesto a chi alza quando non è l'alzatore di ruolo [m]. */
 const PASS_RUN = 2.5;
 /** In partita si corre più forte che nell'allenamento in cerchio. */
-const MATCH_RUN = { maxSpeed: 3.6, maxAcceleration: 6.5, maxDeceleration: 7, maxYawRate: 4, maxYawAcceleration: 16 };
+const MATCH_RUN = { maxSpeed: 5.5, maxAcceleration: 11, maxDeceleration: 12, maxYawRate: 6, maxYawAcceleration: 25 };
 /** Il gesto parte solo da fermi sul posto (entro questa distanza) [m]. */
 const ON_SPOT = 0.45;
-const RETRY_WINDOW = 0.06;
+/** Oltre questo ritardo sull'istante previsto il colpo è mancato [s]. */
+const MISS_WINDOW = 0.15;
 const DEAD_TIMEOUT = 6;
 const REPOSITION_TIMEOUT = 4;
-/** Distanza orizzontale dal punto ideale entro cui il colpo riesce (bagher: allungo). */
-const REACH: Record<HitKind, number> = { bagher: 0.8, palleggio: 0.65, spike: 0.9 };
-const DIG_REACH = 1.3;
+/** Quota del pallone nel palleggio con i piedi a terra ed elevazione del palleggio in salto [m]. */
+const VOLLEY_HEIGHT = 2.0;
+const VOLLEY_JUMP = 0.4;
+/** Il pallone del palleggio è colpito davanti alla fronte: scostamento dal bacino [m]. */
+const VOLLEY_OFFSET = { x: 0.38, y: 0 } as const;
+const JUMP_HALF = 0.32;
+/** Contatti dello stesso uomo entro questo intervallo sono un solo tocco [s]. */
+const SAME_TOUCH = 0.25;
+/** Senza contatto per questo tempo l'urto è concluso [s]. */
+const CONTACT_END = 0.02;
+/** Il terzo tocco e i rinvii scavalcano la rete con questa velocità orizzontale massima [m/s]. */
+const SPIKE_SPEED = { min: 9, max: 15 } as const;
+const SPIKE_SAG = 0.04;
+/** Scarto massimo dal punto di stacco (a terra) o d'impatto (in volo) per tentare la schiacciata [m]. */
+const SPIKE_REACH = 0.8;
+/** Margini dell'alzata mirata da rete e linee laterali: l'urto reale non è mai esatto [m]. */
+const SET_CLEAR = 0.9;
+const SET_WIDE = 3.5;
 /** Il corpo non entra nel piano della rete. */
 const NET_CLEARANCE = 0.4;
 
@@ -140,8 +163,9 @@ const sizes = (o: MatchOptions) => ({
 
 /**
  * Partita di pallavolo: due squadre, rete elastica, massimo tre tocchi e mai due consecutivi dello
- * stesso uomo. Riusa uomini, macchine a stati, gesti e solver di `Simulation`; i colpi sono impatti
- * assistiti, eseguiti solo se l'uomo è arrivato sul pallone, con traiettorie balistiche pianificate.
+ * stesso uomo. Riusa uomini, macchine a stati, gesti e solver di `Simulation`. Il pallone non è mai
+ * comandato (salvo il lancio del sistema): l'uscita di ogni colpo è quella dell'urto, nel solver, con
+ * avambracci, palmi o qualunque altra parte del corpo.
  */
 export class MatchSimulation extends Simulation {
   readonly net = new ElasticNet();
@@ -155,7 +179,12 @@ export class MatchSimulation extends Simulation {
   private readonly sizeA: number;
   private readonly seed: number;
   private matchRng!: Rng;
-  private radius = 5.5;
+  private readonly strokes = new Map<number, Stroke>();
+  /** Contatti in corso: uomo → colpo registrato e ultimo istante di contatto. */
+  private readonly touching = new Map<number, { hit: HitRecord; last: number }>();
+  private lastContact = { player: 0, time: -1 };
+  private shoulders = new Map<number, [Vec3, Vec3]>();
+  private feedforward: Record<string, number> | null = null;
   private slots: PlanarPose[] = [];
   private matchPhase: MatchStatus['phase'] = 'play';
   private possession: Side | null = null;
@@ -207,9 +236,8 @@ export class MatchSimulation extends Simulation {
   }
 
   private drawFormation(): void {
-    this.radius = drawRadius(this.matchRng);
     const [a, b] = this.sidePlayers;
-    this.slots = [...sideSlots(a, 0, this.radius), ...sideSlots(b, 1, this.radius)];
+    this.slots = [...sideSlots(a, 0), ...sideSlots(b, 1)];
   }
 
   private resetMatch(): void {
@@ -259,6 +287,10 @@ export class MatchSimulation extends Simulation {
     this.attack = null;
     this.previousBall = { ...from };
     this.lastEventTime = this.engineRef.time;
+    this.touching.clear();
+    this.strokes.clear();
+    this.shoulders.clear();
+    this.lastContact = { player: 0, time: -1 };
     this.throwerId = null;
     this.destinationId = null;
     this.interceptorId = null;
@@ -269,6 +301,7 @@ export class MatchSimulation extends Simulation {
     if (p.technique === 'bagher') p.controller.cancelBagher();
     p.controller.spikePlan = null;
     p.controller.throwTarget = null;
+    p.controller.throwSetUp = null;
     p.technique = 'palleggio';
   }
 
@@ -311,7 +344,6 @@ export class MatchSimulation extends Simulation {
 
   private candidate(pl: Player, p: Vec3, v: Vec3, side: Side, touch: number, kind: 'bagher' | 'palleggio', after: number): Play | null {
     const cfg = this.config;
-    const g = cfg.gravity;
     const speed = Math.hypot(v.x, v.y);
     // Si guarda da dove arriva il pallone (o la rete se cade quasi in verticale); l'alzatore guarda i compagni.
     const toNet = side === 0 ? 0 : Math.PI;
@@ -321,8 +353,8 @@ export class MatchSimulation extends Simulation {
     let height: number;
     let offset: PlanarVector;
     if (kind === 'palleggio') {
-      height = palleggioInterceptParams(pl.controller.nextGesture, g).catchHeight;
-      offset = this.idealOffset;
+      height = VOLLEY_HEIGHT + (pl.controller.groundedSet ? 0 : VOLLEY_JUMP);
+      offset = VOLLEY_OFFSET;
     } else {
       const probe = pl.controller.probeBagher(this.engineRef.time, p, v, yaw);
       height = probe?.height ?? bagherContactHeight(cfg);
@@ -353,7 +385,7 @@ export class MatchSimulation extends Simulation {
     const g = this.config.gravity;
     const apex = v.z > 0 ? p.z + (v.z * v.z) / (2 * g) : p.z;
     const vertical = Math.hypot(v.x, v.y) < 0.22 * Math.sqrt(2 * g * Math.max(0, apex - 2));
-    const high = palleggioContactHeight(this.config.palleggio, g);
+    const high = VOLLEY_HEIGHT;
     let candidates = own ? mates.filter((q) => q.id !== this.lastToucher) : mates;
     const designated = own && this.combo?.side === side ? (touch === 2 ? this.combo.setter : this.combo.attacker) : null;
     const preferred = candidates.find((q) => q.id === designated);
@@ -376,7 +408,11 @@ export class MatchSimulation extends Simulation {
       }
       if (pl === preferred && need <= play.time - this.engineRef.time) break;
     }
-    for (const q of mates) if (this.play && q.id === this.play.player && q.id !== best?.player) this.release(q);
+    for (const q of mates)
+      if (this.play && q.id === this.play.player && q.id !== best?.player) {
+        this.release(q);
+        this.strokes.delete(q.id);
+      }
     this.play = best;
     if (!best) return;
     const pl = this.byIndex(best.player);
@@ -388,15 +424,62 @@ export class MatchSimulation extends Simulation {
     if (touch === 1 && mates.length > 1 && !this.combo) this.combo = this.drawCombination(side, best.player);
     else if (this.combo && this.combo.side === side && touch === 2) this.adaptCombination(best.player);
     const c = this.combo?.side === side ? this.combo : null;
-    pl.controller.throwTarget = c && touch === 1 ? c.pass : c && touch === 2 ? { x: c.set.x, y: c.set.y } : { x: -sideSign(side) * 5, y: 0 };
     this.destinationId = c && touch === 1 ? c.setter : c && touch === 2 ? c.attacker : null;
-    if (c && touch === 2) {
-      const from = bodyPointToWorld(best.spot, best.offset);
-      const height = best.kind === 'bagher' ? bagherContactHeight(this.config) : palleggioContactHeight(this.config.palleggio, g);
-      this.keepOnSide(c.set, { ...from, z: height }, side);
-      pl.controller.throwTarget = { x: c.set.x, y: c.set.y };
-      if (!this.attack) this.prepareAttack(c, best);
+    const height = best.kind === 'bagher' ? bagherContactHeight(this.config) : VOLLEY_HEIGHT + (pl.controller.groundedSet ? 0 : VOLLEY_JUMP);
+    const at = bodyPointToWorld(best.spot, best.offset);
+    const from = { x: at.x, y: at.y, z: height };
+    if (c && touch === 2) this.keepOnSide(c.set, from, side);
+    this.aim(best, from, p, v);
+    if (c && touch === 2 && !this.attack) this.prepareAttack(c, best, from);
+  }
+
+  /** Uscita che il colpo cerca di dare al pallone secondo il suo scopo (l'urto reale può differire). */
+  private desired(play: Play, from: Vec3): { v: Vec3; apex: number; aim: PlanarVector; height: number } {
+    const g = this.config.gravity;
+    const rng = this.matchRng;
+    const c = this.combo?.side === play.side ? this.combo : null;
+    const apexOf = (v: Vec3) => from.z + (v.z > 0 ? (v.z * v.z) / (2 * g) : 0);
+    if (c && play.touch === 1) {
+      const apex = PASS_APEX.min + (PASS_APEX.max - PASS_APEX.min) * rng();
+      return { v: launchToCatch(from, c.pass, apex, VOLLEY_HEIGHT, g).v, apex, aim: c.pass, height: VOLLEY_HEIGHT };
     }
+    if (c && play.touch === 2) {
+      return { v: launchToApex(from, c.set, c.set.apex, g), apex: c.set.apex, aim: c.set, height: c.set.apex - 0.1 };
+    }
+    const side = otherSide(play.side);
+    const defenders = this.teamOf(side).map((q) => q.motion.reference);
+    const speed = play.kind === 'spike' ? SPIKE_SPEED.min + (SPIKE_SPEED.max - SPIKE_SPEED.min) * rng() : 7;
+    const target = chooseAttackTarget(from, side, defenders, this.net.height, g, speed, rng);
+    const v = launchOverNet(from, target, this.net.height, g, speed, play.kind === 'spike' ? 0 : 1.5).v;
+    return { v, apex: apexOf(v), aim: target, height: BALL_RADIUS };
+  }
+
+  /** Predispone il colpo: piano degli avambracci (bagher) o dei palmi (palleggio). */
+  private aim(play: Play, from: Vec3, p: Vec3, v: Vec3): void {
+    const pl = this.byIndex(play.player);
+    const d = this.desired(play, from);
+    pl.controller.throwTarget = { x: d.aim.x, y: d.aim.y };
+    if (play.kind === 'bagher') {
+      this.strokes.delete(pl.id);
+      pl.controller.throwSetUp = { apex: d.apex, height: d.height };
+      return;
+    }
+    const g = this.config.gravity;
+    const t = play.time - this.engineRef.time;
+    const incoming = { x: v.x, y: v.y, z: v.z - g * t };
+    const ball = { x: p.x + v.x * t, y: p.y + v.y * t, z: from.z };
+    // Fronte alla spinta: i palmi si inclinano solo in avanti, nel piano in cui le braccia sono precise.
+    const dx = d.v.x - incoming.x;
+    const dy = d.v.y - incoming.y;
+    if (Math.hypot(dx, dy) > 1) {
+      play.yaw = Math.atan2(dy, dx);
+      play.spot = this.clampSide(spikeBodyTarget(ball, play.yaw, play.offset), play.side);
+    }
+    this.strokes.set(pl.id, {
+      strike: { time: play.time, ball, ...solvePalmImpact(incoming, d.v), hands: ['sx', 'dx'], accel: 0.14, lead: 0.5 },
+      arms: this.strokes.get(pl.id)?.arms ?? new PalmStroke(),
+      jump: pl.controller.groundedSet ? 0 : VOLLEY_JUMP,
+    });
   }
 
   private drawCombination(side: Side, receiver: number): Combination {
@@ -407,7 +490,9 @@ export class MatchSimulation extends Simulation {
     const near = [...others].sort((a, b) => Math.abs(a.motion.reference.x) - Math.abs(b.motion.reference.x));
     const setter = designated !== null && designated !== receiver ? designated : near[0].id;
     const attackers = mates.filter((q) => q.id !== setter);
-    const attacker = attackers[Math.min(attackers.length - 1, Math.floor(this.matchRng() * attackers.length))].id;
+    const set = drawSet(side, this.matchRng);
+    // Attacca chi è più vicino al punto di alzata: è quello che può arrivare in tempo.
+    const attacker = [...attackers].sort((a, b) => this.distanceTo(a, set) - this.distanceTo(b, set))[0].id;
     const pass = { x: s * (SETTER_DEPTH + 0.3 * gaussian(this.matchRng)), y: 0.5 * gaussian(this.matchRng) };
     const at = this.byIndex(setter).motion.reference;
     const d = Math.hypot(pass.x - at.x, pass.y - at.y);
@@ -415,7 +500,7 @@ export class MatchSimulation extends Simulation {
       pass.x = at.x + ((pass.x - at.x) * PASS_RUN) / d;
       pass.y = at.y + ((pass.y - at.y) * PASS_RUN) / d;
     }
-    return { side, setter, attacker, pass, set: drawSet(side, this.matchRng) };
+    return { side, setter, attacker, pass, set };
   }
 
   /** Se all'alzata va un altro uomo, l'attaccante non può essere lui. */
@@ -434,21 +519,20 @@ export class MatchSimulation extends Simulation {
     const s = sideSign(side);
     const k = Math.sqrt((set.apex - 2.2) / Math.max(0.05, set.apex - from.z));
     const least = (0.3 + s * from.x * k) / (1 + k);
-    set.x = s * clampValue(Math.max(s * set.x, least), 0, 4);
+    set.x = s * clampValue(Math.max(s * set.x, least), SET_CLEAR, 4);
+    set.y = clampValue(set.y, -SET_WIDE, SET_WIDE);
     const wide = (5.5 + Math.sign(set.y - from.y) * from.y * k) / (1 + k);
     if (Math.sign(set.y - from.y) * set.y > wide) set.y = Math.sign(set.y - from.y) * wide;
   }
 
   /** La schiacciata si prepara già mentre l'alzatore aspetta il pallone: la rincorsa richiede tempo. */
-  private prepareAttack(c: Combination, set: Play): void {
+  private prepareAttack(c: Combination, set: Play, from: Vec3): void {
     const cfg = this.config;
     const g = cfg.gravity;
     const pl = this.byIndex(c.attacker);
-    const from = bodyPointToWorld(set.spot, set.offset);
-    const fromZ = set.kind === 'bagher' ? bagherContactHeight(cfg) : palleggioContactHeight(cfg.palleggio, g);
-    const def = varySpike(SPIKE, this.styleRng);
+    const def = varySpike(this.matchSpike(pl), this.styleRng);
     const contact = spikeContactPoint(def, cfg.athlete.touchdownKnee, g, pl.hand);
-    const velocity = launchToApex({ ...from, z: fromZ }, c.set, c.set.apex, g);
+    const velocity = launchToApex(from, c.set, c.set.apex, g);
     const up = velocity.z / g;
     const s = sideSign(c.side);
     let height = Math.min(contact.height, c.set.apex - 0.02);
@@ -482,106 +566,180 @@ export class MatchSimulation extends Simulation {
     pl.controller.spike = def;
   }
 
+  /** Schiacciata con il salto che porta il contatto alla quota `SPIKE_CONTACT_HEIGHT`. */
+  private matchSpike(pl: Player): SpikeDefinition {
+    const g = this.config.gravity;
+    const base = spikeContactPoint(SPIKE, this.config.athlete.touchdownKnee, g, pl.hand).height;
+    // Il braccio sotto carico resta un poco sotto la posa nominale: il salto compensa.
+    const lift = spikeContactLift(SPIKE, g) + SPIKE_CONTACT_HEIGHT + SPIKE_SAG - base;
+    return { ...SPIKE, params: { ...SPIKE.params, timing: { ...SPIKE.params.timing, loadDuration: 0.4, airTime: Math.sqrt((8 * lift) / g) } } };
+  }
+
   /** Terzo tocco in schiacciata: istante e punto d'impatto dal pallone reale. */
   private planSpikeContact(p: Vec3, v: Vec3): boolean {
     const a = this.attack!;
     const c = this.combo!;
-    const pl = this.byIndex(a.spiker);
-    if (a.spiker === this.lastToucher) return false;
     const g = this.config.gravity;
     const apex = v.z > 0 ? p.z + (v.z * v.z) / (2 * g) : p.z;
     const height = Math.min(a.plan.contact.z, apex - 0.01);
     const at = height > 2.5 ? this.contactAt(p, v, height, c.side, Infinity) : null;
-    if (!at) {
-      this.attack = null;
-      pl.controller.spikePlan = null;
+    // Il designato, poi i compagni dal più vicino: l'alzata reale può essere lontana da quella voluta.
+    const designated = this.byIndex(a.spiker);
+    const others = this.teamOf(c.side).filter((q) => q !== designated);
+    if (at) others.sort((x, y) => this.distanceTo(x, at) - this.distanceTo(y, at));
+    const found = at ? [designated, ...others].map((pl) => this.reachSpike(pl, at)).find((r) => r !== null) : undefined;
+    if (!at || !found) {
+      this.strokes.delete(designated.id);
+      this.clearAttack();
       return false;
+    }
+    const { pl, contact, body } = found;
+    if (pl !== designated) {
+      this.release(designated);
+      this.strokes.delete(designated.id);
+      a.spiker = c.attacker = pl.id;
+      pl.controller.spikePlan = a.plan;
+      pl.controller.spike = a.plan.def;
     }
     a.plan.time = this.engineRef.time + at.time;
     a.plan.contact = { x: at.x, y: at.y, z: height };
-    const contact = spikeContactPoint(a.plan.def, this.config.athlete.touchdownKnee, g, pl.hand);
-    const body = this.clampSide(spikeBodyTarget(a.plan.contact, a.plan.yaw, contact.offset), c.side);
     if (!pl.controller.airborne) a.plan.takeoff = this.takeoffPoint(body, a.plan.standing, a.plan.def);
     pl.technique = 'schiacciata';
-    this.play = { player: a.spiker, side: c.side, touch: 3, kind: 'spike', time: a.plan.time, offset: contact.offset, yaw: a.plan.yaw, spot: body };
-    this.interceptorId = a.spiker;
+    this.play = { player: pl.id, side: c.side, touch: 3, kind: 'spike', time: a.plan.time, offset: contact.offset, yaw: a.plan.yaw, spot: body };
+    this.interceptorId = pl.id;
     this.destinationId = null;
+    const d = this.desired(this.play, a.plan.contact);
+    const incoming = { x: v.x, y: v.y, z: v.z - g * at.time };
+    a.plan.outgoing = d.v;
+    a.plan.shot = {
+      azimuth: wrapAngle(a.plan.yaw - Math.atan2(d.v.y, d.v.x)),
+      elevation: Math.atan2(d.v.z, Math.hypot(d.v.x, d.v.y)),
+      speed: Math.hypot(d.v.x, d.v.y, d.v.z),
+    };
+    this.strokes.set(pl.id, {
+      strike: { time: a.plan.time, ball: a.plan.contact, ...solvePalmImpact(incoming, d.v), hands: [pl.hand === 'right' ? 'dx' : 'sx'], accel: 0.12, lead: 0.3 },
+      arms: this.strokes.get(pl.id)?.arms ?? new PalmStroke(),
+      jump: 0,
+    });
     return true;
   }
 
-  private withinReach(play: Play, p: Vec3): boolean {
-    const pl = this.byIndex(play.player);
-    if (play.kind === 'spike' && !pl.controller.airborne) return false;
-    const at = bodyPointToWorld(pl.root.measuredPose(), play.offset);
-    const digging = this.hits.at(-1)?.kind === 'spike' && play.kind === 'bagher';
-    return Math.hypot(p.x - at.x, p.y - at.y) <= (digging ? DIG_REACH : REACH[play.kind]);
+  /** L'uomo può arrivare a schiacciare il pallone in `at`? Restituisce anche dove deve portare il corpo. */
+  private reachSpike(pl: Player, at: { time: number; x: number; y: number }) {
+    const { plan, spiker } = this.attack!;
+    const c = this.combo!;
+    if (pl.id === this.lastToucher || (pl.controller.airborne && pl.id !== spiker)) return null;
+    const contact = spikeContactPoint(plan.def, this.config.athlete.touchdownKnee, this.config.gravity, pl.hand);
+    const body = this.clampSide(spikeBodyTarget(at, plan.yaw, contact.offset), c.side);
+    const run = this.config.locomotion.policies.run.limits;
+    const late = pl.controller.airborne
+      ? this.distanceTo(pl, body) > SPIKE_REACH + run.maxSpeed * at.time * 0.5
+      : minTravelTime(Math.max(0, this.distanceTo(pl, this.takeoffPoint(body, plan.standing, plan.def)) - SPIKE_REACH), run) >
+        Math.max(0, at.time - spikeContactDelay(plan.def));
+    return late ? null : { pl, contact, body };
   }
 
-  /** Velocità d'uscita del colpo secondo il suo scopo: passaggio, alzata, attacco o rinvio. */
-  private outgoing(play: Play, p: Vec3): Vec3 {
-    const g = this.config.gravity;
-    const rng = this.matchRng;
-    const c = this.combo?.side === play.side ? this.combo : null;
-    const noise = (v: Vec3, sigma: number): Vec3 => ({ x: v.x + sigma * gaussian(rng), y: v.y + sigma * gaussian(rng), z: v.z });
-    if (c && play.touch === 1) {
-      const height = palleggioContactHeight(this.config.palleggio, g);
-      const apex = PASS_APEX.min + (PASS_APEX.max - PASS_APEX.min) * rng();
-      return noise(launchToCatch(p, c.pass, apex, height, g).v, 0.12);
-    }
-    if (c && play.touch === 2) return launchToApex(p, c.set, c.set.apex, g);
-    const side = otherSide(play.side);
-    const defenders = this.teamOf(side).map((q) => q.motion.reference);
-    if (play.kind === 'spike') {
-      const speed = 9 + 9 * rng();
-      const target = chooseAttackTarget(p, side, defenders, this.net.height, g, speed, rng);
-      return perturb(launchOverNet(p, target, this.net.height, g, speed).v, rng);
-    }
-    const target = chooseAttackTarget(p, side, defenders, this.net.height, g, 7, rng);
-    return noise(launchOverNet(p, target, this.net.height, g, 7, 1.5).v, 0.15);
-  }
-
-  private hit(play: Play, p: Vec3): Vec3 {
+  /** Primo contatto di un uomo col pallone: conta il tocco e controlla i falli. */
+  private touch(pl: Player, p: Vec3, v: Vec3, platform: boolean): void {
     const e = this.engineRef;
-    const pl = this.byIndex(play.player);
-    const velocity = this.outgoing(play, p);
-    e.strikeBall(velocity);
-    this.touches = play.side === this.possession ? this.touches + 1 : 1;
-    this.possession = play.side;
-    this.lastToucher = play.player;
-    this.lastSide = play.side;
+    const side = this.sideOf(pl.id);
+    const play = this.play?.player === pl.id ? this.play : null;
+    const spiking = this.attack?.spiker === pl.id && pl.controller.airborne;
+    // `platform`: il pallone ha toccato avambracci uniti o palmi; altrimenti è un tocco col corpo.
+    const kind: HitKind = !platform ? 'body' : spiking ? 'spike' : (play?.kind ?? 'bagher');
+    const double = this.lastContact.player === pl.id;
+    this.touches = side === this.possession ? this.touches + 1 : 1;
+    this.possession = side;
+    this.lastToucher = pl.id;
+    this.lastSide = side;
     this.lastEventTime = e.time;
-    this.throwerId = play.player;
+    this.throwerId = pl.id;
     this.passes++;
-    this.assistedImpacts++;
-    this.techniqueCounts[play.kind === 'spike' ? 'schiacciata' : play.kind]++;
-    this.hits.push({ time: e.time, rally: this.rally, player: play.player, side: play.side, touch: this.touches, kind: play.kind, grounded: play.kind === 'palleggio' && pl.controller.nextGesture !== this.config.palleggio && !pl.controller.airborne, from: p, velocity });
-    if (play.kind === 'spike') {
-      const a = this.attack!;
-      const speed = Math.hypot(velocity.x, velocity.y, velocity.z);
+    if (kind !== 'body') this.techniqueCounts[kind === 'spike' ? 'schiacciata' : kind]++;
+    const hit: HitRecord = { time: e.time, rally: this.rally, player: pl.id, side, touch: this.touches, kind, grounded: kind === 'palleggio' && !pl.controller.airborne && this.strokes.get(pl.id)?.jump === 0, from: p, velocity: v };
+    this.hits.push(hit);
+    this.touching.set(pl.id, { hit, last: e.time });
+    if (play || spiking) this.play = null;
+    this.recordBallEvent('pass', kind === 'body' ? undefined : kind, { thrower: pl.id });
+    if (double) this.endRally('doubleTouch', p);
+    else if (this.touches > 3) this.endRally('fourTouches', p);
+  }
+
+  /** Fine dell'urto: l'uscita è quella lasciata dal solver. */
+  private leave(pl: Player, hit: HitRecord, p: Vec3, v: Vec3): void {
+    hit.velocity = v;
+    const e = this.engineRef;
+    if (hit.kind === 'spike' && this.attack) {
+      const { plan } = this.attack;
+      const speed = Math.hypot(v.x, v.y, v.z);
       this.spikes.push({
         tick: e.tick,
         player: pl.id,
         hitter: pl.hand,
         target: null,
-        standing: a.plan.standing,
-        ball: p,
+        standing: plan.standing,
+        ball: hit.from,
         hand: e.sitePosition(pl.palmSites[pl.hand === 'right' ? 1 : 0]),
-        handSpeed: spikeHandSpeed(speed, a.plan.def),
-        yaw: a.plan.yaw,
-        planned: a.plan.shot,
-        shot: {
-          azimuth: wrapAngle(a.plan.yaw - Math.atan2(velocity.y, velocity.x)),
-          elevation: Math.atan2(velocity.z, Math.hypot(velocity.x, velocity.y)),
-          speed,
-        },
+        handSpeed: spikeHandSpeed(speed, plan.def),
+        yaw: plan.yaw,
+        planned: plan.shot,
+        shot: { azimuth: wrapAngle(plan.yaw - Math.atan2(v.y, v.x)), elevation: Math.atan2(v.z, Math.hypot(v.x, v.y)), speed },
         gazeError: 0,
       });
       this.attack = null;
       pl.controller.spikePlan = null;
     }
-    if (play.kind === 'spike' || this.touches === 3) this.combo = null;
-    this.recordBallEvent('pass', play.kind, { thrower: play.player });
-    return velocity;
+    if (hit.kind === 'spike' || this.touches >= 3) this.combo = null;
+    this.previousBall = p;
+    this.needsPlan = true;
+  }
+
+  /** Contatti reali uomo–pallone del passo precedente. */
+  private observeTouches(by: number[], platforms: number[], p: Vec3, v: Vec3): void {
+    const now = this.engineRef.time;
+    this.team.forEach((pl, i) => {
+      const current = this.touching.get(pl.id);
+      if (by[i] > 0 && this.matchPhase === 'play') {
+        if (current) current.last = now;
+        else if (this.lastContact.player === pl.id && now - this.lastContact.time < SAME_TOUCH) {
+          const hit = this.hits.at(-1)!;
+          this.touching.set(pl.id, { hit, last: now });
+        } else this.touch(pl, p, v, platforms[i] > 0);
+        this.lastContact = { player: pl.id, time: now };
+      } else if (current && now - current.last > CONTACT_END) {
+        this.touching.delete(pl.id);
+        if (this.matchPhase === 'play') this.leave(pl, current.hit, p, v);
+      }
+    });
+  }
+
+  /** Braccia del colpo di palmo e salto del palleggio, sopra i riferimenti del gesto di base. */
+  private stroke(pl: Player, targets: Record<string, number>, shoulderL: Vec3, shoulderR: Vec3, rotation: ArrayLike<number>, yaw: number): void {
+    const now = this.engineRef.time;
+    const before = this.shoulders.get(pl.id) ?? [shoulderL, shoulderR];
+    this.shoulders.set(pl.id, [shoulderL, shoulderR]);
+    const st = this.strokes.get(pl.id);
+    const t = st ? now - st.strike.time : Infinity;
+    this.engineRef.setPalm(!!st && st.strike.hands.includes('sx') && Math.abs(t) < 0.2, !!st && st.strike.hands.includes('dx') && Math.abs(t) < 0.2, pl.index);
+    if (!st) return;
+    if (t > PALM_RELEASE) {
+      this.strokes.delete(pl.id);
+      return;
+    }
+    const ff = (this.feedforward ??= athleteFeedforward(this.engineRef, ''));
+    const dt = this.config.dt;
+    const rate = (a: Vec3, b: Vec3): Vec3 => ({ x: (a.x - b.x) / dt, y: (a.y - b.y) / dt, z: (a.z - b.z) / dt });
+    if (st.jump > 0 && Math.abs(t) < JUMP_HALF) {
+      const u = t / JUMP_HALF;
+      targets.a_root_z = (targets.a_root_z ?? 0) + st.jump * (1 - u * u) + (ff.a_root_z ?? 0) * ((-2 * st.jump * u) / JUMP_HALF);
+    }
+    st.arms.apply(targets, ff, st.strike, now, {
+      yaw,
+      rotation,
+      shoulders: { sx: shoulderL, dx: shoulderR },
+      shoulderVelocity: { sx: rate(shoulderL, before[0]), dx: rate(shoulderR, before[1]) },
+      palms: { sx: this.engineRef.palmNormal(pl.index, 0), dx: this.engineRef.palmNormal(pl.index, 1) },
+    }, dt);
   }
 
   private endRally(reason: PointReason, p: Vec3): void {
@@ -642,8 +800,11 @@ export class MatchSimulation extends Simulation {
   private move(pl: Player, phase: JugglePhase): { intent: MotionIntent; run: boolean } {
     const now = this.engineRef.time;
     const attack = this.attack?.spiker === pl.id ? this.attack.plan : null;
-    if (attack && (isSpikePhase(phase) || attack.time - now <= spikeContactDelay(attack.def) + 1.2)) {
+    if (attack && (isSpikePhase(phase) || attack.time - now <= spikeContactDelay(attack.def) + 0.6)) {
       return { intent: this.runUp(pl, attack, phase), run: false };
+    }
+    if (attack && this.play?.player !== pl.id) {
+      return this.travel(pl, { ...attack.takeoff, yaw: attack.yaw }, Math.max(0, attack.time - now - spikeContactDelay(attack.def) - 0.2), 0.1);
     }
     const play = this.play?.player === pl.id ? this.play : null;
     if (play && play.kind !== 'spike') {
@@ -667,7 +828,7 @@ export class MatchSimulation extends Simulation {
     const contacts = e.observeContacts(true);
     this.lastContacts.length = 0;
     this.lastContacts.push(...contacts.samples);
-    e.muteBallContacts();
+    e.restoreHandContact();
     let p = e.ballPosition();
     let v = e.ballVelocity();
     const poses = team.map((pl) => pl.root.measuredPose());
@@ -680,26 +841,20 @@ export class MatchSimulation extends Simulation {
     this.referee(p, contacts.ballFloor);
     const netLeft = touching && !this.net.touching;
 
-    let struck: Play | null = null;
+    this.observeTouches(contacts.bodyBallBy!, contacts.platformBallBy!, p, v);
     if (this.matchPhase === 'play') {
-      if (this.needsPlan || netLeft) {
+      // A contatto in corso la traiettoria non è ancora definita: si pianifica alla fine dell'urto.
+      if ((this.needsPlan || netLeft) && !this.touching.size) {
         this.needsPlan = false;
         this.plan(p, v);
       }
       const play = this.play;
-      if (play && e.time >= play.time) {
-        if (this.withinReach(play, p)) {
-          struck = play;
-          v = this.hit(play, p);
-          this.play = null;
-          this.plan(p, v);
-        } else if (e.time >= play.time + RETRY_WINDOW) {
-          const pl = this.byIndex(play.player);
-          const at = bodyPointToWorld(pl.root.measuredPose(), play.offset);
-          this.misses.push({ rally: this.rally, player: play.player, kind: play.kind, touch: play.touch, distance: Math.hypot(p.x - at.x, p.y - at.y), airborne: pl.controller.airborne, phase: pl.phase });
-          this.play = null;
-          this.clearAttack();
-        }
+      if (play && e.time > play.time + MISS_WINDOW && !this.touching.size) {
+        const pl = this.byIndex(play.player);
+        const at = bodyPointToWorld(pl.root.measuredPose(), play.offset);
+        this.misses.push({ rally: this.rally, player: play.player, kind: play.kind, touch: play.touch, distance: Math.hypot(p.x - at.x, p.y - at.y), airborne: pl.controller.airborne, phase: pl.phase });
+        this.play = null;
+        this.clearAttack();
       }
       if (this.attack && e.time > this.attack.plan.time + 0.3) this.clearAttack();
       if (e.time - this.lastEventTime > DEAD_TIMEOUT) this.endRally(insideCourt(p) ? 'in' : 'out', p);
@@ -714,12 +869,12 @@ export class MatchSimulation extends Simulation {
     const phaseBefore = team.map((pl) => pl.phase ?? 'raising');
     const pre = team.map((pl, i) => {
       pl.updateFeet(contacts);
-      const mine = struck?.player === pl.id;
+      const mine = this.touching.has(pl.id);
       if (pl.armSolver) pl.armSolver.bodyYaw = poses[i].yaw;
       return pl.controller.compute(pl.input(phaseBefore[i], { p, v }, mine ? { ...contacts, handBall: true } : contacts, poses[i], frames[i]));
     });
     team.forEach((pl, i) => {
-      const mine = struck?.player === pl.id ? struck : null;
+      const mine = this.touching.get(pl.id)?.hit ?? null;
       const role = play?.player === pl.id ? play : null;
       const spiking = attack?.spiker === pl.id;
       // La squadra che subisce l'attacco unisce le mani in anticipo.
@@ -741,7 +896,9 @@ export class MatchSimulation extends Simulation {
         } else if (defending) {
           const a = attack!.plan;
           const to = bodyPointToWorld(this.slots[i], { x: 0.5, y: 0 });
-          const shot = launchOverNet(a.contact, to, this.net.height, cfg.gravity, 16).v;
+          const shot = a.outgoing.z > -4 || role ? launchOverNet(a.contact, to, this.net.height, cfg.gravity, 14).v : a.outgoing;
+          pl.controller.throwTarget = { x: sideSign(this.sideOf(pl.id)) * 2, y: 0 };
+          pl.controller.throwSetUp = { apex: 5, height: VOLLEY_HEIGHT };
           pl.controller.planBagher(a.time, a.contact, shot, pl.receptionYaw);
           timeToPlatform = a.time + 0.4 - e.time;
         }
@@ -759,7 +916,7 @@ export class MatchSimulation extends Simulation {
           grip: false,
           ballFloor: contacts.ballFloor,
           releaseReady: false,
-          timeToCatch: role?.kind === 'palleggio' && this.distanceTo(pl, role.spot) <= ON_SPOT ? role.time - e.time : Infinity,
+          timeToCatch: Infinity,
           catchUnreachable: false,
           ballFar: false,
           gait: pl.locomotion.observation(),
@@ -787,7 +944,11 @@ export class MatchSimulation extends Simulation {
       const shaped = flight ?? (plant ? { intent, limits: cfg.locomotion.policies.run.limits } : pl.locomotion.plan(intent, policy, ref, Math.hypot(vRef.vx, vRef.vy)));
       const motion: MotionOutput = pl.motion.update(e.tick, poses[i], shaped.intent, shaped.limits, cfg.dt);
       const out = changed ? pl.controller.compute(pl.input(phase, { p, v }, contacts, poses[i], frames[i]), true) : pre[i];
-      pl.actuate(out.command.jointTargets);
+      const targets = { ...out.command.jointTargets };
+      const input = pl.input(phase, { p, v }, contacts, poses[i], frames[i]);
+      this.stroke(pl, targets, input.shoulderLeft, input.shoulderRight, input.torsoRotation!, poses[i].yaw);
+      pl.actuate(targets);
+      e.setPlatform(this.matchPhase === 'play' && (phase === 'platform' || phase === 'crouch' || phase === 'strike' || phase === 'impact'), pl.index);
       e.applyActuation({ tick: out.command.tick, jointTargets: pl.root.commands(motion, frames[i].sway) });
     });
 
@@ -836,7 +997,6 @@ export class MatchSimulation extends Simulation {
       lastPoint: this.points.at(-1) ?? null,
       netHeightCm: Math.round(this.net.height * 100),
       netTension: this.net.tension,
-      radius: this.radius,
       netTouches: this.netTouches,
       spikes: this.techniqueCounts.schiacciata,
       sets: this.hits.filter((h) => h.touch === 2).length,
@@ -847,7 +1007,8 @@ export class MatchSimulation extends Simulation {
     const s = super.status();
     return {
       ...s,
-      formationRadius: this.radius,
+      // Ampiezza da inquadrare: la seconda linea, non un cerchio.
+      formationRadius: 6,
       interceptor: this.play?.player ?? null,
       players: s.players.map((pl, i) => ({ ...pl, slot: this.slots[i], slotDistance: Math.hypot(pl.x - this.slots[i].x, pl.y - this.slots[i].y) })),
       match: this.matchStatus,
