@@ -61,6 +61,20 @@ export function sideSlots(n: number, side: Side): PlanarPose[] {
   return out;
 }
 
+/** Profondità minima con cui si guarda un pallone accanto o dietro di sé, per non voltare le spalle [m]. */
+const LOOK_AHEAD = 1;
+
+/**
+ * Orientamento di un uomo in `at`: verso il pallone, senza mai dare le spalle alla rete. L'alzatore,
+ * con il pallone nella propria metà campo, è l'unico che le dà le spalle.
+ */
+export function facingYaw(side: Side, setter: boolean, at: PlanarVector, ball: PlanarVector): number {
+  const s = sideSign(side);
+  const toNet = side === 0 ? 0 : Math.PI;
+  if (setter && sideOfX(ball.x) === side) return wrapAngle(toNet + Math.PI);
+  return wrapAngle(toNet + Math.atan2(-s * (ball.y - at.y), Math.max(LOOK_AHEAD, -s * (ball.x - at.x))));
+}
+
 /** Velocità da `from` che porta il punto più alto del volo sopra `to`, alla quota `apex`. */
 export function launchToApex(from: Vec3, to: PlanarVector, apex: number, g: number): Vec3 {
   const rise = Math.max(0.05, apex - from.z);

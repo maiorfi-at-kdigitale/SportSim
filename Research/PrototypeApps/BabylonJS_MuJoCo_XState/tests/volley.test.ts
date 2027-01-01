@@ -5,7 +5,7 @@ import { ballAt, forecastBall, type GameState, type PlayerView } from '../src/si
 import {
   LANE_WIDTH,
   SET_APEX,
-  SET_DEPTH,
+  HIT_DEPTH,
   SET_LIMIT_Y,
   drawSetCall,
   laneY,
@@ -74,7 +74,7 @@ describe('decisioni', () => {
   it('attacca chi non alza ed è più vicino all’inizio della rincorsa chiamata', () => {
     const s = state({ x: -5, y: 0, z: 3 }, { x: 0, y: 0, z: 3 });
     for (const lane of [-5, 5]) {
-      const order = rankAttackers(s, 0, 1, { speed: 5, lane, row: 'R' });
+      const order = rankAttackers(s, 0, 1, { speed: 5, lane, row: 'R', depth: HIT_DEPTH.R.mean });
       expect(order).not.toContain(1);
       expect(Math.sign(players[order[0] - 1].y)).toBe(Math.sign(laneY(lane, 0)));
     }
@@ -86,6 +86,12 @@ describe('decisioni', () => {
     expect(new Set(calls.map((c) => c.speed))).toEqual(new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]));
     expect(new Set(calls.map((c) => c.lane)).size).toBe(11);
     expect(new Set(calls.map((c) => c.row))).toEqual(new Set(['R', 'P']));
+    for (const row of ['R', 'P'] as const) {
+      const d = calls.filter((c) => c.row === row).map((c) => c.depth);
+      expect(d.reduce((a, b) => a + b, 0) / d.length).toBeCloseTo(HIT_DEPTH[row].mean, 1);
+      expect(Math.min(...d)).toBeGreaterThanOrEqual(HIT_DEPTH[row].min);
+      expect(Math.max(...d)).toBeLessThanOrEqual(HIT_DEPTH[row].max);
+    }
   });
 
   it('la velocità 1 alza a 6 m, la 10 appena sopra la quota d’impatto', () => {
@@ -106,16 +112,16 @@ describe('decisioni', () => {
       for (const row of ['R', 'P'] as const) {
         for (let speed = 1; speed <= 10; speed++) {
           for (let lane = -5; lane <= 5; lane++) {
-            const set = planSet(side, release, { speed, lane, row }, 3.1, G);
+            const depth = HIT_DEPTH[row].mean;
+            const set = planSet(side, release, { speed, lane, row, depth }, 3.1, G);
             const up = set.velocity.z / G;
             expect(release.x + set.velocity.x * up).toBeCloseTo(set.apex.x);
             expect(release.y + set.velocity.y * up).toBeCloseTo(set.apex.y);
             expect(release.z + set.velocity.z ** 2 / (2 * G)).toBeCloseTo(set.apex.z);
-            expect(s * set.apex.x).toBeCloseTo(SET_DEPTH[row]);
+            expect(s * set.contact.x).toBeCloseTo(depth);
             expect(Math.abs(set.contact.y)).toBeLessThanOrEqual(SET_LIMIT_Y + 1e-9);
             // L'apice è quello chiamato, salvo quando il pallone scenderebbe oltre le antenne.
             if (Math.abs(set.contact.y) < SET_LIMIT_Y - 1e-6) expect(set.apex.y).toBeCloseTo(laneY(lane, side));
-            expect(s * set.contact.x).toBeGreaterThanOrEqual(SET_DEPTH[row]);
           }
         }
       }

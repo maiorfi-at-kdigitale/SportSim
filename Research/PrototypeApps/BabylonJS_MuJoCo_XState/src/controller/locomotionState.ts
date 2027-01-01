@@ -246,7 +246,14 @@ export class AthleteLocomotion {
     let heading: Heading = heading0;
     let maxSpeed: number;
     let out: MotionIntent = intent;
-    if (run && dir !== null) {
+    const keep = heading0.mode === 'yaw' && heading0.keep === true;
+    if (run && dir !== null && keep) {
+      const travel = intent.kind === 'move' && intent.frame === 'local' && this.latch ? this.latch.dir : dir;
+      this.alignedRef = true;
+      maxSpeed = lim.maxSpeed;
+      out = intent.kind === 'move' ? { kind: 'move', direction: travel, frame: 'world', speed: intent.speed, heading } : intent;
+      dir = travel;
+    } else if (run && dir !== null) {
       const travel = intent.kind === 'move' && intent.frame === 'local' && this.latch ? this.latch.dir : dir;
       const err = Math.abs(wrapAngle(travel - ref.yaw));
       this.alignedRef = this.alignedRef ? err <= gc.alignExit : err <= gc.alignEnter;
@@ -259,7 +266,7 @@ export class AthleteLocomotion {
     } else {
       this.alignedRef = false;
       maxSpeed = Math.min(lim.maxSpeed, thr);
-      if (refSpeed > thr + 1e-6) {
+      if (refSpeed > thr + 1e-6 && !keep) {
         // Frenata da corsa: si continua a guardare la direzione di viaggio (niente corsa di lato/all'indietro).
         heading = { mode: 'hold' };
       } else if (heading0.mode === 'hold' && this.restoreYaw !== null && policy.rotate && !rawRun) {

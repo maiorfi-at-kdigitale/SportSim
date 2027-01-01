@@ -1,6 +1,6 @@
 {
   "url": "http://127.0.0.1:4178/",
-  "startedAt": "2027-01-01T12:57:11.071Z",
+  "startedAt": "2027-01-01T18:33:07.077Z",
   "checks": {
     "matchByDefault": true,
     "defaults": true,
@@ -21,12 +21,12 @@
   },
   "consoleErrors": [],
   "pageErrors": [],
-  "call": "2 di 10 · −3R (squadra A)",
+  "call": "3 di 10 · −3R (squadra A)",
   "stats": {
-    "time": 13.599999999997902,
+    "time": 12.186999999998685,
     "hits": [
-      "1:p1:1:palleggio",
-      "1:p2:2:palleggio",
+      "1:p2:1:palleggio",
+      "1:p1:2:palleggio",
       "1:p3:3:spike",
       "2:p1:1:palleggio",
       "2:p3:2:palleggio",

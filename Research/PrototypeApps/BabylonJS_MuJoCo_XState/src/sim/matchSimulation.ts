@@ -28,6 +28,7 @@ import {
   SIDE_PLAYERS,
   chooseAttackTarget,
   clampValue,
+  facingYaw,
   insideCourt,
   launchOverNet,
   launchToApex,
@@ -50,6 +51,7 @@ import {
   chooseSetter,
   coverSpots,
   drawSetCall,
+  PIPE_TAKEOFF,
   passTarget,
   planSet,
   prepareSpot,
@@ -155,9 +157,18 @@ const REPOSITION_TIMEOUT = 4;
 const NET_CLEARANCE = 0.45;
 /** Entro questa distanza dalla rete ci si muove solo verso il posto, non verso il pallone [m]. */
 const NET_GUARD = 1;
-/** In volo il bacino si ferma a questa distanza dalla rete [m] e il salto dura ancora al più questo [s]. */
-const LANDING_CLEARANCE = 0.6;
-const LANDING_TIME = 0.8;
+/** In volo il bacino frena avvicinandosi a questa distanza dalla rete [m], con questa costante di tempo [s]. */
+const LANDING_CLEARANCE = 0.75;
+const LANDING_TIME = 0.35;
+/** Lo stacco non si fa più vicino di così alla rete [m]. */
+const MIN_TAKEOFF = 1.15;
+/** Sotto rete il bacino avanza in volo al più a questa velocità [m/s]. */
+const NET_LEAP_SPEED = 0.8;
+/** Posa del braccio che colpisce dopo un impatto sotto rete. */
+const NET_FOLLOW = { abd: 0.25, flex: 0.9, rot: 0.2, elbow: 1.9, wristFlex: 0.3, add: 0.3 } as const;
+/** Limite dello stacco di una pipe, poco dietro la linea d'attacco [m], e costante della frenata [s]. */
+const PIPE_LINE = COURT.attackLine + 0.05;
+const PIPE_BRAKE = 0.3;
 /** Tiri cercati in schiacciata: profondità, margine laterale, angolo dalla fronte e franco sul nastro. */
 const SPIKE_SHAPE = { minDepth: 3, sideMargin: 1.2, maxAngle: 0.7, margin: 0.25 } as const;
 /** Quota dello scarto di esecuzione dell'allenamento applicata al colpo mirato. */
@@ -353,9 +364,12 @@ export class MatchSimulation extends Simulation {
 
   /** Lo stato di gioco come lo vede un giocatore. */
   gameState(p: Vec3 = this.engineRef.ballPosition(), v: Vec3 = this.engineRef.ballVelocity()): GameState {
+    const ball = forecastBall(p, v, this.net.height, this.config.gravity);
+    // Un'alzata sotto rete, se non colpita, cadrebbe di là: finché è chiamata resta di chi attacca.
+    if (this.attack && this.sideOf(this.attack.spiker) === sideOfX(p.x)) ball.side = sideOfX(p.x);
     return {
       time: this.engineRef.time,
-      ball: forecastBall(p, v, this.net.height, this.config.gravity),
+      ball,
       players: this.team.map((pl) => ({
         id: pl.id,
         side: this.sideOf(pl.id),
@@ -433,8 +447,8 @@ export class MatchSimulation extends Simulation {
     const contactHeight = height(technique, pl);
     at = ballAt(p, v, contactHeight, g) ?? at;
     const from = Math.hypot(v.x, v.y) > 1.5 ? Math.atan2(-v.y, -v.x) : toNet;
-    // L'alzatore dà le spalle alla rete, chi riceve guarda da dove arriva il pallone.
-    const yaw = setting ? wrapAngle(toNet + Math.PI) : wrapAngle(toNet + clampValue(wrapAngle(from - toNet), -1.2, 1.2));
+    // L'alzatore di ruolo alza spalle alla rete; chiunque altro guarda da dove arriva il pallone.
+    const yaw = setting && this.isSetter(pl) ? wrapAngle(toNet + Math.PI) : wrapAngle(toNet + clampValue(wrapAngle(from - toNet), -1.2, 1.2));
     pl.receptionYaw = yaw;
     let offset: PlanarVector = this.idealOffset;
     if (technique === 'bagher') {
@@ -480,7 +494,7 @@ export class MatchSimulation extends Simulation {
     if (combo.attacker !== null && ranked.includes(combo.attacker)) ranked.sort((a, b) => Number(b === combo.attacker) - Number(a === combo.attacker));
     for (const attacker of ranked) {
       const pl = this.byIndex(attacker);
-      const def = varySpike(SPIKE, this.styleRng);
+      const def = this.fitLeap(pl, varySpike(SPIKE, this.styleRng), call);
       const spikeHeight = spikeContactPoint(def, this.config.athlete.touchdownKnee, g, pl.hand).height - handSag(call);
       const set = planSet(side, release, call, spikeHeight, g);
       // La rincorsa parte sull'alzata prevista, con gli stessi anticipi sull'impatto dell'allenamento.
@@ -502,6 +516,27 @@ export class MatchSimulation extends Simulation {
     }
     // Nessuno fa in tempo ad attaccare: l'alzatore manda direttamente il pallone di là.
     this.aimOver(setter, side, contact);
+  }
+
+  /**
+   * Lunghezza del salto secondo la fila: la pipe stacca dietro la linea dei 3 m e vola fino al punto
+   * d'impatto, sotto rete si salta quasi sul posto per non finire addosso alla rete.
+   */
+  private fitLeap(pl: Player, def: SpikeDefinition, call: SetCall): SpikeDefinition {
+    const a = def.params.approach;
+    const leaping = (leapSpeed: number): SpikeDefinition => ({ ...def, params: { ...def.params, approach: { ...a, leapSpeed } } });
+    if (call.row === 'R') {
+      // Sotto rete il braccio, dopo il colpo, si raccoglie al corpo invece di distendersi in avanti.
+      const { through, finish } = def.params.poses;
+      const tucked = leaping(Math.min(a.leapSpeed, NET_LEAP_SPEED));
+      return {
+        ...tucked,
+        params: { ...tucked.params, poses: { ...def.params.poses, through: { ...through, hit: NET_FOLLOW }, finish: { ...finish, hit: NET_FOLLOW } } },
+      };
+    }
+    const flight = (def.params.timing.airTime / 2) * Math.cos(def.params.style.bodyYaw + def.params.style.approachAngle);
+    const travel = PIPE_TAKEOFF - call.depth - this.spikeOffset(pl, def).x;
+    return leaping(clampValue(travel / flight, a.leapSpeed, a.leapSpeedMax));
   }
 
   private callSet(side: Side): SetCall {
@@ -543,6 +578,37 @@ export class MatchSimulation extends Simulation {
     else this.aimOver(pl, side, { x: spot.x, y: spot.y, z: this.bagherHeight });
   }
 
+  // --- Orientamento --------------------------------------------------------------------------------
+
+  /** L'alzatore di ruolo: il primo di una squadra di almeno tre uomini. */
+  private isSetter(pl: Player): boolean {
+    const mates = this.teamOf(this.sideOf(pl.id));
+    return mates.length >= 3 && mates[0] === pl;
+  }
+
+  private facing(pl: Player): number {
+    return facingYaw(this.sideOf(pl.id), this.isSetter(pl), pl.motion.reference, this.engineRef.ballPosition());
+  }
+
+  /**
+   * Tutti guardano il pallone, anche correndo. Fanno eccezione chi lo sta giocando (orientato come il
+   * suo fondamentale) e lo schiacciatore in rincorsa.
+   */
+  protected override orient(pl: Player, intent: MotionIntent): MotionIntent {
+    let yaw: number;
+    if (this.attack?.spiker === pl.id && this.positioning !== pl.id) {
+      if (intent.heading?.mode !== 'yaw') return intent;
+      yaw = intent.heading.yaw;
+    } else if (this.play?.player === pl.id && this.play.action !== 'attack') yaw = pl.receptionYaw;
+    else if (this.defence?.struck && this.defence.player === pl.id) yaw = pl.receptionYaw;
+    else yaw = this.facing(pl);
+    return { ...intent, heading: { mode: 'yaw', yaw, keep: true } };
+  }
+
+  protected override runTurns(from: number, _course: number, to: number): number {
+    return Math.abs(wrapAngle(to - from));
+  }
+
   // --- Difesa: la lettura della rincorsa -------------------------------------------------------------
 
   private prepareRead(plan: SpikePlan): void {
@@ -572,7 +638,7 @@ export class MatchSimulation extends Simulation {
     const spots = readAttack(plan.contact, spiker.root.measuredPose().yaw, side, ids.map((id) => this.formation[id - 1]));
     ids.forEach((id, i) => {
       const pl = this.byIndex(id);
-      const spot = spots[i];
+      const spot = { ...spots[i], yaw: this.facing(pl) };
       d.spots.set(id, spot);
       pl.receptionYaw = spot.yaw;
       pl.controller.planBagher(plan.time, plan.contact, launchOverNet(plan.contact, spot, this.net.height, this.config.gravity, 14).v, spot.yaw);
@@ -581,11 +647,30 @@ export class MatchSimulation extends Simulation {
 
   // --- Attacco -------------------------------------------------------------------------------------
 
+  /** Saltato l'attacco, il pallone può essere degli avversari: si decide di nuovo chi lo gioca. */
+  protected override clearAttack(): void {
+    if (this.attack) this.needsPlan = true;
+    super.clearAttack();
+  }
+
   /**
    * Lontano dall'inizio della rincorsa e con tempo prima dello stacco, ci si porta lì di corsa; la
    * rincorsa vera e propria resta quella dell'allenamento, e parte quando il tempo basta appena.
    */
   protected override runUp(pl: Player, plan: SpikePlan, phase: JugglePhase): MotionIntent {
+    const intent = this.runUpPath(pl, plan, phase);
+    if (this.combo?.call?.row !== 'P' || (intent.kind !== 'goTo' && intent.kind !== 'move')) return intent;
+    // Nella pipe la linea dei 3 m non si supera prima di aver staccato.
+    const s = sideSign(this.sideOf(pl.id));
+    const ref = pl.motion.reference;
+    const course = intent.kind === 'move' ? intent.direction : Math.atan2(intent.target.y - ref.y, intent.target.x - ref.x);
+    const towards = -s * Math.cos(course);
+    if (towards <= 0) return intent;
+    const room = Math.max(0, s * ref.x - PIPE_LINE);
+    return { ...intent, speed: Math.min(intent.speed!, room / (PIPE_BRAKE * towards)) };
+  }
+
+  private runUpPath(pl: Player, plan: SpikePlan, phase: JugglePhase): MotionIntent {
     this.positioning = null;
     const { runUp, plantDistance } = plan.def.params.approach;
     const course = plan.yaw + plan.def.params.style.approachAngle;
@@ -668,6 +753,13 @@ export class MatchSimulation extends Simulation {
     plan.contact = { x: p.x + v.x * t, y: p.y + v.y * t, z: height };
   }
 
+  protected override takeoffPoint(body: PlanarPose, standing: boolean, def: SpikeDefinition): PlanarVector {
+    const at = super.takeoffPoint(body, standing, def);
+    // La pipe stacca sempre dietro la linea dei 3 m, anche se l'alzata è uscita più vicina alla rete.
+    const least = this.combo?.call?.row === 'P' ? PIPE_TAKEOFF - 0.15 : MIN_TAKEOFF;
+    return { x: (Math.sign(at.x) || Math.sign(body.x)) * Math.max(least, Math.abs(at.x)), y: at.y };
+  }
+
   /** La rincorsa porta il corpo in volo, ma mai contro la rete. */
   protected override leapMotion(pl: Player, phase: JugglePhase) {
     const out = super.leapMotion(pl, phase);
@@ -731,7 +823,12 @@ export class MatchSimulation extends Simulation {
   private releaseSet(p: Vec3, v: Vec3): Vec3 {
     const set = this.combo?.set;
     if (!set || !this.attack || this.matchPhase !== 'play') return v;
-    const out = launchToApex(p, set.apex, set.apex.z, this.config.gravity);
+    const g = this.config.gravity;
+    // Dal punto di rilascio reale si mira il punto d'impatto: un errore sull'apice si amplificherebbe scendendo.
+    const up = Math.sqrt((2 * Math.max(0.05, set.apex.z - p.z)) / g);
+    const share = up / (up + Math.sqrt((2 * (set.apex.z - set.contact.z)) / g));
+    const apex = { x: p.x + (set.contact.x - p.x) * share, y: p.y + (set.contact.y - p.y) * share };
+    const out = launchToApex(p, apex, set.apex.z, g);
     this.engineRef.strikeBall(out);
     return out;
   }
@@ -860,6 +957,10 @@ export class MatchSimulation extends Simulation {
   }
 
   protected override policyFor(pl: Player, policy: MotionPolicy): MotionPolicy {
+    // Lo schiacciatore di una pipe frena come in partita: con la frenata dell'allenamento supera la linea.
+    if (this.attack?.spiker === pl.id && this.positioning !== pl.id && this.combo?.call?.row === 'P') {
+      return { ...policy, limits: { ...policy.limits, maxDeceleration: MATCH_RUN.maxDeceleration } };
+    }
     return this.positioning === pl.id || (pl.posture === 'run' && this.attack?.spiker !== pl.id) ? { ...policy, limits: MATCH_RUN } : policy;
   }
 

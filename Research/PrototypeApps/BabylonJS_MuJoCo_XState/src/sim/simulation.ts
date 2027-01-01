@@ -294,6 +294,9 @@ export interface SimulationOptions {
   passSeed?: number;
 }
 
+/** Distanza dal palmo entro cui il contatto dell'avambraccio è ancora un colpo [m]. */
+const WRIST_REACH = 0.22;
+
 /**
  * Nucleo della simulazione, indipendente dal renderer: usato dall'app e dai test/validazioni in Node
  * con lo stesso solver WASM. Un tick = un passo fisso del solver.
@@ -1160,7 +1163,7 @@ export class Simulation {
     const d = Math.hypot(to.x - ref.x, to.y - ref.y);
     const course = Math.atan2(to.y - ref.y, to.x - ref.x);
     const walkTime = Math.max(d / receive.limits.maxSpeed, Math.abs(wrapAngle(to.yaw - ref.yaw)) / run.limits.maxYawRate);
-    const turns = Math.abs(wrapAngle(course - ref.yaw)) + Math.abs(wrapAngle(to.yaw - course));
+    const turns = this.runTurns(ref.yaw, course, to.yaw);
     const runTime = d / run.limits.maxSpeed + turns / run.limits.maxYawRate;
     const running = walkTime > time && runTime < walkTime;
     const speed = running ? run.limits.maxSpeed : receive.limits.maxSpeed;
@@ -1168,6 +1171,11 @@ export class Simulation {
       intent: { kind: 'goTo', target: { x: to.x, y: to.y }, arriveRadius, speed, heading: { mode: 'yaw', yaw: to.yaw } },
       run: running,
     };
+  }
+
+  /** Rotazione totale richiesta da una corsa: voltarsi verso la direzione di marcia e poi riorientarsi [rad]. */
+  protected runTurns(from: number, course: number, to: number): number {
+    return Math.abs(wrapAngle(course - from)) + Math.abs(wrapAngle(to - course));
   }
 
   /** Aggiorna istante e punto d'impatto dell'attacco dal pallone reale, fino all'inizio del colpo. */
@@ -1523,7 +1531,14 @@ export class Simulation {
     const onSpike = (i: number) => isSpikePhase(phaseBefore[i]) && phaseBefore[i] !== 'swing' && phaseBefore[i] !== 'hit';
     // Una schiacciata si colpisce fra le quote valide: più in basso la mano non conta come colpo.
     const tooLow = (i: number) => phaseBefore[i] === 'swing' && p.z < SPIKE.params.setUp.minHeight;
-    const handBall = team.map((_, i) => own(i) && allowed(i) && !onSpike(i) && !tooLow(i));
+    // Nella schiacciata vale anche il colpo di polso: l'avambraccio tocca il pallone accanto al palmo.
+    const wrist = (i: number) => {
+      const pl = team[i];
+      if (phaseBefore[i] !== 'swing' || !(contacts.bodyBallBy?.[i] ?? 0)) return false;
+      const palm = e.sitePosition(pl.palmSites[pl.hand === 'right' ? 1 : 0]);
+      return Math.hypot(palm.x - p.x, palm.y - p.y, palm.z - p.z) < WRIST_REACH;
+    };
+    const handBall = team.map((_, i) => (own(i) || wrist(i)) && allowed(i) && !onSpike(i) && !tooLow(i));
 
     const poses = team.map((pl) => pl.root.measuredPose());
     if (this.handlerIndex() < 0) this.updateAttack(p, v);
@@ -1686,6 +1701,7 @@ export class Simulation {
         intent = { kind: 'stop', heading: { mode: 'hold' } };
         pl.intentKind = 'stop';
       }
+      if (pl.mode !== 'manual') intent = this.orient(pl, intent);
       // Chi deve correre per la difesa (o per tornare) usa la politica della corsa, se è libero di farlo.
       if (running && !pl.controller.airborne && !isBagherPhase(phase) && !isSpikePhase(phase)) pl.posture = 'run';
       const base = cfg.locomotion.policies[pl.posture];
@@ -1920,6 +1936,10 @@ export class Simulation {
   }
 
   /** Moto imposto dal ruolo tattico, al posto di inseguimento e formazione. */
+  protected orient(_pl: Player, intent: MotionIntent): MotionIntent {
+    return intent;
+  }
+
   protected roleMotion(_pl: Player, _i: number, _phase: JugglePhase): { intent: MotionIntent; run: boolean } | null {
     return null;
   }

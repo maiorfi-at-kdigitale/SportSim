@@ -4,6 +4,7 @@ import {
   COURT,
   NET,
   chooseAttackTarget,
+  facingYaw,
   insideCourt,
   launchOverNet,
   launchToApex,
@@ -14,6 +15,25 @@ import {
 import { mulberry32 } from '../src/sim/passing';
 
 const G = 9.81;
+
+describe('orientamento verso il pallone', () => {
+  it.each([0, 1] as const)('squadra %i: nessuno dà le spalle alla rete, tranne l’alzatore col pallone in casa', (side) => {
+    const s = side === 0 ? -1 : 1;
+    const toNet = side === 0 ? 0 : Math.PI;
+    const off = (yaw: number) => Math.abs(Math.atan2(Math.sin(yaw - toNet), Math.cos(yaw - toNet)));
+    const at = { x: s * 5, y: 0 };
+    for (let x = -9; x <= 9; x += 0.5) {
+      for (let y = -4.5; y <= 4.5; y += 0.5) {
+        const yaw = facingYaw(side, false, at, { x, y });
+        expect(off(yaw)).toBeLessThan(Math.PI / 2);
+        // Davanti a sé (oltre un metro) si guarda esattamente il pallone.
+        if (-s * (x - at.x) >= 1) expect(Math.cos(yaw - Math.atan2(y - at.y, x - at.x))).toBeCloseTo(1);
+        const own = (x < 0 ? 0 : 1) === side;
+        expect(off(facingYaw(side, true, at, { x, y }))).toBeCloseTo(own ? Math.PI : off(yaw));
+      }
+    }
+  });
+});
 
 describe('campo e schieramento', () => {
   it('misure FIVB di campo, rete e antenne', () => {

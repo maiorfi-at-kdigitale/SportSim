@@ -68,7 +68,8 @@ export type Heading =
   /** Mantiene lo yaw corrente (frena l'eventuale rotazione in corso). */
   | { mode: 'hold' }
   /** Yaw assoluto nel mondo [rad]: si ruota lungo il percorso angolare breve. */
-  | { mode: 'yaw'; yaw: number }
+  /** `keep`: il busto resta così anche correndo (si corre di lato o all'indietro). */
+  | { mode: 'yaw'; yaw: number; keep?: boolean }
   /** Guarda nella direzione di traslazione (se la velocità è apprezzabile; altrimenti mantiene). */
   | { mode: 'travel' }
   /** Guarda verso un punto del mondo. */

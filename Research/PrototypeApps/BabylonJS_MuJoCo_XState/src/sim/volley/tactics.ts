@@ -2,6 +2,7 @@
  * Le decisioni di un pallavolista, espresse come azioni sullo stato di gioco percepito: chi gioca il
  * prossimo pallone e come, dove alzare, chi attacca, dove aspettare l'attacco avversario. Funzioni pure.
  */
+import { gaussian } from '../../controller/spike';
 import { wrapAngle, type MotionLimits, type PlanarPose, type PlanarVector } from '../../locomotion/planarMotion';
 import type { Vec3 } from '../../physics/engine';
 import { COURT, SETTER_DEPTH, clampValue, sideSign, type Side } from '../court';
@@ -53,7 +54,7 @@ export function chooseSetter(state: GameState, side: Side, receiver: number): nu
 
 /** Possibili attaccanti, dal migliore: chi non sta alzando ed è più vicino a dove comincia la rincorsa. */
 export function rankAttackers(state: GameState, side: Side, setter: number, call: SetCall): number[] {
-  const depth = SET_DEPTH[call.row] + RUN_UP_ROOM;
+  const depth = call.depth + RUN_UP_ROOM[call.row];
   const y = laneY(call.lane, side);
   const cost = (p: PlayerView) => Math.hypot(depthOf(p, side) - depth, p.y - y);
   return teamOf(state, side)
@@ -69,7 +70,7 @@ export function rankAttackers(state: GameState, side: Side, setter: number, call
 export function prepareSpot(side: Side, call: SetCall, setter: PlanarVector, contactHeight: number, releaseHeight: number, g: number): PlanarPose {
   const s = sideSign(side);
   const { contact } = planSet(side, { x: setter.x, y: setter.y, z: releaseHeight }, call, contactHeight, g);
-  const x = s * Math.min(COURT.halfLength - 1, depthOf(contact, side) + RUN_UP_ROOM);
+  const x = s * Math.min(COURT.halfLength - 1, depthOf(contact, side) + RUN_UP_ROOM[call.row]);
   return { x, y: contact.y, yaw: side === 0 ? 0 : Math.PI };
 }
 
@@ -89,6 +90,8 @@ export interface SetCall {
   /** Da −5 (estremità sinistra, guardando la rete) a 5 (estremità destra). */
   lane: number;
   row: SetRow;
+  /** Distanza dalla rete del punto da cui parte la schiacciata [m]. */
+  depth: number;
 }
 
 export const SET_SPEED = { min: 1, max: 10 } as const;
@@ -96,21 +99,26 @@ export const SET_LANES = 5;
 export const PIPE_SHARE = 0.25;
 /** Apice dell'alzata: da `slow` (velocità 1) a `overContact` sopra la quota d'impatto (velocità 10) [m]. */
 export const SET_APEX = { slow: 6, overContact: 0.25 } as const;
-/** Distanza dalla rete della verticale dell'apice [m]. */
-export const SET_DEPTH: Readonly<Record<SetRow, number>> = { R: 1.7, P: 3.4 };
+/** Distanza dalla rete del punto d'impatto: gaussiana troncata [m]. */
+export const HIT_DEPTH: Readonly<Record<SetRow, { mean: number; sigma: number; min: number; max: number }>> = {
+  R: { mean: 0.5, sigma: 0.12, min: 0.3, max: 0.8 },
+  P: { mean: 2, sigma: 0.15, min: 1.75, max: 2.3 },
+};
+/** Distanza dalla rete dello stacco di una pipe, dietro la linea dei 3 m [m]. */
+export const PIPE_TAKEOFF = 3.4;
 /** Scostamento laterale di un passo di posizione [m]: ±5 = 4 m dal centro. */
 export const LANE_WIDTH = 0.8;
 /** Oltre questa ascissa laterale il pallone non si colpisce più in campo [m]. */
 export const SET_LIMIT_Y = COURT.halfWidth - 0.3;
-/** Il punto d'impatto non scende sotto questa distanza dalla rete: lo schiacciatore atterra senza toccarla [m]. */
-export const SPIKE_MIN_DEPTH = 1.5;
-/** Spazio fra l'apice e l'inizio della rincorsa [m]. */
-const RUN_UP_ROOM = 2.5;
+/** Spazio fra il punto d'impatto e l'inizio della rincorsa [m]. */
+const RUN_UP_ROOM: Readonly<Record<SetRow, number>> = { R: 3, P: 3.5 };
 
 export function drawSetCall(rng: Rng): SetCall {
   const speed = SET_SPEED.min + Math.floor(rng() * (SET_SPEED.max - SET_SPEED.min + 1));
   const lane = Math.floor(rng() * (2 * SET_LANES + 1)) - SET_LANES;
-  return { speed, lane, row: rng() < PIPE_SHARE ? 'P' : 'R' };
+  const row: SetRow = rng() < PIPE_SHARE ? 'P' : 'R';
+  const d = HIT_DEPTH[row];
+  return { speed, lane, row, depth: clampValue(d.mean + d.sigma * gaussian(rng), d.min, d.max) };
 }
 
 /** La destra di chi guarda la rete è −y nella metà campo A e +y nella B. */
@@ -132,8 +140,9 @@ export interface SetDecision {
 }
 
 /**
- * Alzata a parabola: la velocità chiamata fissa la quota dell'apice, la posizione la sua verticale. Il
- * pallone prosegue dopo l'apice: se scenderebbe oltre le antenne, l'apice si avvicina al centro.
+ * Alzata a parabola: la velocità chiamata fissa la quota dell'apice, la posizione la sua ascissa laterale,
+ * la profondità chiamata il punto d'impatto. Il pallone prosegue dopo l'apice: se scenderebbe oltre le
+ * antenne, l'apice si avvicina al centro.
  */
 export function planSet(side: Side, release: Vec3, call: SetCall, contactHeight: number, g: number): SetDecision {
   const s = sideSign(side);
@@ -141,8 +150,7 @@ export function planSet(side: Side, release: Vec3, call: SetCall, contactHeight:
   const up = Math.sqrt((2 * (top - release.z)) / g);
   const down = Math.sqrt((2 * (top - contactHeight)) / g);
   const k = down / up;
-  const least = (SPIKE_MIN_DEPTH + depthOf(release, side) * k) / (1 + k);
-  const depth = Math.max(SET_DEPTH[call.row], least);
+  const depth = depthOf(release, side) + (call.depth - depthOf(release, side)) / (1 + k);
   const reach = (y: number) => release.y + (y - release.y) * (1 + k);
   const wanted = laneY(call.lane, side);
   const hit = reach(wanted);

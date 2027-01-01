@@ -27,6 +27,10 @@ altezze regolamentari sono 243 cm maschile e 224 cm femminile). Riferimento graf
   toccata per ultimo), tocca un'antenna, passa fuori dalle antenne o sotto la rete.
 * A ogni nuovo lancio i giocatori tornano ai posti. Con almeno 3 uomini il primo è l'alzatore (a 1 m
   dalla rete, spalle alla rete); gli altri coprono in modo uniforme la seconda linea (3–9 m dalla rete).
+- **Orientamento:** tutti guardano il pallone senza mai dare le spalle alla rete (con il pallone di
+  lato o dietro ruotano al più di 90°), anche correndo: si arretra e ci si sposta di lato senza voltare
+  il busto. Solo l'alzatore, e solo con il pallone nella propria metà campo, dà le spalle alla rete.
+  Fa eccezione il primo tocco dell'alzatore, che guarda il pallone in arrivo.
 * Toccare la rete con testa, busto, braccia o mani è fallo (punto all'avversario).
 
 ## Fondamentali: gli stessi dell'allenamento
@@ -50,8 +54,14 @@ pannello (`Velocità schiacciata`, `Posizione schiacciata`).
 | --- | --- | --- |
 | Velocità | 1–10 | apice dell'alzata da 6 m (1) a 0,25 m sopra la quota d'impatto (10, primo tempo) |
 | Posizione | da −5 a 5 | verticale dell'apice, 0,8 m per passo; −5 estremità sinistra guardando la rete |
-| Fila | `R` (75%) o `P` (25%) | apice a 1,7 m dalla rete, oppure a 3,4 m (pipe, stacco dietro i 3 m) |
+| Fila | `R` (75%) o `P` (25%) | sotto rete, oppure pipe dalla seconda linea |
+| Distanza d'impatto | gaussiana | `R`: media 0,5 m dalla rete (0,3–0,8); `P`: media 2 m (1,75–2,3), con stacco a circa 3,4 m |
 
+* La distanza dalla rete è quella del punto da cui parte la schiacciata: l'alzata è calcolata per passarci,
+  e la verticale del suo apice sta fra le mani dell'alzatore e quel punto.
+* Nelle `P` il salto è più lungo (fino a 2,4 m/s in volo) per staccare dietro la linea dei 3 m. Nelle `R`
+  è quasi verticale (0,8 m/s), il bacino frena prima della rete e il braccio dopo il colpo si raccoglie.
+* Finché l'attacco è chiamato il pallone è di chi attacca, anche se l'alzata, non colpita, cadrebbe di là.
 * **Limite fisico.** Dopo l'apice il pallone prosegue di lato. Se scenderebbe oltre le antenne, l'apice
   si avvicina al centro e il colpo avviene all'estremità (4,2 m). Con alzate alte le posizioni da ±3 a
   ±5 finiscono quindi colpite nello stesso punto.
@@ -66,8 +76,8 @@ pannello (`Velocità schiacciata`, `Posizione schiacciata`).
 * Durante l'attacco i compagni dello schiacciatore restano dove sono (la copertura arriverà col muro).
 * Se nessuno può arrivare ad attaccare, l'alzatore manda il pallone di là.
 
-Questo sostituisce le richieste precedenti sull'apice medio a 3,5 m e sulla distanza gaussiana
-dell'apice davanti allo schiacciatore.
+Questo sostituisce le richieste precedenti sull'apice medio a 3,5 m, sulla distanza gaussiana
+dell'apice davanti allo schiacciatore e sulla verticale dell'apice «lontana dalla rete» per le `P`.
 
 ## Come decide un giocatore (`src/sim/volley/`)
 
@@ -85,16 +95,17 @@ Corsa per difendere, coprire e inseguire: 5,5 m/s e 11 m/s². La rincorsa della 
 
 ## Misure sulle partite simulate
 
-24 partite 3 contro 3 da 40 s, 106 alzate, 85 schiacciate colpite (80%). Valori mediani; i tempi sono
-rispetto al tocco dell'alzatore (negativi: prima).
+24 partite 3 contro 3 da 40 s.
 
-| Velocità | Alzate | Colpite | Apice [m] | Partenza rincorsa [s] | Inizio piegata [s] | Impatto [s] |
-| --- | --- | --- | --- | --- | --- | --- |
-| 1–3 | 38 | 29 | 5,71 | +0,35 | +0,61 | 1,68 |
-| 4–7 | 47 | 39 | 4,52 | −0,10 | +0,30 | 1,38 |
-| 8–10 | 21 | 17 | 3,59 | −0,11 | −0,10 | 0,98 |
+| Fila | Alzate | Colpite | Distanza d'impatto dalla rete, 5–50–95% [m] | Stacco, mediana [m] |
+| --- | --- | --- | --- | --- |
+| R | 76 | 57 (75%) | 0,27 – 0,52 – 0,67 | 1,21 |
+| P | 21 | 16 (76%) | 1,76 – 1,95 – 2,27 | 3,36 (sempre oltre 3 m) |
 
-Le alzate veloci sono meno delle altre perché più spesso nessuno fa in tempo: il pallone va di là.
+Due falli di rete in tutto. Colpire sotto rete riesce un poco meno di prima (80% in totale).
+
+Nella schiacciata vale anche il colpo di polso (avambraccio entro 22 cm dal palmo, in entrambe le
+modalità): vicino alla rete il pallone arrivava spesso lì e contava come urto del corpo.
 
 ## Limiti
 
@@ -103,7 +114,7 @@ Le alzate veloci sono meno delle altre perché più spesso nessuno fa in tempo: 
 * **Rete.** Griglia di 96 × 11 nodi che si spostano solo perpendicolarmente alla rete, uniti dalla
   tensione dei fili; cavi superiore e inferiore 4 volte più tesi. Contatto morbido con il pallone,
   con smorzamento. Pali e tiranti sono solo disegnati.
-* Circa un attacco su cinque va a vuoto.
+* Circa un attacco su quattro va a vuoto.
 * La difesa della schiacciata di rado tiene il pallone giocabile.
 * La previsione del rimbalzo in rete è approssimata (25% della velocità orizzontale).
 
