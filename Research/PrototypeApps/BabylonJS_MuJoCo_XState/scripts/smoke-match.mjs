@@ -64,6 +64,11 @@ try {
   await page.getByTestId('btn-run').click();
   await page.waitForFunction(() => window.__runtime.sim.hits.length >= 2, null, { timeout: 120000 });
   await shot('scambio');
+  await page.getByTestId('hud-set-speed').filter({ hasText: 'di 10' }).waitFor({ timeout: 120000 });
+  result.call = `${await hud('hud-set-speed')} · ${await hud('hud-set-position')}`;
+  result.checks.setCall = /^(10|[1-9]) di 10 · [+−]?[0-5][RP] \(squadra [AB]\)$/.test(result.call);
+  await page.getByTestId('hud-set-position').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: new URL('screenshot-partita-chiamata.png', OUT).pathname });
   await page.waitForFunction(() => window.__runtime.sim.points.length >= 2 && window.__runtime.sim.hits.length >= 6, null, { timeout: 240000 });
   result.stats = await sim(() => {
     const s = window.__runtime.sim;

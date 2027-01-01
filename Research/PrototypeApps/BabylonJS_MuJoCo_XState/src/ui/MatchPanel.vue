@@ -98,11 +98,16 @@ function apply(key: keyof typeof draft) {
         <dd data-testid="hud-rally">{{ match.rally }}</dd>
         <dt>{{ t.match.possession }}</dt>
         <dd data-testid="hud-possession">{{ match.possession === null ? t.none : t.match.possessionValue(match.possession, match.touches) }}</dd>
+        <dt>{{ t.match.setSpeed }}</dt>
+        <dd data-testid="hud-set-speed">{{ match.call ? t.match.setSpeedValue(match.call.speed) : t.none }}</dd>
+        <dt>{{ t.match.setPosition }}</dt>
+        <dd data-testid="hud-set-position">{{ match.call ? t.match.setPositionValue(match.call.lane, match.call.row, match.call.side) : t.none }}</dd>
         <dt>{{ t.match.lastPoint }}</dt>
         <dd data-testid="hud-last-point">{{ lastPoint }}</dd>
         <dt>{{ t.match.spikes }}</dt>
         <dd data-testid="hud-match-stats">{{ match.sets }} / {{ match.spikes }} / {{ match.netTouches }}</dd>
       </dl>
+      <small>{{ t.match.callHint }}</small>
     </template>
   </section>
 </template>

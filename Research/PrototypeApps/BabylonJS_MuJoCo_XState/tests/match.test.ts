@@ -4,6 +4,7 @@ import loadMujoco, { type MainModule } from '@mujoco/mujoco';
 import { spikeLeads } from '../src/controller/spike';
 import { SPIKE } from '../src/fundamentals/spike';
 import { MatchSimulation, type MatchOptions } from '../src/sim/matchSimulation';
+import { SET_APEX, SET_LIMIT_Y } from '../src/sim/volley/tactics';
 
 const xml = readFileSync(new URL('../src/model/athlete.xml', import.meta.url), 'utf8');
 const G = 9.81;
@@ -60,12 +61,11 @@ describe.each([
     });
   });
 
-  it('le alzate decise hanno l’apice a circa 3,5 m entro i 3 m del campo di chi schiaccia', () => {
+  it('le alzate decise seguono la chiamata, nel campo di chi schiaccia', () => {
     for (const set of sim.setPlans) {
-      expect(set.apex.z).toBeGreaterThanOrEqual(3.35);
-      expect(set.apex.z).toBeLessThanOrEqual(3.75);
+      expect(set.apex.z).toBeLessThanOrEqual(SET_APEX.slow + 1e-9);
       expect(Math.sign(set.apex.x)).toBe(set.side === 0 ? -1 : 1);
-      expect(Math.abs(set.apex.x)).toBeLessThanOrEqual(3);
+      expect(Math.abs(set.contact.y)).toBeLessThanOrEqual(SET_LIMIT_Y + 1e-9);
       expect(set.side).toBe(sim.sideOf(set.attacker));
     }
     if (Math.max(sideA, sideB) === 1) expect(sim.setPlans).toHaveLength(0);
@@ -76,6 +76,8 @@ describe('fondamentali come in allenamento', () => {
   let sim: MatchSimulation;
   const log: { player: number; from: string; to: string; lead: number }[] = [];
   const releases: { planned: number; real: number }[] = [];
+  /** Spostamento di ogni compagno dello schiacciatore mentre l'attacco è in corso. */
+  const drift: number[] = [];
   let spikes = 0;
   let sets = 0;
   beforeAll(() => {
@@ -84,8 +86,17 @@ describe('fondamentali come in allenamento', () => {
       const phases = sim.players.map((p) => p.phase);
       let seen = 0;
       const pending: { rally: number; apex: number; side: number }[] = [];
+      const from = new Map<number, { x: number; y: number }>();
       for (let i = 0; i < 40_000; i++) {
         sim.tick();
+        const spiker = (sim as unknown as { attack: { spiker: number } | null }).attack?.spiker;
+        for (const p of sim.players) {
+          const held = (sim as unknown as { held: Map<number, { x: number; y: number }> }).held.get(p.id);
+          if (spiker === undefined || sim.sideOf(p.id) !== sim.sideOf(spiker) || !held) from.delete(p.id);
+          else if (sim.actions.get(p.id)?.kind === 'cover') from.set(p.id, held);
+          const at = from.get(p.id);
+          if (at) drift.push(Math.hypot(p.motion.reference.x - at.x, p.motion.reference.y - at.y));
+        }
         const attack = (sim as unknown as { attack: { spiker: number; plan: { time: number } } | null }).attack;
         sim.players.forEach((p, k) => {
           if (p.phase !== phases[k]) {
@@ -117,14 +128,19 @@ describe('fondamentali come in allenamento', () => {
     for (const lead of of('takeoff')) expect(Math.abs(lead - leads.takeoff)).toBeLessThan(0.1);
   });
 
-  it('l’alzata esce a campana attorno a 3,5 m', () => {
+  it('l’alzata esce con l’apice chiamato', () => {
     expect(releases.length).toBeGreaterThan(5);
-    const real = releases.map((r) => r.real).sort((a, b) => a - b);
-    expect(real[real.length >> 1]).toBeGreaterThan(3.3);
-    expect(real[real.length >> 1]).toBeLessThan(3.75);
+    const error = releases.map((r) => Math.abs(r.real - r.planned)).sort((a, b) => a - b);
+    expect(error[error.length >> 1]).toBeLessThan(0.3);
   });
 
-  it('la maggior parte delle alzate diventa una schiacciata, colpita a circa 3,1 m', () => {
+  it('i compagni dello schiacciatore restano dove sono', () => {
+    expect(drift.length).toBeGreaterThan(100);
+    drift.sort((a, b) => a - b);
+    expect(drift[Math.floor(drift.length * 0.9)]).toBeLessThan(0.5);
+  });
+
+  it('la maggior parte delle alzate diventa una schiacciata, colpita', () => {
     expect(spikes).toBeGreaterThan(0.5 * sets);
   });
 });

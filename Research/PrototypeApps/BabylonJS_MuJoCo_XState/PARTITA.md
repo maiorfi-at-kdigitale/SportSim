@@ -33,7 +33,7 @@ altezze regolamentari sono 243 cm maschile e 224 cm femminile). Riferimento graf
 
 La partita usa il ciclo di simulazione dell'allenamento (`Simulation.tick`): stesse statechart, stessi
 anticipi sull'impatto, stessa presa del palleggio, stesso piano del bagher, stessa legge d'impatto della
-schiacciata e stessa difesa assistita. Cambiano solo regole, rete, bersagli e decisioni. I modelli delle
+schiacciata e stessa difesa assistita. Cambiano solo regole, rete, bersagli, decisioni e la velocità al distacco dell'alzata. I modelli delle
 mani sono quelli del commit `1b88f23` (nessuna superficie del palmo).
 
 Questo sostituisce la richiesta precedente di colpi senza assistenza: come in allenamento, il palleggio
@@ -41,19 +41,33 @@ usa la presa, la schiacciata assegna l'uscita al contatto della mano e la sua di
 
 La schiacciata (in entrambe le modalità) trasferisce al pallone anche la velocità orizzontale del corpo.
 
-## Alzata e rincorsa
+## Chiamata, alzata e rincorsa
 
-* L'alzata è una campana con apice gaussiano (media 3,5 m, fra 3,35 e 3,75) la cui verticale cade entro
-  i 3 m dalla rete nel campo di chi schiaccia, davanti allo schiacciatore di una distanza gaussiana
-  (media 1,5 m, fra 0 e 3) presa rispetto a dove si trova quando l'alzata viene decisa. La mira si ferma a
-  2,6 m dalla rete e la spinta orizzontale a 3,8 m/s (oltre, la presa del palleggio perde il pallone).
-* L'impatto è a circa 3,1 m: il salto è quello dell'allenamento (il contatto a 3,5 m chiesto in
-  precedenza coinciderebbe con l'apice medio dell'alzata).
-* Un'alzata così dura circa 0,8 s, meno dell'anticipo dello stacco (1,07 s). La rincorsa parte quindi
-  sull'alzata prevista, mentre il passaggio è ancora in volo, con gli anticipi dell'allenamento.
-* Staccato il salto, lo schiacciatore adatta il punto d'impatto al pallone reale.
-* In volo il corpo si ferma prima della rete.
+Alla ricezione alzatore e schiacciatore designato si «dicono» l'alzata, estratta a caso e mostrata nel
+pannello (`Velocità schiacciata`, `Posizione schiacciata`).
+
+| Parametro | Valori | Effetto |
+| --- | --- | --- |
+| Velocità | 1–10 | apice dell'alzata da 6 m (1) a 0,25 m sopra la quota d'impatto (10, primo tempo) |
+| Posizione | da −5 a 5 | verticale dell'apice, 0,8 m per passo; −5 estremità sinistra guardando la rete |
+| Fila | `R` (75%) o `P` (25%) | apice a 1,7 m dalla rete, oppure a 3,4 m (pipe, stacco dietro i 3 m) |
+
+* **Limite fisico.** Dopo l'apice il pallone prosegue di lato. Se scenderebbe oltre le antenne, l'apice
+  si avvicina al centro e il colpo avviene all'estremità (4,2 m). Con alzate alte le posizioni da ±3 a
+  ±5 finiscono quindi colpite nello stesso punto.
+* Lo schiacciatore designato va verso l'inizio della rincorsa già mentre il compagno riceve, con la
+  corsa di partita. La rincorsa ha poi gli anticipi dell'allenamento sull'impatto: la sua partenza segue
+  la durata dell'alzata.
+* Le mani dell'alzatore spingono in verticale; al distacco il pallone riceve la velocità che porta
+  l'apice sulla posizione voluta (la presa da sola non reggeva le alzate alte e laterali).
+* Nelle alzate veloci l'impatto si mira fino a 12 cm più in basso.
+* Staccato il salto, lo schiacciatore adatta il punto d'impatto al pallone reale. In volo il corpo si
+  ferma prima della rete.
+* Durante l'attacco i compagni dello schiacciatore restano dove sono (la copertura arriverà col muro).
 * Se nessuno può arrivare ad attaccare, l'alzatore manda il pallone di là.
+
+Questo sostituisce le richieste precedenti sull'apice medio a 3,5 m e sulla distanza gaussiana
+dell'apice davanti allo schiacciatore.
 
 ## Come decide un giocatore (`src/sim/volley/`)
 
@@ -71,19 +85,16 @@ Corsa per difendere, coprire e inseguire: 5,5 m/s e 11 m/s². La rincorsa della 
 
 ## Misure sulle partite simulate
 
-16 partite 3 contro 3 da 40 s (98 scambi, 257 tocchi). Valori: 5°, 50° e 95° percentile al rilascio
-dell'alzata.
+24 partite 3 contro 3 da 40 s, 106 alzate, 85 schiacciate colpite (80%). Valori mediani; i tempi sono
+rispetto al tocco dell'alzatore (negativi: prima).
 
-| Grandezza | 5° | mediana | 95° |
-| --- | --- | --- | --- |
-| Apice dell'alzata [m] | 3,33 | 3,50 | 3,70 |
-| Distanza dell'apice dalla rete [m] | 1,58 | 2,61 | 2,82 |
-| Apice davanti allo schiacciatore, al rilascio [m] | 0,63 | 1,65 | 2,24 |
-| Quota d'impatto della schiacciata [m] | 3,05 | 3,16 | 3,21 |
+| Velocità | Alzate | Colpite | Apice [m] | Partenza rincorsa [s] | Inizio piegata [s] | Impatto [s] |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1–3 | 38 | 29 | 5,71 | +0,35 | +0,61 | 1,68 |
+| 4–7 | 47 | 39 | 4,52 | −0,10 | +0,30 | 1,38 |
+| 8–10 | 21 | 17 | 3,59 | −0,11 | −0,10 | 0,98 |
 
-* 77 alzate, 47 schiacciate: 35 a punto diretto, 11 toccate dalla difesa (10 col corpo, 1 in bagher).
-* 21 attacchi mancati (la mano non arriva sul pallone) e nessun fallo di rete.
-* Calcolo in Node a 3+3: 0,7 ms per 1 ms simulato.
+Le alzate veloci sono meno delle altre perché più spesso nessuno fa in tempo: il pallone va di là.
 
 ## Limiti
 
@@ -92,7 +103,7 @@ dell'alzata.
 * **Rete.** Griglia di 96 × 11 nodi che si spostano solo perpendicolarmente alla rete, uniti dalla
   tensione dei fili; cavi superiore e inferiore 4 volte più tesi. Contatto morbido con il pallone,
   con smorzamento. Pali e tiranti sono solo disegnati.
-* Circa un attacco su tre va a vuoto: l'alzata dura poco e lo stacco precede il tocco dell'alzatore.
+* Circa un attacco su cinque va a vuoto.
 * La difesa della schiacciata di rado tiene il pallone giocabile.
 * La previsione del rimbalzo in rete è approssimata (25% della velocità orizzontale).
 

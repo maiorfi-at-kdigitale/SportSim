@@ -38,6 +38,12 @@ export const it = {
     rally: 'Scambio',
     possession: 'Possesso · tocchi',
     possessionValue: (side: number, touches: number) => `squadra ${side === 0 ? 'A' : 'B'} · ${touches} di 3`,
+    setSpeed: 'Velocità schiacciata',
+    setSpeedValue: (v: number) => `${v} di 10`,
+    setPosition: 'Posizione schiacciata',
+    setPositionValue: (lane: number, row: 'R' | 'P', side: number) =>
+      `${lane > 0 ? '+' : lane < 0 ? '−' : ''}${Math.abs(lane)}${row} (squadra ${side === 0 ? 'A' : 'B'})`,
+    callHint: 'Chiamata decisa alla ricezione. Velocità: 1 alzata alta, 10 primo tempo. Posizione: −5 estremità sinistra, 5 destra guardando la rete; R sotto rete, P dalla seconda linea. Nelle alzate alte verso le estremità l’apice resta più al centro, perché il pallone scenderebbe oltre le antenne.',
     lastPoint: 'Ultimo punto',
     point: (side: number | null, reason: string) => (side === null ? `nessuno (${reason})` : `squadra ${side === 0 ? 'A' : 'B'} (${reason})`),
     reasons: {

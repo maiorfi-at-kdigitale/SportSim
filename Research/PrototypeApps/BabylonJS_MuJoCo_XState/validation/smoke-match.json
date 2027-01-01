@@ -1,6 +1,6 @@
 {
   "url": "http://127.0.0.1:4178/",
-  "startedAt": "2026-12-31T20:35:27.316Z",
+  "startedAt": "2027-01-01T12:57:11.071Z",
   "checks": {
     "matchByDefault": true,
     "defaults": true,
@@ -11,6 +11,7 @@
     "netHeight": true,
     "netClamped": true,
     "tension": true,
+    "setCall": true,
     "running": true,
     "score": true,
     "netDeforms": true,
@@ -20,21 +21,22 @@
   },
   "consoleErrors": [],
   "pageErrors": [],
+  "call": "2 di 10 · −3R (squadra A)",
   "stats": {
-    "time": 15.001999999997125,
+    "time": 13.599999999997902,
     "hits": [
       "1:p1:1:palleggio",
       "1:p2:2:palleggio",
-      "2:p2:1:bagher",
-      "2:p1:2:palleggio",
-      "2:p3:3:spike",
-      "3:p1:1:palleggio"
+      "1:p3:3:spike",
+      "2:p1:1:palleggio",
+      "2:p3:2:palleggio",
+      "2:p2:3:spike"
     ],
     "score": [
       2,
       0
     ],
-    "spikes": 1
+    "spikes": 2
   },
   "deflection": 0.09181539679423559,
   "ok": true

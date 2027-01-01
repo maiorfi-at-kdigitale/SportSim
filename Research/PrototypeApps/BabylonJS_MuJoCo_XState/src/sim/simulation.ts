@@ -1041,9 +1041,8 @@ export class Simulation {
     const body = spikeBodyTarget(at, home.yaw, contact.offset);
     const distance = Math.hypot(body.x - pose.x, body.y - pose.y);
     const takeoff = this.takeoffPoint(body, isStandingSpike(distance, Math.hypot(v.x, v.y), def), def);
-    const run = this.attackLimits(pose, { ...takeoff, yaw: home.yaw });
     // La rincorsa può sovrapporsi alla prima parte della piegata.
-    const need = spikeContactDelay(def) - 0.3 + minTravelTime(Math.max(0, Math.hypot(takeoff.x - pose.x, takeoff.y - pose.y) - cfg.locomotion.arriveRadius), run);
+    const need = spikeContactDelay(def) - 0.3 + this.approachTime(pose, { ...takeoff, yaw: home.yaw }, def);
     const inside = this.team.length > 1 || Math.max(Math.abs(body.x), Math.abs(body.y)) < SINGLE_FIELD;
     if (!Number.isFinite(t) || releaseIn + t < need || !inside) return null;
     const standing = isStandingSpike(distance, Math.hypot(v.x, v.y), def);
@@ -1066,6 +1065,12 @@ export class Simulation {
       target: target?.id ?? null,
     };
     return { plan, receivers, target };
+  }
+
+  /** Tempo per arrivare da `from` al punto di stacco `to`. */
+  protected approachTime(from: PlanarPose, to: PlanarPose, _def: SpikeDefinition): number {
+    const d = Math.max(0, Math.hypot(to.x - from.x, to.y - from.y) - this.config.locomotion.arriveRadius);
+    return minTravelTime(d, this.attackLimits(from, to));
   }
 
   /** Il pallone riceve anche la velocità orizzontale del corpo in volo. */

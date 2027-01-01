@@ -15,7 +15,7 @@ import { bagherLeads, isBagherPhase } from '../fundamentals/bagher';
 import { palleggioContactHeight } from '../fundamentals/adapters';
 import { palleggioJump, type PalleggioDefinition } from '../fundamentals/palleggio';
 import { SPIKE, isSpikePhase, type SpikeDefinition } from '../fundamentals/spike';
-import { bodyPointToWorld, wrapAngle, type MotionIntent, type MotionPolicy, type PlanarPose, type PlanarVector } from '../locomotion/planarMotion';
+import { bodyPointToWorld, minTravelTime, wrapAngle, type MotionIntent, type MotionPolicy, type PlanarPose, type PlanarVector } from '../locomotion/planarMotion';
 import type { simMachine, JugglePhase } from '../machine/simMachine';
 import { DEFAULT_CONFIG, type SimulationConfig } from '../model/config';
 import type { ContactObservation, Vec3 } from '../physics/engine';
@@ -30,6 +30,7 @@ import {
   clampValue,
   insideCourt,
   launchOverNet,
+  launchToApex,
   normalizeSetting,
   otherSide,
   sideOfX,
@@ -48,17 +49,22 @@ import {
   chooseReceiver,
   chooseSetter,
   coverSpots,
+  drawSetCall,
   passTarget,
   planSet,
+  prepareSpot,
   rankAttackers,
+  SET_SPEED,
   readAttack,
   receptionTechnique,
   teamPhase,
   type Action,
+  type SetCall,
   type SetDecision,
 } from './volley/tactics';
 
 export const MATCH_SEED = 20261231;
+const CALL_SEED_OFFSET = 7;
 
 /** `body`: tocco involontario di una parte del corpo. */
 export type HitKind = 'bagher' | 'palleggio' | 'spike' | 'body';
@@ -92,6 +98,8 @@ export interface MatchStatus {
   netTouches: number;
   spikes: number;
   sets: number;
+  /** Ultima chiamata fra alzatore e schiacciatore. */
+  call: (SetCall & { side: Side }) | null;
 }
 
 export interface MatchOptions {
@@ -120,6 +128,7 @@ interface Combination {
   setter: number;
   attacker: number | null;
   set: SetDecision | null;
+  call: SetCall | null;
   /** L'alzata ha lasciato le mani: l'attacco segue il pallone reale. */
   released: boolean;
 }
@@ -132,6 +141,10 @@ const PASS_APEX = { min: 5, max: 6 } as const;
 const SET_HOLD = 0.12;
 /** Sotto sforzo la mano resta un poco sotto la posa nominale: si mira al pallone un poco più in basso [m]. */
 const HAND_SAG = 0.06;
+/** Nelle alzate veloci il pallone è vicino all'apice e scende piano: lo si aspetta ancora più in basso [m]. */
+const QUICK_SAG = 0.12;
+const handSag = (call: SetCall | null | undefined) =>
+  HAND_SAG + (call ? (QUICK_SAG * (call.speed - SET_SPEED.min)) / (SET_SPEED.max - SET_SPEED.min) : 0);
 /** Oltre questo ritardo sull'istante previsto il colpo è mancato [s]. */
 const MISS_WINDOW = 0.3;
 /** Un contatto col corpo è un tocco involontario se entro questo tempo non diventa un fondamentale [s]. */
@@ -149,6 +162,14 @@ const LANDING_TIME = 0.8;
 const SPIKE_SHAPE = { minDepth: 3, sideMargin: 1.2, maxAngle: 0.7, margin: 0.25 } as const;
 /** Quota dello scarto di esecuzione dell'allenamento applicata al colpo mirato. */
 const AIM_SPREAD = 0.3;
+/** Quote nominali di impatto e di rilascio per la stima di chi si prepara [m]. */
+const NOMINAL_CONTACT = 3.15;
+const NOMINAL_RELEASE = 2.3;
+/** Oltre questo angolo dalla linea di rincorsa si dovrebbe camminare: prima ci si allinea di corsa [rad]. */
+const OFF_LINE = 0.6;
+/** Oltre questa distanza dall'inizio della rincorsa ci si va di corsa [m], se resta questo margine [s]. */
+const POSITION_RADIUS = 0.8;
+const POSITION_MARGIN = 0.3;
 /** Segmenti controllati per il fallo di rete, con il loro ingombro [m]. */
 const NET_PARTS: readonly (readonly [string, number])[] = [
   ['testa', 0.1],
@@ -190,6 +211,12 @@ export class MatchSimulation extends Simulation {
   private seed = MATCH_SEED;
   private ready = false;
   private matchRng!: Rng;
+  private callRng!: Rng;
+  private lastCall: MatchStatus['call'] = null;
+  /** Dove si trova ogni compagno dello schiacciatore da quando non ha più da giocare il pallone: resta lì. */
+  private readonly held = new Map<number, PlanarPose>();
+  /** Lo schiacciatore sta raggiungendo l'inizio della rincorsa. */
+  private positioning: number | null = null;
   private slots?: PlanarPose[];
   private matchPhase: MatchStatus['phase'] = 'play';
   private possession: Side | null = null;
@@ -248,6 +275,8 @@ export class MatchSimulation extends Simulation {
 
   private resetMatch(): void {
     this.matchRng = mulberry32(this.seed);
+    this.callRng = mulberry32(this.seed + CALL_SEED_OFFSET);
+    this.lastCall = null;
     this.drawFormation();
     this.net.reset();
     this.score = [0, 0];
@@ -296,6 +325,7 @@ export class MatchSimulation extends Simulation {
     this.lastSide = null;
     this.play = null;
     this.combo = null;
+    this.held.clear();
     this.handling = null;
     this.pendingBody = null;
     this.takeoffAt = null;
@@ -424,7 +454,10 @@ export class MatchSimulation extends Simulation {
   /** Ricezione: pallone alto verso l'alzatore. */
   private aimPass(state: GameState, receiver: Player, side: Side): void {
     const setter = chooseSetter(state, side, receiver.id)!;
-    this.combo = { side, setter, attacker: null, set: null, released: false };
+    // Alla ricezione alzatore e schiacciatore si «dicono» che alzata fare.
+    const call = (this.combo?.side === side ? this.combo.call : null) ?? this.callSet(side);
+    const attacker = rankAttackers(state, side, setter, call).find((id) => id !== receiver.id) ?? null;
+    this.combo = { side, setter, attacker, set: null, call, released: false };
     const view = state.players[setter - 1];
     const target = passTarget(side, view);
     const catchHeight = palleggioContactHeight(this.config.palleggio, this.config.gravity);
@@ -433,36 +466,48 @@ export class MatchSimulation extends Simulation {
     this.destinationId = setter;
   }
 
-  /** Alzata a campana davanti allo schiacciatore, che comincia subito la rincorsa. */
+  /** Alzata secondo la chiamata: lo schiacciatore si porta subito all'inizio della rincorsa. */
   private aimSet(state: GameState, setter: Player, play: Play, contact: Vec3): void {
     const side = play.side;
-    const combo = (this.combo ??= { side, setter: setter.id, attacker: null, set: null, released: false });
+    const combo = (this.combo ??= { side, setter: setter.id, attacker: null, set: null, call: null, released: false });
+    const call = (combo.call ??= this.callSet(side));
     combo.setter = setter.id;
     if (this.attack) return;
     const g = this.config.gravity;
     const release = { x: contact.x, y: contact.y, z: releaseHeight(setter.controller.nextGesture, g) };
-    for (const attacker of rankAttackers(state, side, setter.id, contact)) {
+    const ranked = rankAttackers(state, side, setter.id, call);
+    // Chi si è preparato mentre il compagno riceveva ha la precedenza.
+    if (combo.attacker !== null && ranked.includes(combo.attacker)) ranked.sort((a, b) => Number(b === combo.attacker) - Number(a === combo.attacker));
+    for (const attacker of ranked) {
       const pl = this.byIndex(attacker);
       const def = varySpike(SPIKE, this.styleRng);
-      const spikeHeight = spikeContactPoint(def, this.config.athlete.touchdownKnee, g, pl.hand).height - HAND_SAG;
-      const set = planSet(side, release, state.players[attacker - 1], spikeHeight, g, this.matchRng);
+      const spikeHeight = spikeContactPoint(def, this.config.athlete.touchdownKnee, g, pl.hand).height - handSag(call);
+      const set = planSet(side, release, call, spikeHeight, g);
       // La rincorsa parte sull'alzata prevista, con gli stessi anticipi sull'impatto dell'allenamento.
       const built = this.buildAttack(pl, def, release, set.velocity, play.time - this.engineRef.time + SET_HOLD);
       if (!built) continue;
       built.plan.contact = set.contact;
       built.plan.time = play.time + SET_HOLD + (set.velocity.z + Math.sqrt(2 * g * (set.apex.z - spikeHeight))) / g;
-      setter.controller.throwTarget = { x: set.contact.x, y: set.contact.y };
+      // Le mani spingono in verticale; la direzione verso la posizione chiamata si dà al distacco (`releaseSet`).
+      setter.controller.throwTarget = { x: release.x, y: release.y };
       setter.controller.throwSetUp = { apex: set.apex.z, height: spikeHeight, exact: true };
       combo.attacker = attacker;
       combo.set = set;
       this.destinationId = attacker;
       this.setPlans.push({ ...set, rally: this.rally, side, attacker });
       this.commitAttack(pl, built.plan);
+      this.held.clear();
       this.prepareRead(built.plan);
       return;
     }
     // Nessuno fa in tempo ad attaccare: l'alzatore manda direttamente il pallone di là.
     this.aimOver(setter, side, contact);
+  }
+
+  private callSet(side: Side): SetCall {
+    const call = drawSetCall(this.callRng);
+    this.lastCall = { ...call, side };
+    return call;
   }
 
   /** Ultimo tocco (o uomo solo): il pallone va di là, alto quanto basta per scavalcare la rete. */
@@ -536,6 +581,34 @@ export class MatchSimulation extends Simulation {
 
   // --- Attacco -------------------------------------------------------------------------------------
 
+  /**
+   * Lontano dall'inizio della rincorsa e con tempo prima dello stacco, ci si porta lì di corsa; la
+   * rincorsa vera e propria resta quella dell'allenamento, e parte quando il tempo basta appena.
+   */
+  protected override runUp(pl: Player, plan: SpikePlan, phase: JugglePhase): MotionIntent {
+    this.positioning = null;
+    const { runUp, plantDistance } = plan.def.params.approach;
+    const course = plan.yaw + plan.def.params.style.approachAngle;
+    const start = { x: plan.takeoff.x - runUp * Math.cos(course), y: plan.takeoff.y - runUp * Math.sin(course) };
+    const ref = pl.motion.reference;
+    const away = Math.hypot(start.x - ref.x, start.y - ref.y);
+    const left = plan.time - this.engineRef.time - spikeContactDelay(plan.def);
+    const run = minTravelTime(runUp - plantDistance, this.config.locomotion.policies.run.limits);
+    const toTakeoff = Math.hypot(plan.takeoff.x - ref.x, plan.takeoff.y - ref.y);
+    const offLine = toTakeoff > POSITION_RADIUS && Math.abs(wrapAngle(Math.atan2(plan.takeoff.y - ref.y, plan.takeoff.x - ref.x) - plan.yaw)) > OFF_LINE;
+    const late = left < run + POSITION_MARGIN;
+    if (phase === 'takeoff' || plan.standing || (!offLine && (late || away < POSITION_RADIUS))) return super.runUp(pl, plan, phase);
+    this.positioning = pl.id;
+    return { kind: 'goTo', target: late ? plan.takeoff : start, arriveRadius: this.config.locomotion.arriveRadius, speed: MATCH_RUN.maxSpeed, heading: { mode: 'yaw', yaw: plan.yaw } };
+  }
+
+  /** Fino all'inizio della rincorsa ci si sposta con la corsa di partita. */
+  protected override approachTime(from: PlanarPose, to: PlanarPose, def: SpikeDefinition): number {
+    const d = Math.max(0, Math.hypot(to.x - from.x, to.y - from.y) - this.config.locomotion.arriveRadius);
+    const { runUp } = def.params.approach;
+    return minTravelTime(Math.max(0, d - runUp), MATCH_RUN) + minTravelTime(Math.min(d, runUp), this.config.locomotion.policies.run.limits);
+  }
+
   protected override attackHome(pl: Player): PlanarPose {
     const at = this.formation[pl.index];
     return { x: at.x, y: at.y, yaw: this.sideOf(pl.id) === 0 ? 0 : Math.PI };
@@ -582,7 +655,7 @@ export class MatchSimulation extends Simulation {
     if (this.takeoffAt?.player !== pl.id || pl.phase === 'swing' || pl.phase === 'finish') return;
     const g = this.config.gravity;
     const now = this.engineRef.time;
-    const top = spikeContactPoint(plan.def, this.config.athlete.touchdownKnee, g, pl.hand).height - HAND_SAG;
+    const top = spikeContactPoint(plan.def, this.config.athlete.touchdownKnee, g, pl.hand).height - handSag(this.combo?.call);
     const peak = this.takeoffAt.time + spikeContactDelay(plan.def) - now;
     let height = top;
     let t = descendingRootTime(p.z, v.z, height, g);
@@ -618,15 +691,19 @@ export class MatchSimulation extends Simulation {
     if (inNet && !this.wasInNet) this.netTouches++;
     const leftNet = this.wasInNet && !inNet;
     this.wasInNet = inNet;
+    if (!this.attack) this.positioning = null;
     if (!this.attack) this.takeoffAt = null;
     else if (this.takeoffAt?.player !== this.attack.spiker && this.byIndex(this.attack.spiker).phase === 'takeoff') this.takeoffAt = { player: this.attack.spiker, time: now };
     this.referee(p, contacts.ballFloor);
     this.observeBody(contacts, p, v);
     const h = this.handling;
     if (h && !GESTURE.includes(h.player.phase) && now > h.hit.time) {
+      if (this.combo && h.hit.player === this.combo.setter && h.hit.touch === 2) {
+        v = this.releaseSet(p, v);
+        this.combo.released = true;
+      }
       h.hit.velocity = v;
       this.handling = null;
-      if (this.combo && h.hit.player === this.combo.setter && h.hit.touch === 2) this.combo.released = true;
       this.previousBall = p;
       this.needsPlan = true;
     }
@@ -648,6 +725,15 @@ export class MatchSimulation extends Simulation {
     this.previousBall = p;
     this.advanceRally(p);
     this.assignActions(p, v);
+  }
+
+  /** Il pallone lascia le mani dell'alzatore sulla parabola chiamata: la presa da sola non la regge di lato. */
+  private releaseSet(p: Vec3, v: Vec3): Vec3 {
+    const set = this.combo?.set;
+    if (!set || !this.attack || this.matchPhase !== 'play') return v;
+    const out = launchToApex(p, set.apex, set.apex.z, this.config.gravity);
+    this.engineRef.strikeBall(out);
+    return out;
   }
 
   /** Tocchi involontari (il pallone contro il corpo) e fallo di rete. */
@@ -774,7 +860,7 @@ export class MatchSimulation extends Simulation {
   }
 
   protected override policyFor(pl: Player, policy: MotionPolicy): MotionPolicy {
-    return pl.posture === 'run' && this.attack?.spiker !== pl.id ? { ...policy, limits: MATCH_RUN } : policy;
+    return this.positioning === pl.id || (pl.posture === 'run' && this.attack?.spiker !== pl.id) ? { ...policy, limits: MATCH_RUN } : policy;
   }
 
   /** Azione di ogni uomo nei termini del gioco: giocare, attaccare, difendere, coprire o tornare al posto. */
@@ -786,15 +872,26 @@ export class MatchSimulation extends Simulation {
     for (const side of [0, 1] as const) {
       const phase = teamPhase(state, side);
       const mates = this.teamOf(side);
-      const focus = this.attack && this.sideOf(this.attack.spiker) === side ? this.attack.plan.contact : phase === 'cover' ? state.ball.landing : null;
+      const focus = phase === 'cover' ? state.ball.landing : null;
       const free = mates.filter((q) => q.id !== play?.player && q.id !== this.attack?.spiker);
-      const covers = focus && this.matchPhase === 'play' ? coverSpots(focus, side, free.length) : null;
+      const attacking = this.attack !== null && this.sideOf(this.attack.spiker) === side;
+      const covers = !attacking && focus && this.matchPhase === 'play' ? coverSpots(focus, side, free.length) : null;
       free.forEach((q, i) => {
         const defend = !this.defence?.struck ? this.defence?.spots.get(q.id) : undefined;
         if (defend) return this.actions.set(q.id, { kind: 'defend', spot: defend });
+        if (attacking) {
+          const ref = q.motion.reference;
+          const stay = this.held.get(q.id) ?? { x: sideSign(side) * Math.max(NET_CLEARANCE, sideSign(side) * ref.x), y: ref.y, yaw: side === 0 ? 0 : Math.PI };
+          this.held.set(q.id, stay);
+          return this.actions.set(q.id, { kind: 'cover', spot: stay });
+        }
         // L'alzatore aspetta il passaggio al suo posto, a un metro dalla rete.
         if (combo?.side === side && combo.setter === q.id && !combo.set) {
           return this.actions.set(q.id, { kind: 'base', spot: { ...passTarget(side, state.players[q.index]), yaw: side === 0 ? Math.PI : 0 } });
+        }
+        if (combo?.side === side && combo.attacker === q.id && !combo.set && combo.call) {
+          const setter = passTarget(side, state.players[combo.setter - 1]);
+          return this.actions.set(q.id, { kind: 'prepare', spot: prepareSpot(side, combo.call, setter, NOMINAL_CONTACT, NOMINAL_RELEASE, this.config.gravity) });
         }
         return this.actions.set(q.id, covers ? { kind: 'cover', spot: covers[i] } : { kind: 'base', spot: this.formation[q.index] });
       });
@@ -812,6 +909,7 @@ export class MatchSimulation extends Simulation {
     const action = this.actions.get(pl.id);
     if (!action || action.kind === 'attack' || action.kind === 'defend') return null;
     const now = this.engineRef.time;
+    if (action.kind === 'prepare') return this.travel(pl, action.spot, 0, 0.1);
     if (action.kind === 'cover' || action.kind === 'base') {
       const ref = pl.motion.reference;
       const d = Math.hypot(action.spot.x - ref.x, action.spot.y - ref.y);
@@ -926,6 +1024,7 @@ export class MatchSimulation extends Simulation {
       netTouches: this.netTouches,
       spikes: this.techniqueCounts.schiacciata,
       sets: this.hits.filter((h) => h.touch === 2).length,
+      call: this.lastCall,
     };
   }
 

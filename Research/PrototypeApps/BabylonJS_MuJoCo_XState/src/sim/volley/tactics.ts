@@ -2,7 +2,6 @@
  * Le decisioni di un pallavolista, espresse come azioni sullo stato di gioco percepito: chi gioca il
  * prossimo pallone e come, dove alzare, chi attacca, dove aspettare l'attacco avversario. Funzioni pure.
  */
-import { gaussian } from '../../controller/spike';
 import { wrapAngle, type MotionLimits, type PlanarPose, type PlanarVector } from '../../locomotion/planarMotion';
 import type { Vec3 } from '../../physics/engine';
 import { COURT, SETTER_DEPTH, clampValue, sideSign, type Side } from '../court';
@@ -18,6 +17,7 @@ export type Action =
   | { kind: 'set'; technique: 'bagher' | 'palleggio' }
   | { kind: 'attack' }
   | { kind: 'freeBall'; technique: 'bagher' | 'palleggio' }
+  | { kind: 'prepare'; spot: PlanarPose }
   | { kind: 'defend'; spot: PlanarPose }
   | { kind: 'cover'; spot: PlanarPose }
   | { kind: 'base'; spot: PlanarPose };
@@ -51,17 +51,26 @@ export function chooseSetter(state: GameState, side: Side, receiver: number): nu
   return mates.filter((p) => p.id !== receiver).sort((a, b) => depthOf(a, side) - depthOf(b, side))[0].id;
 }
 
-/**
- * Possibili attaccanti, dal migliore: chi non sta alzando, parte dietro la linea d'attacco (circa 4 m,
- * così ha rincorsa) ed è vicino all'alzatore di lato.
- */
-export function rankAttackers(state: GameState, side: Side, setter: number, setterAt: PlanarVector): number[] {
-  const cost = (p: PlayerView) =>
-    Math.abs(depthOf(p, side) - 4) + 0.8 * Math.abs(p.y - setterAt.y) + (depthOf(p, side) < COURT.attackLine ? 3 : 0);
+/** Possibili attaccanti, dal migliore: chi non sta alzando ed è più vicino a dove comincia la rincorsa. */
+export function rankAttackers(state: GameState, side: Side, setter: number, call: SetCall): number[] {
+  const depth = SET_DEPTH[call.row] + RUN_UP_ROOM;
+  const y = laneY(call.lane, side);
+  const cost = (p: PlayerView) => Math.hypot(depthOf(p, side) - depth, p.y - y);
   return teamOf(state, side)
     .filter((p) => p.id !== setter)
     .sort((a, b) => cost(a) - cost(b))
     .map((p) => p.id);
+}
+
+/**
+ * Dove lo schiacciatore chiamato si porta mentre il compagno riceve: dietro il punto in cui l'alzata
+ * scenderà (con le alzate alte ben oltre la verticale dell'apice), stimata con l'alzatore al suo posto.
+ */
+export function prepareSpot(side: Side, call: SetCall, setter: PlanarVector, contactHeight: number, releaseHeight: number, g: number): PlanarPose {
+  const s = sideSign(side);
+  const { contact } = planSet(side, { x: setter.x, y: setter.y, z: releaseHeight }, call, contactHeight, g);
+  const x = s * Math.min(COURT.halfLength - 1, depthOf(contact, side) + RUN_UP_ROOM);
+  return { x, y: contact.y, yaw: side === 0 ? 0 : Math.PI };
 }
 
 /** Punto verso cui il ricevitore indirizza il pallone: la posizione dell'alzatore, a un metro dalla rete. */
@@ -70,21 +79,52 @@ export function passTarget(side: Side, setter: PlayerView): PlanarVector {
   return { x: s * clampValue(depthOf(setter, side), SETTER_DEPTH, 2), y: clampValue(setter.y, -1.5, 1.5) };
 }
 
-export const SET_APEX = { mean: 3.5, sigma: 0.12, min: 3.35, max: 3.75 } as const;
-/** Distanza fra lo schiacciatore e la verticale dell'apice, verso la rete [m]. */
-export const SET_AHEAD = { mean: 1.5, sigma: 0.5, min: 0, max: 3 } as const;
-/** Rettangolo in cui cade la verticale dell'apice: entro i 3 m, abbastanza lontano da non finire in rete. */
-// `far` sta sotto i 3 m per assorbire l'errore di esecuzione del palleggio.
-export const SET_ZONE = { near: 1.2, far: 2.6, halfWidth: COURT.halfWidth - 0.8, reach: 1.2 } as const;
+/** `R`: sotto rete; `P` (pipe): dalla seconda linea. */
+export type SetRow = 'R' | 'P';
+
+/** La chiamata fra alzatore e schiacciatore, decisa alla ricezione. */
+export interface SetCall {
+  /** 10: primo tempo; 1: alzata alta, si legge la traiettoria e poi si parte. */
+  speed: number;
+  /** Da −5 (estremità sinistra, guardando la rete) a 5 (estremità destra). */
+  lane: number;
+  row: SetRow;
+}
+
+export const SET_SPEED = { min: 1, max: 10 } as const;
+export const SET_LANES = 5;
+export const PIPE_SHARE = 0.25;
+/** Apice dell'alzata: da `slow` (velocità 1) a `overContact` sopra la quota d'impatto (velocità 10) [m]. */
+export const SET_APEX = { slow: 6, overContact: 0.25 } as const;
+/** Distanza dalla rete della verticale dell'apice [m]. */
+export const SET_DEPTH: Readonly<Record<SetRow, number>> = { R: 1.7, P: 3.4 };
+/** Scostamento laterale di un passo di posizione [m]: ±5 = 4 m dal centro. */
+export const LANE_WIDTH = 0.8;
+/** Oltre questa ascissa laterale il pallone non si colpisce più in campo [m]. */
+export const SET_LIMIT_Y = COURT.halfWidth - 0.3;
 /** Il punto d'impatto non scende sotto questa distanza dalla rete: lo schiacciatore atterra senza toccarla [m]. */
 export const SPIKE_MIN_DEPTH = 1.5;
-/** Spinta orizzontale massima che la presa del palleggio regge [m/s]. */
-export const SET_MAX_SPEED = 3.8;
+/** Spazio fra l'apice e l'inizio della rincorsa [m]. */
+const RUN_UP_ROOM = 2.5;
+
+export function drawSetCall(rng: Rng): SetCall {
+  const speed = SET_SPEED.min + Math.floor(rng() * (SET_SPEED.max - SET_SPEED.min + 1));
+  const lane = Math.floor(rng() * (2 * SET_LANES + 1)) - SET_LANES;
+  return { speed, lane, row: rng() < PIPE_SHARE ? 'P' : 'R' };
+}
+
+/** La destra di chi guarda la rete è −y nella metà campo A e +y nella B. */
+export const laneY = (lane: number, side: Side) => sideSign(side) * lane * LANE_WIDTH;
+
+export function setApexHeight(speed: number, contactHeight: number): number {
+  const u = (speed - SET_SPEED.min) / (SET_SPEED.max - SET_SPEED.min);
+  return SET_APEX.slow + (contactHeight + SET_APEX.overContact - SET_APEX.slow) * u;
+}
 
 export interface SetDecision {
+  call: SetCall;
   /** Verticale dell'apice e sua quota. */
   apex: Vec3;
-  ahead: number;
   /** Punto in cui l'alzata scende alla quota d'impatto. */
   contact: Vec3;
   /** Velocità del pallone al rilascio dalle mani dell'alzatore. */
@@ -92,25 +132,25 @@ export interface SetDecision {
 }
 
 /**
- * Alzata: una campana con apice medio a 3,5 m, la cui verticale cade entro i 3 m dalla rete nel campo
- * di chi schiaccia, davanti a lui di `ahead` metri.
+ * Alzata a parabola: la velocità chiamata fissa la quota dell'apice, la posizione la sua verticale. Il
+ * pallone prosegue dopo l'apice: se scenderebbe oltre le antenne, l'apice si avvicina al centro.
  */
-export function planSet(side: Side, release: Vec3, attacker: PlanarVector, contactHeight: number, g: number, rng: Rng): SetDecision {
+export function planSet(side: Side, release: Vec3, call: SetCall, contactHeight: number, g: number): SetDecision {
   const s = sideSign(side);
-  const top = Math.max(release.z + 0.2, contactHeight + 0.2, clampValue(SET_APEX.mean + SET_APEX.sigma * gaussian(rng), SET_APEX.min, SET_APEX.max));
-  const ahead = clampValue(SET_AHEAD.mean + SET_AHEAD.sigma * gaussian(rng), SET_AHEAD.min, SET_AHEAD.max);
+  const top = Math.max(release.z + 0.2, setApexHeight(call.speed, contactHeight));
   const up = Math.sqrt((2 * (top - release.z)) / g);
   const down = Math.sqrt((2 * (top - contactHeight)) / g);
-  // Dopo l'apice il pallone prosegue: l'impatto (apice + deriva) deve restare lontano dalla rete.
   const k = down / up;
   const least = (SPIKE_MIN_DEPTH + depthOf(release, side) * k) / (1 + k);
-  const depth = clampValue(Math.max(depthOf(attacker, side) - ahead, least), SET_ZONE.near, SET_ZONE.far);
-  const y = clampValue(clampValue(attacker.y, release.y - SET_ZONE.reach, release.y + SET_ZONE.reach), -SET_ZONE.halfWidth, SET_ZONE.halfWidth);
-  const reach = Math.min(1, (SET_MAX_SPEED * up) / Math.max(1e-6, Math.hypot(s * depth - release.x, y - release.y)));
-  const apex = { x: release.x + (s * depth - release.x) * reach, y: release.y + (y - release.y) * reach, z: top };
+  const depth = Math.max(SET_DEPTH[call.row], least);
+  const reach = (y: number) => release.y + (y - release.y) * (1 + k);
+  const wanted = laneY(call.lane, side);
+  const hit = reach(wanted);
+  const y = Math.abs(hit) > SET_LIMIT_Y ? release.y + (Math.sign(hit) * SET_LIMIT_Y - release.y) / (1 + k) : wanted;
+  const apex = { x: s * depth, y, z: top };
   const velocity = { x: (apex.x - release.x) / up, y: (apex.y - release.y) / up, z: g * up };
   const contact = { x: apex.x + velocity.x * down, y: apex.y + velocity.y * down, z: contactHeight };
-  return { apex, ahead, contact, velocity };
+  return { call, apex, contact, velocity };
 }
 
 /**
